@@ -7,10 +7,10 @@
 		tracker, streakDays, subjectSolvedTotals, 
 		recentActivity, logManualMinutes 
 	} from '$lib/stores/tracker';
-	import { SUBJECTS, subjectName, subjectColor } from '$lib/state/subjects';
+	import { SUBJECTS, subjectName, subjectColor, SUBJECT_TARGETS } from '$lib/state/subjects';
 	import { universalBySubject, universalEntries } from '$lib/state/universal';
 	import { subjectStats } from '$lib/state/questions';
-	import { getEloRank } from '$lib/state/gamification';
+	import { getEloRank, defaultElo } from '$lib/state/gamification';
 	import { lastNDays, focusMinutesOn, formatMinutes, weekdayShort } from '$lib/state/dates';
 
 	export let deviceMode: 'auto' | 'desktop' | 'tablet' | 'mobile' = 'auto';
@@ -48,16 +48,15 @@
 		: $recentActivity.filter(e => e.kind === timelineFilter).slice(0, 8);
 
 	// Unified Subject Hub Data
-	const SUBJECT_TOTALS: Record<string, number> = { P: 680, C: 720, M: 650 };
 	$: subjectRows = SUBJECTS.map(sub => {
 		const solved = $subjectSolvedTotals[sub.code] || 0;
-		const total = Math.max(1, subjectStats($tracker, sub.code).n || SUBJECT_TOTALS[sub.code] || 650);
+		const total = Math.max(1, subjectStats($tracker, sub.code).n || SUBJECT_TARGETS[sub.code] || 650);
 		const generic = genericSubjects[sub.code];
 		const attempts = isGeneric ? (generic?.attempts ?? 0) : total;
 		const pct = isGeneric
 			? Math.round(generic?.accuracy ?? 0)
 			: Math.min(100, Math.round((solved / total) * 100));
-		const eloVal = ($tracker.gamification?.elo || { P: 300, C: 300, M: 300 })[sub.code as "P" | "C" | "M"] || 300;
+		const eloVal = ($tracker.gamification?.elo || defaultElo())[sub.code as "P" | "C" | "M"];
 		const elo = getEloRank(eloVal);
 		return { ...sub, solved, total, attempts, pct, elo, eloVal };
 	});

@@ -18,6 +18,11 @@ check.log
 test-*.js
 measure.js
 
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+
 # Scratch dirs
 bttraacker/
 work/
@@ -25,3 +30,4 @@ outputs/
 .vercel
 build-desktop/
 vibe_images/
+.github/

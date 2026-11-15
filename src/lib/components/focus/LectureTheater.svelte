@@ -10,6 +10,7 @@
 	import type { SubjectCode } from '$lib/types/tracker';
 	import { uiClick, uiSuccess } from '$lib/utils/feedback';
 	import { calculateCurrentScore } from '$lib/state/decay';
+	import { ensureKatex as loadKatexModule } from '$lib/utils/katex';
 
 	export let open = false;
 
@@ -52,12 +53,7 @@
 	// KaTeX
 	let katexModule: any = null;
 	async function ensureKatex() {
-		if (!katexModule) {
-			try {
-				const mod = await import('katex');
-				katexModule = mod.default || mod;
-			} catch {}
-		}
+		katexModule = await loadKatexModule();
 	}
 
 	// Recent lectures history

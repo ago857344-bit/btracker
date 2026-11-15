@@ -7,6 +7,7 @@
 
 	import { tracker, updateTracker, openFeynmanDuck, addFlashcard, celebration, triggerToast } from '$lib/stores/tracker';
 	import { buildAcademicConstraintPrompt } from '$lib/services/aiContext';
+	import { SEASON_START_ELO } from '$lib/state/gamification';
 
 	export let mistake: MistakeLog | null = null;
 	const dispatch = createEventDispatcher();
@@ -28,7 +29,7 @@
 			front: `${mistake.subject} [${mistake.errorType}]: ${mistake.description}`,
 			back: latestModelReply || mistake.description,
 			subject: subChar,
-			chapter: mistake.testName || 'Mistake Book'
+			chapter: mistake.chapter || mistake.testName || 'Mistake Book'
 		});
 		triggerToast('Flashcard saved to deck! 🗂️');
 	}
@@ -38,7 +39,7 @@
 		const subChar = mistake.subject ? mistake.subject.charAt(0).toUpperCase() : 'P';
 		openFeynmanDuck({
 			subject: subChar as any,
-			chapter: mistake.testName || 'Mistake Analysis',
+			chapter: mistake.chapter || mistake.testName || 'Mistake Analysis',
 			concept: mistake.description
 		});
 		close();
@@ -57,7 +58,7 @@
 				}
 			}
 			if (!t.gamification) {
-				t.gamification = { xp: 50, level: 1, elo: { P: 300, C: 300, M: 300 } };
+				t.gamification = { xp: 50, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } };
 			} else {
 				t.gamification.xp = (t.gamification.xp || 0) + 50;
 			}
@@ -99,7 +100,7 @@ Keep your responses concise and format math cleanly with KaTeX. DO NOT answer th
 		try {
 			const prompt = "I'm ready. Grill me on this mistake.";
 			const initialHistory: ChatMessage[] = [{ role: 'user', parts: [{ text: prompt }] }];
-			const reply = await askGeminiChat(initialHistory, sysPrompt, false, true);
+			const reply = await askGeminiChat(initialHistory, sysPrompt, false);
 			const rendered = await renderMarkdown(reply);
 			history = [...initialHistory, { role: 'model', parts: [{ text: reply }] }];
 			chatHtml = ['', rendered];
@@ -130,7 +131,7 @@ Keep your responses concise and format math cleanly with KaTeX. DO NOT answer th
 		const sysPrompt = `You are an elite, demanding JEE Tutor. Continue grilling on their mistake. ${academicPrompt}`;
 		
 		try {
-			const reply = await askGeminiChat(history, sysPrompt, false, true);
+			const reply = await askGeminiChat(history, sysPrompt, false);
 			const rendered = await renderMarkdown(reply);
 			history = [...history, { role: 'model', parts: [{ text: reply }] }];
 			chatHtml = [...chatHtml, rendered];
@@ -157,15 +158,17 @@ Keep your responses concise and format math cleanly with KaTeX. DO NOT answer th
 	}
 </script>
 
+<svelte:window on:keydown={(e) => { if (e.key === 'Escape' && mistake) close(); }} />
+
 {#if mistake}
-<div class="gm-backdrop" role="presentation" on:click={close} on:keydown={(e) => { if (e.key === 'Escape') close(); }}>
-	<div class="gm-card" role="dialog" tabindex="-1" aria-modal="true" on:click|stopPropagation on:keydown|stopPropagation={() => {}}>
+<div class="gm-backdrop" role="presentation" on:click={close}>
+	<div class="gm-card" role="dialog" tabindex="-1" aria-modal="true" aria-label="Grill Me" on:click|stopPropagation on:keydown|stopPropagation={() => {}}>
 		<div class="gm-head">
 			<div class="title-wrap">
 				<span class="flame"><NavIcon name="flame" size={18} /></span>
 				<h3>Grill Me</h3>
 			</div>
-			<button class="x-btn" on:click={close}><NavIcon name="x" size={16} /></button>
+			<button type="button" class="x-btn" aria-label="Close Grill Me" on:click={close}><NavIcon name="x" size={16} /></button>
 		</div>
 
 		<div class="gm-context">
@@ -228,7 +231,7 @@ Keep your responses concise and format math cleanly with KaTeX. DO NOT answer th
 				on:keydown={(e) => e.key === 'Enter' && sendMessage()}
 				disabled={loading}
 			/>
-			<button class="send-btn" on:click={sendMessage} disabled={loading || !draft.trim()}>
+			<button type="button" class="send-btn" aria-label="Send message" on:click={sendMessage} disabled={loading || !draft.trim()}>
 				<NavIcon name="arrow-right" size={14} />
 			</button>
 		</div>

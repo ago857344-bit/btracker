@@ -4,6 +4,32 @@
   "version": "0.1.0",
   "identifier": "com.btracker.next",
   "build": { "beforeDevCommand": "npm run dev", "devUrl": "http://localhost:1420", "beforeBuildCommand": "npm run build", "frontendDist": "../build" },
-  "app": { "windows": [{ "title": "BTracker Next", "width": 1440, "height": 960, "minWidth": 960, "minHeight": 680 }], "security": { "csp": null } },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "BTracker Next",
+        "width": 1440,
+        "height": 960,
+        "minWidth": 960,
+        "minHeight": 680
+      },
+      {
+        "label": "mini-hud",
+        "title": "BTracker HUD",
+        "url": "/focus?view=compact-hud",
+        "width": 260,
+        "height": 90,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "transparent": true,
+        "resizable": false,
+        "visible": false,
+        "skipTaskbar": true
+      }
+    ],
+    "security": { "csp": null }
+  },
   "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.png"] }
 }

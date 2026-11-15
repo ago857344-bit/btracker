@@ -9,12 +9,38 @@
         if (t) document.documentElement.setAttribute('data-theme', t);
       } catch (e) {}
     </script>
+    <script>
+      (function () {
+        try {
+          var path = window.location.pathname;
+          var marketing =
+            path === '/welcome' ||
+            path === '/landing' ||
+            /^\/(system|stages|playbooks|faq)(\/|$)/.test(path);
+          if (!marketing) return;
+          var pref = localStorage.getItem('btracker_landing_theme');
+          var dark;
+          if (path === '/landing') {
+            dark = true;
+            try { localStorage.setItem('btracker_landing_theme', 'dark'); } catch (e) {}
+          } else if (path === '/welcome') {
+            dark = false;
+            try { localStorage.setItem('btracker_landing_theme', 'light'); } catch (e) {}
+          } else {
+            dark = pref
+              ? pref === 'dark'
+              : !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          }
+          // Painted before first paint so the shared marketing pages render in the right skin.
+          document.documentElement.setAttribute('data-landing-theme', dark ? 'dark' : 'light');
+        } catch (e) {}
+      })();
+    </script>
     %sveltekit.head%
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#f7f7fb" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="BTracker" />

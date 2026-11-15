@@ -139,9 +139,6 @@
 			if (newIdx !== dragIndex) {
 				dragIndex = newIdx;
 				uiClick();
-				if (navigator.vibrate) {
-					try { navigator.vibrate(10); } catch {}
-				}
 			}
 		}
 	}

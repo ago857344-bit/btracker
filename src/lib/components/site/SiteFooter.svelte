@@ -1,20 +1,41 @@
 <script lang="ts">
 	import BrandLogo from '$lib/components/BrandLogo.svelte';
+	import { page } from '$app/stores';
+	import { browser } from '$app/environment';
+	import { onMount } from 'svelte';
+	import { applyLandingTheme, getLandingTheme, type LandingTheme } from '$lib/utils/landingTheme';
 
 	export let onGetStarted: () => void = () => {};
 
-	type FooterLink = { label: string; href?: string; getStarted?: boolean };
+	type FooterLink = { label: string; href?: string; getStarted?: boolean; theme?: LandingTheme };
 
-	const columns: { title: string; links: FooterLink[] }[] = [
+	let landingTheme: LandingTheme = 'light';
+
+	onMount(() => {
+		landingTheme = getLandingTheme();
+	});
+
+	$: if (browser && $page?.url) {
+		landingTheme = getLandingTheme();
+	}
+
+	$: landingBase = landingTheme === 'dark' ? '/landing' : '/welcome';
+	$: themeLink = (
+		landingTheme === 'dark'
+			? { label: 'Light Mode', href: '/welcome', theme: 'light' }
+			: { label: 'Dark Mode SaaS', href: '/landing', theme: 'dark' }
+	) as FooterLink;
+
+	$: columns = [
 		{
 			title: 'Product',
 			links: [
-				{ label: 'The method', href: '/welcome#method' },
+				{ label: 'The method', href: `${landingBase}#method` },
 				{ label: 'The system', href: '/system' },
 				{ label: 'Stages', href: '/stages' },
 				{ label: 'Study playbooks', href: '/playbooks' },
 				{ label: 'FAQ', href: '/faq' },
-				{ label: 'Dark Mode SaaS', href: '/landing' }
+				themeLink
 			]
 		},
 		{
@@ -41,7 +62,7 @@
 	<div class="site-wrap">
 		<div class="foot-top">
 			<div class="foot-brand">
-				<BrandLogo href="/welcome" size="md" subtitle="JEE Study OS" label="BTracker — home" />
+				<BrandLogo href={landingBase} size="md" subtitle="JEE Study OS" label="BTracker — home" />
 				<p>
 					The free study tracker for JEE aspirants. Log questions, revise on a schedule, and keep
 					your preparation accountable — all in one place.
@@ -61,7 +82,11 @@
 											{link.label}
 										</button>
 									{:else}
-										<a href={link.href} data-sveltekit-preload-data="hover">{link.label}</a>
+										<a
+											href={link.href}
+											data-sveltekit-preload-data="hover"
+											on:click={() => link.theme && applyLandingTheme(link.theme)}
+										>{link.label}</a>
 									{/if}
 								</li>
 							{/each}

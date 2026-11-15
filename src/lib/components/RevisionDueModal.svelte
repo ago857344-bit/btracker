@@ -15,7 +15,11 @@
 	let shownOn = '';
 
 	onMount(() => {
-		shownOn = localStorage.getItem(POPUP_KEY) ?? '';
+		try {
+			shownOn = localStorage.getItem(POPUP_KEY) ?? '';
+		} catch {
+			shownOn = '';
+		}
 		ready = true;
 	});
 
@@ -36,7 +40,9 @@
 	$: if (ready && !open && shownOn !== today && entries.length > 0) {
 		open = true;
 		shownOn = today;
-		localStorage.setItem(POPUP_KEY, today);
+		try {
+			localStorage.setItem(POPUP_KEY, today);
+		} catch {}
 	}
 	$: if (open && entries.length === 0) open = false;
 	$: methodMeta = (id: string) => SPACING_METHODS.find((m) => m.id === id);

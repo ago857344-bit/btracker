@@ -3,16 +3,19 @@
 	import BrandLogo from '$lib/components/BrandLogo.svelte';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import MacInstallGuideModal from '$lib/components/MacInstallGuideModal.svelte';
+	import { triggerNativeInstall, pwaInstalled } from '$lib/stores/pwa';
+	import { resolveLandingPath } from '$lib/utils/landingTheme';
 
 	type OS = 'mac' | 'windows' | 'linux';
 	let detectedOS: OS = 'mac';
 	let activeGuideOS: 'mac' | 'windows' = 'mac';
-	let deferredPrompt: any = null;
-	let pwaInstalled = false;
 	let copiedKey = '';
 	let macGuideOpen = false;
+	let installHint = '';
+	let homePath = '/welcome';
 
 	onMount(() => {
+		homePath = resolveLandingPath();
 		const ua = navigator.userAgent.toLowerCase();
 		if (ua.includes('win')) {
 			detectedOS = 'windows';
@@ -21,24 +24,6 @@
 			detectedOS = 'mac';
 			activeGuideOS = 'mac';
 		}
-
-		const handleInstallPrompt = (e: Event) => {
-			e.preventDefault();
-			deferredPrompt = e;
-		};
-
-		const handleAppInstalled = () => {
-			pwaInstalled = true;
-			deferredPrompt = null;
-		};
-
-		window.addEventListener('beforeinstallprompt', handleInstallPrompt);
-		window.addEventListener('appinstalled', handleAppInstalled);
-
-		return () => {
-			window.removeEventListener('beforeinstallprompt', handleInstallPrompt);
-			window.removeEventListener('appinstalled', handleAppInstalled);
-		};
 	});
 
 	function copyToClipboard(text: string, key: string) {
@@ -50,31 +35,37 @@
 	}
 
 	async function installPWA() {
-		if (deferredPrompt) {
-			deferredPrompt.prompt();
-			const choice = await deferredPrompt.userChoice;
-			if (choice.outcome === 'accepted') {
-				pwaInstalled = true;
-			}
-			deferredPrompt = null;
-		} else {
-			alert('To install BTracker on this device, click the "Install" or "Add to Home Screen" icon in your browser URL bar / Share menu.');
+		installHint = '';
+		const outcome = await triggerNativeInstall();
+		if (outcome === 'unavailable') {
+			installHint = 'Open your browser menu and choose "Install app" or "Add to Home Screen".';
 		}
 	}
 </script>
 
 <svelte:head>
-	<title>Download BTracker — Free Desktop Application for macOS & Windows</title>
+	<title>Download BTracker — Free Desktop Application for macOS &amp; Windows</title>
 	<meta name="description" content="Download the standalone BTracker desktop app directly from the web for macOS and Windows. Zero App Store fees, offline-ready, 100% free forever." />
+	<link rel="canonical" href="https://btracker.app/download" />
+	<meta property="og:type" content="website" />
+	<meta property="og:site_name" content="BTracker" />
+	<meta property="og:title" content="Download BTracker — Free Desktop App" />
+	<meta property="og:description" content="Standalone BTracker for macOS and Windows. Offline-ready and free forever." />
+	<meta property="og:url" content="https://btracker.app/download" />
+	<meta property="og:image" content="https://btracker.app/landing/og-welcome.jpg" />
+	<meta name="twitter:card" content="summary_large_image" />
+	<meta name="twitter:title" content="Download BTracker — Free Desktop App" />
+	<meta name="twitter:description" content="Standalone BTracker for macOS and Windows. Offline-ready and free forever." />
+	<meta name="twitter:image" content="https://btracker.app/landing/og-welcome.jpg" />
 </svelte:head>
 
 <div class="dl-page">
 	<!-- Top Navigation -->
 	<header class="dl-nav">
-		<BrandLogo href="/welcome" size="sm" subtitle="JEE Study OS" label="BTracker — home" />
+		<BrandLogo href={homePath} size="sm" subtitle="JEE Study OS" label="BTracker — home" />
 		<div class="dl-nav-right">
 			<a href="/login" class="btn-ghost">Log in</a>
-			<a href="/welcome" class="btn-subtle">Back to Home</a>
+			<a href={homePath} class="btn-subtle">Back to Home</a>
 		</div>
 	</header>
 
@@ -175,9 +166,12 @@
 
 				<div class="button-stack">
 					<button type="button" class="dl-btn primary" on:click={installPWA}>
-						<span>{pwaInstalled ? 'Installed in Dock ✓' : 'Install to Dock / Desktop'}</span>
+						<span>{$pwaInstalled ? 'Installed in Dock ✓' : 'Install to Dock / Desktop'}</span>
 						<NavIcon name="arrow-right" size={14} />
 					</button>
+					{#if installHint}
+						<p class="install-hint">{installHint}</p>
+					{/if}
 					<a href="/login" class="dl-btn secondary">
 						<span>Launch in Browser</span>
 					</a>
@@ -491,6 +485,14 @@
 		gap: 10px;
 	}
 
+	.install-hint {
+		margin: 0;
+		font-size: 0.74rem;
+		line-height: 1.45;
+		color: var(--text-secondary);
+		text-align: center;
+	}
+
 	.dl-btn {
 		display: inline-flex;
 		align-items: center;
@@ -742,6 +744,37 @@
 			flex-direction: column;
 			align-items: stretch;
 			text-align: center;
+			min-width: 0;
+		}
+
+		.cli-code-row code {
+			overflow-wrap: anywhere;
+			word-break: break-word;
+		}
+	}
+
+	@media (max-width: 480px) {
+		.dl-nav {
+			padding: 18px 14px;
+			gap: 10px;
+		}
+
+		.dl-nav-right {
+			gap: 8px;
+		}
+
+		.dl-nav :global(.brand-logo small) {
+			display: none;
+		}
+
+		.btn-ghost {
+			display: none;
+		}
+
+		.btn-subtle {
+			padding: 8px 12px;
+			font-size: 0.78rem;
+			white-space: nowrap;
 		}
 	}
 </style>

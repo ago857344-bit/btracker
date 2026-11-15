@@ -102,6 +102,22 @@ export function buildAcademicConstraintPrompt(tracker: TrackerState): string {
 `;
 	}
 
+	const activeMistakes = (tracker?.mistakes || []).filter(m => !m.resolved).slice(-3);
+	if (activeMistakes.length > 0) {
+		prompt += `3. RECENT EXAM MISTAKE TRAPS (STUDENT VULNERABILITIES):
+   - The student recently made errors on these concepts: ${activeMistakes.map(m => `[${m.subject}] ${m.errorType}: ${m.description.slice(0, 80)}`).join('; ')}.
+   - Actively help the student diagnose and eliminate these specific conceptual and calculation traps.
+`;
+	}
+
+	const recentMocks = (tracker?.mocks || []).slice(-2);
+	if (recentMocks.length > 0) {
+		const latest = recentMocks[recentMocks.length - 1];
+		prompt += `4. RECENT MOCK PERFORMANCE:
+   - Latest test "${latest.name || 'Mock'}": Score ${latest.score}/${latest.totalMarks || 300} (Correct: ${latest.correct || 0}, Wrong: ${latest.incorrect || 0}).
+`;
+	}
+
 	prompt += `---------------------------------------------------\n`;
 	return prompt;
 }

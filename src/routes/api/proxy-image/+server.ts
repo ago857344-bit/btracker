@@ -1,6 +1,8 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
+export const config = { maxDuration: 30 };
+
 function isPrivateIpOrHost(hostname: string): boolean {
 	const raw = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
 	if (!raw) return true;

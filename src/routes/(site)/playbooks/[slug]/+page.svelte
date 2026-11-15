@@ -466,8 +466,8 @@
 		height: 32px;
 		padding: 0 12px;
 		border-radius: 99px;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 		font-size: 11px;
 		font-weight: 650;
 	}
@@ -546,8 +546,8 @@
 		width: 30px;
 		height: 30px;
 		border-radius: 9px;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 		font-family: var(--font-mono);
 		font-size: 9px;
 	}
@@ -590,26 +590,26 @@
 		margin: 4px 0 clamp(34px, 4vw, 50px);
 		padding: clamp(22px, 3.5vw, 32px);
 		border-radius: 20px;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 	}
 	.inline-cta > div {
 		max-width: 46ch;
 	}
 	.inline-cta :global(.site-mono) {
-		color: color-mix(in srgb, var(--color-cream) 52%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 52%, transparent);
 	}
 	.inline-cta h2 {
 		margin: 10px 0 8px;
 		font-size: clamp(1.5rem, 3vw, 2rem);
-		color: var(--color-cream);
+		color: var(--color-on-forest);
 		scroll-margin-top: 0;
 	}
 	.inline-cta p:last-child {
 		margin: 0;
 		font-size: 12.5px;
 		line-height: 1.6;
-		color: color-mix(in srgb, var(--color-cream) 72%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 72%, transparent);
 	}
 	.inline-btn {
 		display: inline-flex;
@@ -618,8 +618,8 @@
 		height: 40px;
 		padding: 0 17px;
 		border-radius: 999px;
-		background: var(--color-cream);
-		color: var(--color-forest);
+		background: var(--color-solid);
+		color: var(--color-on-solid);
 		font-size: 12px;
 		font-weight: 650;
 		white-space: nowrap;
@@ -652,8 +652,8 @@
 		height: 42px;
 		padding: 0 20px;
 		border-radius: 999px;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 		font-size: 12.5px;
 		font-weight: 650;
 		transition: transform 0.18s ease, background 0.18s ease;

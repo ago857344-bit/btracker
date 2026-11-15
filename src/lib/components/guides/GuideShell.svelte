@@ -4,15 +4,19 @@
 	import StudyGoalsMenu from '$lib/components/goals/StudyGoalsMenu.svelte';
 	import StudyGuidesMenu from '$lib/components/guides/StudyGuidesMenu.svelte';
 	import { guideCategories } from '$lib/content/guides';
+	import { browser } from '$app/environment';
+	import { getLandingTheme } from '$lib/utils/landingTheme';
 
 	let mobileOpen = false;
+	$: landingTheme = browser ? getLandingTheme() : 'light';
+	$: landingBase = landingTheme === 'dark' ? '/landing' : '/welcome';
 
-	const navLinks = [
-		{ label: 'Features', href: '/welcome#features' },
+	$: navLinks = [
+		{ label: 'Features', href: `${landingBase}#method` },
 		{ label: 'Study Goals', href: '/goals' },
 		{ label: 'Study Guides', href: '/guides' },
-		{ label: 'Free', href: '/welcome#free' },
-		{ label: 'Why BTracker', href: '/welcome#why-us' }
+		{ label: 'Free', href: `${landingBase}#free` },
+		{ label: 'Why BTracker', href: `${landingBase}#why-us` }
 	];
 
 	function closeMobile() {
@@ -29,7 +33,7 @@
 <div class="gx">
 	<header class="nav">
 		<div class="nav-inner">
-			<BrandLogo href="/welcome" label="BTracker — home" subtitle="JEE Study OS" />
+			<BrandLogo href={landingBase} label="BTracker — home" subtitle="JEE Study OS" />
 
 			<nav class="nav-links" aria-label="Main navigation">
 				{#each navLinks as link}
@@ -82,7 +86,7 @@
 		<div class="gx-container">
 			<div class="foot-top">
 				<div class="foot-brand">
-					<BrandLogo href="/welcome" label="BTracker — home" subtitle="JEE Study OS" />
+					<BrandLogo href={landingBase} label="BTracker — home" subtitle="JEE Study OS" />
 					<p>Free study command center for JEE aspirants. Log every question, revise what leaks marks, and walk into the next test with a plan.</p>
 					<span class="foot-badge"><i></i> Every feature included · No card · No trial</span>
 				</div>
@@ -90,10 +94,10 @@
 				<div class="foot-cols">
 					<div>
 						<b>Product</b>
-						<a href="/welcome#features">Features</a>
+						<a href="{landingBase}#method">Features</a>
 						<a href="/goals">Study goals</a>
-						<a href="/welcome#free">Free forever</a>
-						<a href="/welcome#why-us">Why BTracker</a>
+						<a href="{landingBase}#free">Free forever</a>
+						<a href="{landingBase}#why-us">Why BTracker</a>
 						<a href="/login">Start tracking</a>
 					</div>
 					<div>
@@ -107,7 +111,7 @@
 						<b>Account</b>
 						<a href="/login">Log in</a>
 						<a href="/login">Create account</a>
-						<a href="/welcome">Landing page</a>
+						<a href={landingBase}>Landing page</a>
 					</div>
 				</div>
 			</div>
@@ -481,6 +485,10 @@
 			padding: 0 18px;
 		}
 
+		:global(.gx-container) {
+			padding: 0 18px;
+		}
+
 		.login {
 			display: none;
 		}
@@ -503,6 +511,16 @@
 			flex-direction: column;
 			align-items: flex-start;
 			gap: 6px;
+		}
+	}
+
+	@media (max-width: 480px) {
+		.nav-actions .cta {
+			display: none;
+		}
+
+		.nav-inner {
+			gap: 12px;
 		}
 	}
 </style>

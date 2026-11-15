@@ -10,6 +10,7 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { subjectColor, CHAPTERS } from '$lib/state/subjects';
 	import { allChapters, allChaptersWithCustom, syllabusChapter, SYLLABUS } from '$lib/state/syllabus';
+	import { defaultElo } from '$lib/state/gamification';
 	import { extractPdfText, extractImageText, matchChapters, matchChaptersAI, type ChapterMatch } from '$lib/services/btest';
 import { triageTodos } from '$lib/services/aiTriage';
 import { buildAcademicConstraintPrompt } from '$lib/services/aiContext';
@@ -45,7 +46,7 @@ async function runAiTriage() {
     triaging = true;
     try {
         const constraint = buildAcademicConstraintPrompt($tracker);
-        const result = await triageTodos(openTodos, $tracker.gamification?.elo || { P: 300, C: 300, M: 300 }, constraint);
+        const result = await triageTodos(openTodos, $tracker.gamification?.elo || defaultElo(), constraint);
         
         updateTracker(s => {
             s.todos = (s.todos || []).map(t => {
@@ -94,6 +95,16 @@ async function runAiTriage() {
 			uiSuccess();
 			if (parentCompleted) celebration.set('All subtasks complete! Task finished! 🎯');
 		}
+	}
+
+	function subtasksOf(item: TodoItem) {
+		return Array.isArray(item.subtasks) ? item.subtasks : [];
+	}
+
+	function subtaskStats(item: TodoItem) {
+		const subs = subtasksOf(item);
+		const doneCount = subs.filter((s) => s.done).length;
+		return { total: subs.length, doneCount, pct: subs.length ? (doneCount / subs.length) * 100 : 0 };
 	}
 
 	function handleSubtaskSubmit(todoId: string) {
@@ -418,6 +429,7 @@ async function runAiTriage() {
 			{#if displayedTodos.length}
 				<ul class="list">
 					{#each displayedTodos as item (item.id)}
+					{@const stats = subtaskStats(item)}
 					<li
 						class="row"
 						class:done={item.done}
@@ -446,12 +458,12 @@ async function runAiTriage() {
 							</span>
 						</button>
 						{#if item.sub}<span class="dot" style="background: {subjectColor(item.sub)}" title={item.sub}></span>{/if}
-						<div class="title-wrap" on:click={() => expandedTodo = expandedTodo === item.id ? null : item.id} on:keydown={(e) => e.key === 'Enter' && (expandedTodo = expandedTodo === item.id ? null : item.id)} tabindex="0" role="button">
+						<div class="title-wrap" on:click={() => expandedTodo = expandedTodo === item.id ? null : item.id} on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); expandedTodo = expandedTodo === item.id ? null : item.id; } }} tabindex="0" role="button">
 							<span class="title">{item.title}</span>
-							{#if item.subtasks && item.subtasks.length > 0}
+							{#if stats.total > 0}
 								<div class="sub-progress">
-									<div class="bar"><div class="fill" style="width: {(item.subtasks.filter(s => s.done).length / item.subtasks.length) * 100}%"></div></div>
-									<span class="pct">{item.subtasks.filter(s => s.done).length}/{item.subtasks.length}</span>
+									<div class="bar"><div class="fill" style="width: {stats.pct}%"></div></div>
+									<span class="pct">{stats.doneCount}/{stats.total}</span>
 								</div>
 							{/if}
 						</div>
@@ -481,8 +493,8 @@ async function runAiTriage() {
 					</li>
 					{#if expandedTodo === item.id}
 						<div class="subtasks-container" transition:slide={{ duration: 200 }}>
-							{#if item.subtasks}
-								{#each item.subtasks as sub (sub.id)}
+							{#if stats.total > 0}
+								{#each subtasksOf(item) as sub (sub.id)}
 									<div class="sub-row" class:done={sub.done}>
 										<button
 											type="button"
@@ -1562,7 +1574,7 @@ async function runAiTriage() {
 	.tick.on { border-color: #2f9e6e; background: #2f9e6e; color: #fff; }
 
 	@media (max-width: 768px) {
-		.todo { padding-bottom: 3.5rem; }
+		.todo { padding-bottom: calc(96px + max(env(safe-area-inset-bottom), 16px)); }
 		.grip { display: none !important; }
 		.tabs { width: 100%; display: flex; }
 		.tabs button { flex: 1; padding: 0 0.5rem; text-align: center; }

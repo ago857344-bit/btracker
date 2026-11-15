@@ -1,6 +1,10 @@
-import { derived } from 'svelte/store';
+import { derived, readable } from 'svelte/store';
 import { buildUnlockCtx, resolveLoadout } from '$lib/state/cosmetics';
-import { streakDays, tracker } from './tracker';
+import { tracker, streakDays } from '$lib/stores/tracker';
+import { createInitialTrackerState } from '$lib/state/defaults';
 
-export const unlockCtx = derived([tracker, streakDays], ([$tracker, $streak]) => buildUnlockCtx($tracker, $streak));
-export const loadout = derived([tracker, unlockCtx], ([$tracker, $ctx]) => resolveLoadout($tracker, $ctx));
+const safeTracker = tracker ?? readable(createInitialTrackerState());
+const safeStreak = streakDays ?? readable(0);
+
+export const unlockCtx = derived([safeTracker, safeStreak], ([$tracker, $streak]) => buildUnlockCtx($tracker, $streak));
+export const loadout = derived([safeTracker, unlockCtx], ([$tracker, $ctx]) => resolveLoadout($tracker, $ctx));

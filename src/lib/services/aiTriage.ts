@@ -1,4 +1,5 @@
 import { askGemini } from '$lib/services/gemini';
+import { SEASON_START_ELO } from '$lib/state/gamification';
 import type { TodoItem } from '$lib/types/tracker';
 
 export async function triageTodos(
@@ -9,10 +10,10 @@ export async function triageTodos(
     const prompt = `
 You are an elite JEE Mentor AI. The student has requested an "AI Smart Triage" of their To-Do list based on game theory and their current Elo ratings.
 ${academicConstraints}
-Current Elo Ratings (Scale: 300 = Starting/Bronze, 500–800 = Silver, 800–1200 = Gold, 1200+ = Diamond/Elite, 1600+ = Grandmaster):
-Physics: ${elo.P ?? 300}
-Chemistry: ${elo.C ?? 300}
-Maths: ${elo.M ?? 300}
+Current Elo Ratings (Scale: ${SEASON_START_ELO} = Starting/Bronze, 500–800 = Silver, 800–1200 = Gold, 1200+ = Diamond/Elite, 1600+ = Grandmaster):
+Physics: ${elo.P ?? SEASON_START_ELO}
+Chemistry: ${elo.C ?? SEASON_START_ELO}
+Maths: ${elo.M ?? SEASON_START_ELO}
 
 Here are their pending tasks (ID and Title):
 ${todos.map(t => `- [${t.id}] ${t.title}`).join('\n')}

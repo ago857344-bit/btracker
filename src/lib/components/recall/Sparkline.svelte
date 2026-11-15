@@ -154,7 +154,7 @@
 		align-items: center;
 		gap: 0.4rem;
 		padding: 0.3rem 0.5rem;
-		background: var(--surface-card);
+		background: var(--surface-popup-solid);
 		border: 1px solid var(--border-subtle);
 		border-radius: 8px;
 		font-size: 0.65rem;

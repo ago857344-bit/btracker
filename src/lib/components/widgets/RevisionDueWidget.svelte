@@ -82,8 +82,8 @@
 				</div>
 				<div class="mini-body">
 					{#if latestMock}
-						<b>{latestMock.score} <small>/ {latestMock.totalMarks}</small></b>
-						<small>{latestMock.name.slice(0, 14)}</small>
+						<b>{latestMock.score} <small>/ {latestMock.totalMarks || 300}</small></b>
+						<small>{(latestMock.name || 'Mock Paper').slice(0, 14)}</small>
 					{:else}
 						<b>No Mocks</b>
 						<small>Log to track errors</small>

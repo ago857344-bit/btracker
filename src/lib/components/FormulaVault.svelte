@@ -4,6 +4,7 @@
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import { JEE_FORMULAS, type FormulaItem } from '$lib/data/formulas';
 	import { uiClick } from '$lib/utils/feedback';
+	import { ensureKatex, renderMath as renderKatex } from '$lib/utils/katex';
 	import { formulaVaultFilter, openTestDaySheet, tracker, updateTracker, celebration } from '$lib/stores/tracker';
 	import type { CustomFormula } from '$lib/types/tracker';
 
@@ -99,17 +100,13 @@
 		});
 	}
 
-	let katexModule: any = null;
 	let renderTick = 0;
-	async function ensureKatex() {
-		if (!katexModule) {
-			const mod = await import('katex');
-			katexModule = mod.default || mod;
-			renderTick++;
-		}
+	async function loadKatex() {
+		const mod = await ensureKatex();
+		if (mod) renderTick++;
 	}
-	$: if (open && !katexModule) {
-		ensureKatex();
+	$: if (open) {
+		loadKatex();
 	}
 
 	$: if (open && $formulaVaultFilter) {
@@ -166,26 +163,8 @@
 		}, 1800);
 	}
 
-	function escapeHtml(str: string): string {
-		return str
-			.replace(/&/g, '&amp;')
-			.replace(/</g, '&lt;')
-			.replace(/>/g, '&gt;')
-			.replace(/"/g, '&quot;');
-	}
-
 	function renderMath(tex: string, _tick = 0): string {
-		if (katexModule) {
-			try {
-				return katexModule.renderToString(tex, {
-					displayMode: true,
-					throwOnError: false
-				});
-			} catch {
-				return `<code class="math-fallback">${escapeHtml(tex)}</code>`;
-			}
-		}
-		return `<code class="math-fallback">${escapeHtml(tex)}</code>`;
+		return renderKatex(tex, true);
 	}
 
 	$: allFormulas = [...JEE_FORMULAS, ...($tracker.customFormulas || [])] as FormulaItem[];

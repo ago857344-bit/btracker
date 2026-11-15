@@ -17,34 +17,53 @@
 	import MobileBottomNav from '$lib/components/MobileBottomNav.svelte';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import GlobalOverlays from '$lib/components/GlobalOverlays.svelte';
-	import AIOmentor from '$lib/components/ui/AIOmentor.svelte';
 	import CommandPalette from '$lib/components/ui/CommandPalette.svelte';
 	import AccountMenu from '$lib/components/AccountMenu.svelte';
 	import StreakButton from '$lib/components/StreakButton.svelte';
 	import TriRingsButton from '$lib/components/ui/TriRingsButton.svelte';
-	import FormulaVault from '$lib/components/FormulaVault.svelte';
-	import TestDaySheetModal from '$lib/components/tests/TestDaySheetModal.svelte';
+	import QuickActionsButton from '$lib/components/ui/QuickActionsButton.svelte';
 	import PwaBanner from '$lib/components/PwaBanner.svelte';
 	import DynamicIsland from '$lib/components/ui/DynamicIsland.svelte';
 	import PipFloatingIsland from '$lib/components/ui/PipFloatingIsland.svelte';
-	import Onboarding from '$lib/components/Onboarding.svelte';
-	import FeynmanDuckModal from '$lib/components/feynman/FeynmanDuckModal.svelte';
+	import AppErrorFallback from '$lib/components/AppErrorFallback.svelte';
+	import { installErrorReporter } from '$lib/services/errorReporter';
 	import { hydrateTracker } from '$lib/services/hydrate';
 	import { startSync } from '$lib/services/sync';
 	import { THEME_PRESETS, isDarkTheme, wallpaperCss, resolveLiveWallpaper, resolveEcoMode, isMobileDevice, isBuiltinWallpaper, EXTRA_WALLPAPERS, getActiveWallpaper, isVideoWallpaper } from '$lib/state/themes';
 	import { authReady, authConfigured, currentUser, hasSkippedLogin, sessionResolved, syncStatus } from '$lib/stores/auth';
-	import { saveStatus, tracker, formulaVaultOpen, testDaySheetOpen, targetsModalOpen, autoCheckStreakFreeze, feynmanDuckOpen, wrappedStoryOpen, recapModalOpen, commandPaletteOpen, startDayRolloverWatch } from '$lib/stores/tracker';
-	import BTrackerWrappedModal from '$lib/components/stats/BTrackerWrappedModal.svelte';
+	import { saveStatus, tracker, formulaVaultOpen, testDaySheetOpen, targetsModalOpen, autoCheckStreakFreeze, feynmanDuckOpen, wrappedStoryOpen, commandPaletteOpen, startDayRolloverWatch, quickLogOpen, openQuickLog, closeQuickLog, studySessionOpen, openStudySession, closeStudySession, zenMode, toggleZenMode, shortcutsModalOpen } from '$lib/stores/tracker';
 	import { loadout } from '$lib/stores/cosmetics';
 	import { sidebarDragWidth } from '$lib/stores/sidebar';
 	import { themePreview } from '$lib/stores/themePreview';
-	import { globalTimer } from '$lib/stores/timerState';
-	import HotkeyCheatsheetModal from '$lib/components/ui/HotkeyCheatsheetModal.svelte';
+	import { globalTimer, timerSession, primaryTimerAction, addFiveMinutes, startFocusSession } from '$lib/stores/timerState';
+	import SmartStudyNotification from '$lib/components/notifications/SmartStudyNotification.svelte';
+	import ContextualDiscoveryToast from '$lib/components/notifications/ContextualDiscoveryToast.svelte';
+	import { recordFeatureVisit } from '$lib/services/discovery';
+	import type { UiPreferences } from '$lib/types/tracker';
 	import { sampleVideoFrame, analyzeWallpaperLuminance, clearWallpaperContrast, activeWallpaperColors } from '$lib/utils/wallpaperContrast';
+	import { getLandingTheme, applyLandingTheme } from '$lib/utils/landingTheme';
 
 	let mobileOpen = false;
-	let hotkeyModalOpen = false;
-	let aiMentorReady = false;
+	let smartNotifOpen = false;
+	let aiMentorReady = true;
+	let lastTrackedPath = '';
+	let AIOmentorComponent: any = null;
+	let aiMentorLoadStarted = false;
+
+	$: if (browser && !isPreview && !isAuthRoute && !aiMentorLoadStarted) {
+		aiMentorLoadStarted = true;
+		import('$lib/components/ui/AIOmentor.svelte').then((module) => {
+			AIOmentorComponent = module.default;
+		});
+	}
+
+	$: if (browser && $page?.url?.pathname && $page.url.pathname !== lastTrackedPath) {
+		lastTrackedPath = $page.url.pathname;
+		const segment = $page.url.pathname.replace(/^\//, '').split('/')[0] || 'home';
+		recordFeatureVisit(segment);
+	}
+	let gPending = false;
+	let gTimer: any = null;
 
 	// Sidebar state lives in tracker.ui so it persists across reloads and syncs across devices.
 	$: collapsed = $tracker.ui?.sidebarCollapsed ?? false;
@@ -52,7 +71,7 @@
 
 	let touchStartX = 0;
 	let touchStartY = 0;
-	const mainRoutes = ['/', '/log', '/focus', '/todo', '/settings'];
+	const mainRoutes = ['/', '/log', '/focus', '/revise', '/plan', '/tests', '/dump', '/todo', '/settings'];
 
 	function handleTouchStart(e: TouchEvent) {
 		touchStartX = e.changedTouches[0].screenX;
@@ -70,7 +89,7 @@
 
 		if (Math.abs(diffX) > 75 && Math.abs(diffY) < 50) {
 			let target = (e.target instanceof Element ? e.target : (e.target as Node)?.parentElement) as HTMLElement | null;
-			if (target?.closest('input, textarea, select, [contenteditable="true"], .slider, [role="slider"]')) return;
+			if (target?.closest('input, textarea, select, [contenteditable="true"], .slider, [role="slider"], .table-container, .heatmap-scroll, .matrix-scroll, table, pre, code, .canvas-container, .chart-container')) return;
 			let isScrollable = false;
 			while (target && target !== e.currentTarget) {
 				if (target.classList && target.classList.contains('flashcard')) {
@@ -89,7 +108,6 @@
 
 			if (isScrollable) return;
 
-			// @ts-ignore
 			const currentIdx = mainRoutes.indexOf($page.url.pathname);
 			if (currentIdx === -1) return;
 
@@ -227,6 +245,7 @@
 		'/dump': 'Study Dump', '/tests': 'Tests', '/stats': 'Stats', '/reminders': 'Reminders', '/settings': 'Settings'
 	};
 	$: isPreview = $page.url.searchParams.get('preview') === '1';
+	$: isHudView = $page.url.searchParams.get('view') === 'compact-hud';
 	$: isAuthRoute = $page.url.pathname === '/login' || $page.url.pathname.startsWith('/auth/');
 	$: isPublicLanding = !isPreview && $page.url.pathname === '/' && $authConfigured && !$currentUser && !$hasSkippedLogin;
 	$: isMarketingLanding =
@@ -242,11 +261,34 @@
 		$page.url.pathname === '/stages' ||
 		$page.url.pathname === '/system' ||
 		$page.url.pathname === '/faq';
+	// The marketing skin flag is read by site.css; clear it when app chrome returns.
+	function syncLandingTheme(pathname: string) {
+		const root = document.documentElement;
+		const themed =
+			pathname === '/welcome' ||
+			pathname === '/landing' ||
+			pathname === '/system' ||
+			pathname === '/stages' ||
+			pathname === '/playbooks' ||
+			pathname.startsWith('/playbooks/') ||
+			pathname === '/faq';
+		if (!themed) {
+			root.removeAttribute('data-landing-theme');
+		} else if (pathname === '/landing') {
+			applyLandingTheme('dark');
+		} else if (pathname === '/welcome') {
+			applyLandingTheme('light');
+		} else {
+			root.setAttribute('data-landing-theme', getLandingTheme());
+		}
+	}
+	$: if (browser && $page?.url?.pathname) syncLandingTheme($page.url.pathname);
+
 	$: currentTitle = $page.url.pathname === '/log' && $tracker.coaching_type === 'GENERIC'
 		? 'Study Log'
 		: titles[$page.url.pathname] ?? 'BTracker';
 	$: saveLabel = $saveStatus === 'saving' ? 'Saving' : $saveStatus === 'error' ? 'Save failed' : 'Saved';
-	$: if (browser && $authReady && $sessionResolved) {
+	$: if (browser && !isHudView && $authReady && $sessionResolved) {
 		const hasAuth = $authConfigured;
 		if (hasAuth) {
 			if (isAuthRoute && $currentUser) void goto('/', { replaceState: true });
@@ -257,7 +299,7 @@
 		}
 	}
 
-	function applyTheme(state: { theme: string; ui: { accent: string, wallpaper?: string | null } }) {
+	function applyTheme(state: { theme: string; ui: UiPreferences }) {
 		const root = document.documentElement;
 		root.setAttribute('data-theme', state.theme);
 		if (!$themePreview.active) {
@@ -287,18 +329,9 @@
 		}
 
 		root.style.setProperty('--accent-contrast', getAccentContrast(state.ui.accent, state.theme));
-		
-		if (isDarkTheme(state.theme)) {
-			root.style.setProperty('--surface-popup', state.theme === 'catalyst' || state.theme === 'green' ? 'rgba(21, 33, 26, 0.96)' : 'rgba(18, 16, 32, 0.96)');
-			root.style.setProperty('--surface-popup-solid', state.theme === 'catalyst' || state.theme === 'green' ? '#15211a' : '#121020');
-			root.style.setProperty('--surface-popup-border', 'color-mix(in srgb, var(--border-subtle) 70%, rgba(255, 255, 255, 0.16))');
-		} else {
-			root.style.setProperty('--surface-popup', 'rgba(255, 255, 255, 0.96)');
-			root.style.setProperty('--surface-popup-solid', '#ffffff');
-			root.style.setProperty('--surface-popup-border', 'color-mix(in srgb, var(--border-subtle) 80%, rgba(0, 0, 0, 0.08))');
-		}
-		
-		const themeDef = THEME_PRESETS.find(t => t.id === state.theme);		if (themeDef && themeDef.confetti) {
+
+		const themeDef = THEME_PRESETS.find(t => t.id === state.theme);
+		if (themeDef && themeDef.confetti) {
 			root.style.setProperty('--aurora-1', themeDef.confetti[0] || state.ui.accent);
 			root.style.setProperty('--aurora-2', themeDef.confetti[1] || '#69db7c');
 			root.style.setProperty('--aurora-3', themeDef.confetti[2] || '#b197fc');
@@ -309,7 +342,6 @@
 		}
 
 		const effectiveWallpaper = isFirstTimeOrUnauth ? null : getActiveWallpaper(state.theme, state.ui.wallpaper);
-		// @ts-ignore
 		const eco = resolveEcoMode(state.ui.ecoMode);
 		
 		if (effectiveWallpaper) {
@@ -325,7 +357,6 @@
 		}
 
 		// Inject dynamic glass opacity based on user preference
-		// @ts-ignore
 		const opacity = state.ui.glassStrength ?? 45;
 		const t = 100 - opacity;
 		const st = Math.min(100, t + 7);
@@ -357,7 +388,6 @@
 			}
 		}
 		
-		// @ts-ignore
 		if (state.ui.reducedMotion) {
 			root.setAttribute('data-reduced-motion', 'true');
 		} else {
@@ -385,7 +415,7 @@
 			ecoMode: previewTheme.wallpaper ? false : $tracker.ui.ecoMode
 		}
 		: $tracker.ui;
-	$: if (browser) {
+	$: if (browser && !isHudView) {
 		applyTheme({
 			theme: effectiveTheme,
 			ui: isPreview ? { ...effectiveUi, accent: '#6d5dfc', wallpaper: null } : effectiveUi
@@ -412,8 +442,59 @@
 	}
 
 	let stopDayRolloverWatch: (() => void) | undefined;
+	let stopTauriBridge: (() => void) | undefined;
+	let tauriBridgeDisposed = false;
+
+	async function connectTauriBridge() {
+		try {
+			const { listen, emit } = await import('@tauri-apps/api/event');
+			if (tauriBridgeDisposed) return;
+
+			const unlisteners = await Promise.all([
+				listen('tray-start-focus', () => startFocusSession(25)),
+				listen('tray-toggle-timer', () => primaryTimerAction()),
+				listen('tray-quick-log', () => openQuickLog()),
+				listen<string>('global-hotkey', (event) => {
+					if (event.payload === 'toggle-timer') primaryTimerAction();
+				}),
+				// Controls tapped on the floating HUD are forwarded here so the main
+				// window stays the single owner of the timer session.
+				listen<string>('hud-timer-action', (event) => {
+					if (event.payload === 'toggle') primaryTimerAction();
+					else if (event.payload === 'add-five') addFiveMinutes();
+				}),
+				listen('hud-ready', () => {
+					void emit('timer-sync', $timerSession);
+				})
+			]);
+
+			let lastSignature = '';
+			const unsubscribe = timerSession.subscribe((s) => {
+				const signature = [s.tab, s.running, s.dialTime, s.subject ?? '', s.focusChapter, s.swChapter, s.remaining, s.elapsed].join('|');
+				if (signature === lastSignature) return;
+				lastSignature = signature;
+				void emit('timer-sync', s);
+			});
+
+			stopTauriBridge = () => {
+				unlisteners.forEach((unlisten) => unlisten());
+				unsubscribe();
+			};
+			if (tauriBridgeDisposed) stopTauriBridge();
+		} catch (error) {
+			console.warn('Tauri desktop bridge unavailable:', error);
+		}
+	}
 
 	onMount(() => {
+		const stopErrorReporter = installErrorReporter();
+		if (isHudView) {
+			document.documentElement.classList.add('tauri-hud');
+			return () => {
+				document.documentElement.classList.remove('tauri-hud');
+				stopErrorReporter();
+			};
+		}
 		if (isPreview) {
 			document.documentElement.classList.add('btracker-preview');
 			document.documentElement.setAttribute('data-fx', 'none');
@@ -435,15 +516,14 @@
 			});
 		}
 		isMobile = isMobileDevice();
+		if (!isPreview && '__TAURI_INTERNALS__' in window) {
+			void connectTauriBridge();
+		}
 		const onResize = () => { isMobile = isMobileDevice(); };
 		window.addEventListener('resize', onResize, { passive: true });
 		const stopFx = loadout.subscribe((l) => document.documentElement.setAttribute('data-fx', isPreview ? 'none' : l.fx));
 		if (!isPreview) {
-			if ('requestIdleCallback' in window) {
-				(window as any).requestIdleCallback(() => { aiMentorReady = true; }, { timeout: 1200 });
-			} else {
-				setTimeout(() => { aiMentorReady = true; }, 350);
-			}
+			aiMentorReady = true;
 		}
 		const unlockVideo = () => {
 			if (bgVideo && bgVideo.paused && activeVideoUrl) {
@@ -454,6 +534,8 @@
 		window.addEventListener('click', unlockVideo, { passive: true });
 		window.addEventListener('touchstart', unlockVideo, { passive: true });
 		return () => {
+			tauriBridgeDisposed = true;
+			stopTauriBridge?.();
 			window.removeEventListener('resize', onResize);
 			window.removeEventListener('click', unlockVideo);
 			window.removeEventListener('touchstart', unlockVideo);
@@ -462,6 +544,7 @@
 			document.documentElement.classList.remove('btracker-preview');
 			if (pointerRaf) cancelAnimationFrame(pointerRaf);
 			stopFx();
+			stopErrorReporter();
 		};
 	});
 	$: currentThemePreset = THEME_PRESETS.find(t => t.id === effectiveTheme);
@@ -508,18 +591,24 @@
 
 	$: showOnboarding = !isPreview && (((!isAuthRoute && $authReady && $syncStatus !== 'pulling' && !!$currentUser && !$tracker.onboarded)) || $targetsModalOpen);
 
-	$: anyOverlayOpen = Boolean(hotkeyModalOpen || $formulaVaultOpen || $testDaySheetOpen || $feynmanDuckOpen || $wrappedStoryOpen || $recapModalOpen || $commandPaletteOpen || $targetsModalOpen);
+	$: anyOverlayOpen = Boolean($shortcutsModalOpen || $formulaVaultOpen || $testDaySheetOpen || $feynmanDuckOpen || $wrappedStoryOpen || $commandPaletteOpen || $targetsModalOpen || $quickLogOpen || $studySessionOpen);
 
 	$: if (typeof document !== 'undefined') {
 		if (anyOverlayOpen) {
 			document.body.dataset.sheetOpen = 'true';
-		} else if (document.body.dataset.sheetOpen && !document.querySelector('.modal-backdrop, .gm-backdrop, .vault-backdrop, .overlay, .island-scrim')) {
-			delete document.body.dataset.sheetOpen;
+		} else if (document.body.dataset.sheetOpen) {
+			const clean = () => {
+				if (!document.querySelector('.modal-backdrop, .gm-backdrop, .vault-backdrop, .overlay, .island-scrim')) {
+					delete document.body.dataset.sheetOpen;
+				}
+			};
+			clean();
+			setTimeout(clean, 60);
+			setTimeout(clean, 220);
 		}
 	}
 
-	const LIGHT_THEMES = new Set(['light', 'notion', 'duolingo', 'anki', 'master']);
-	$: defaultThemeColor = LIGHT_THEMES.has(effectiveTheme) ? '#f7f7fb' : '#11101b';
+	$: defaultThemeColor = isDarkTheme(effectiveTheme) ? '#11101b' : '#f7f7fb';
 	$: hasActiveWallpaper = Boolean((currentWallpaperStr || activeVideoUrl) && !isFirstTimeOrUnauth);
 	$: themeColorMeta = (hasActiveWallpaper && $activeWallpaperColors.bottomHex)
 		? $activeWallpaperColors.bottomHex
@@ -547,29 +636,83 @@
 	on:pointermove={handleGlobalPointerMove}
 	on:pointerout={handleGlobalPointerOut}
 	on:keydown={(event) => {
-		if (event.key === 'Escape') {
-			mobileOpen = false;
-			hotkeyModalOpen = false;
-		}
-		if (event.defaultPrevented || $wrappedStoryOpen || $recapModalOpen) return;
+		if (event.defaultPrevented || $wrappedStoryOpen || isHudView) return;
 		const target = event.target as HTMLElement | null;
 		const tag = target?.tagName?.toLowerCase();
 		const isEditable = target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
-		const isModalOpen = Boolean(anyOverlayOpen || (typeof document !== 'undefined' && (document.body?.dataset?.sheetOpen || document.querySelector('.modal-backdrop, .gm-backdrop, .vault-backdrop, .overlay'))));
-		if (!isEditable && !isModalOpen && !event.ctrlKey && !event.metaKey && !event.altKey && !event.defaultPrevented) {
+		if (isEditable) return;
+
+		if (event.key === 'Escape') {
+			mobileOpen = false;
+			shortcutsModalOpen.set(false);
+			if ($zenMode) zenMode.set(false);
+			closeQuickLog();
+			closeStudySession();
+			return;
+		}
+
+		if ((event.metaKey || event.ctrlKey) && (event.key === 'l' || event.key === 'L')) {
+			event.preventDefault();
+			openQuickLog();
+			return;
+		}
+
+		if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+			const low = event.key.toLowerCase();
+
+			if (gPending) {
+				gPending = false;
+				clearTimeout(gTimer);
+				if (low === 'h') { event.preventDefault(); goto('/'); return; }
+				if (low === 'l') { event.preventDefault(); goto('/log'); return; }
+				if (low === 'f') { event.preventDefault(); goto('/focus'); return; }
+				if (low === 'r') { event.preventDefault(); goto('/revise'); return; }
+				if (low === 'p') { event.preventDefault(); goto('/plan'); return; }
+				if (low === 't') { event.preventDefault(); goto('/tests'); return; }
+				if (low === 'd') { event.preventDefault(); goto('/dump'); return; }
+				if (low === 's') { event.preventDefault(); goto('/stats'); return; }
+			}
+
+			if (low === 'g') {
+				event.preventDefault();
+				gPending = true;
+				clearTimeout(gTimer);
+				gTimer = setTimeout(() => { gPending = false; }, 1200);
+				return;
+			}
+
+			if (low === 'z') {
+				event.preventDefault();
+				toggleZenMode();
+				return;
+			}
+			if (low === 's') {
+				event.preventDefault();
+				openStudySession();
+				return;
+			}
+			if (low === 'l') {
+				event.preventDefault();
+				openQuickLog();
+				return;
+			}
+
 			if (event.key === '?' || (event.key === '/' && event.shiftKey)) {
 				event.preventDefault();
-				hotkeyModalOpen = !hotkeyModalOpen;
-			} else if (event.key === 'f' || event.key === 'F') {
+				shortcutsModalOpen.update((v: boolean) => !v);
+				return;
+			} else if (low === 'f') {
 				event.preventDefault();
 				formulaVaultOpen.update((v) => !v);
+				return;
 			} else if (event.key === ' ') {
-				if ($wrappedStoryOpen || $recapModalOpen) return;
 				event.preventDefault();
 				$globalTimer.toggle();
+				return;
 			} else if (event.key === '+' || event.key === '=') {
 				event.preventDefault();
 				$globalTimer.addFive();
+				return;
 			} else if (event.key === '1') {
 				goto('/');
 			} else if (event.key === '2') {
@@ -585,7 +728,7 @@
 	}}
 />
 
-{#if isAuthRoute || isPublicLanding || isMarketingLanding}
+{#if isHudView || isAuthRoute || isPublicLanding || isMarketingLanding}
 	<slot />
 {:else}
 	{#if activeVideoUrl}
@@ -634,7 +777,8 @@
 		class:sidebar-collapsed={collapsed}
 		class:sidebar-resizing={$sidebarDragWidth !== null}
 		class:aurora-on={$loadout.aurora || themeIsCustom}
-		style:--sidebar-w={sidebarWidth ? `${sidebarWidth}px` : undefined}
+		class:zen-mode={$zenMode}
+		style:--sidebar-w={$zenMode ? '0px' : (sidebarWidth ? `${sidebarWidth}px` : undefined)}
 		class="app-shell"
 	>
 		{#if ($loadout.aurora || themeIsCustom) && !activeVideoUrl}<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>{/if}
@@ -647,33 +791,58 @@
 					<div><p class="breadcrumb">BTracker <span>/</span> {currentTitle}</p><h2>{currentTitle}</h2></div>
 				</div>
 				<div class="topbar-center">
-					<button
-						type="button"
-						class="topbar-search-pill"
-						on:click={() => commandPaletteOpen.set(true)}
-						aria-label="Open command palette"
-					>
-						<NavIcon name="search" size={14} />
-						<span class="search-hint">Search syllabus, log, or run a command...</span>
-						<kbd>⌘K</kbd>
-					</button>
+					{#if $zenMode}
+						<button type="button" class="zen-exit-pill" on:click={() => zenMode.set(false)} title="Exit Zen Mode (Press Z or Esc)">
+							<NavIcon name="bolt" size={13} />
+							<span>Zen Tunnel Vision · Exit (Z)</span>
+						</button>
+					{:else}
+						<button
+							type="button"
+							class="topbar-search-pill"
+							on:click={() => commandPaletteOpen.set(true)}
+							aria-label="Open command palette"
+						>
+							<NavIcon name="search" size={14} />
+							<span class="search-hint">Search syllabus, log, or run a command...</span>
+							<kbd>⌘K</kbd>
+						</button>
+					{/if}
 				</div>
 				<div class="topbar-actions">
 					<div class="telemetry-capsule">
 						<span class:error={$saveStatus === 'error'} class="save-state"><i></i>{saveLabel}</span>
 						<span class="capsule-sep" aria-hidden="true"></span>
+						<button
+							type="button"
+							class="topbar-notif-btn"
+							class:active={smartNotifOpen}
+							on:click={() => (smartNotifOpen = !smartNotifOpen)}
+							title="Smart Study Nudge (AI Recall Assistant)"
+						>
+							<NavIcon name="sparkles" size={13} />
+						</button>
+						<span class="capsule-sep" aria-hidden="true"></span>
 						<StreakButton />
 						<span class="capsule-sep" aria-hidden="true"></span>
 						<TriRingsButton />
 					</div>
-					<a class="quick-add" href="/log"><NavIcon name="plus" size={16} /><span>+ Log</span></a>
+					<button type="button" class="quick-add" on:click={openQuickLog} title="Rapid Question Log (Press L or ⌘L)">
+						<NavIcon name="plus" size={16} /><span>+ Log</span>
+					</button>
+					<QuickActionsButton />
 					<AccountMenu />
 				</div>
 			</header>
 			<main on:touchstart={handleTouchStart} on:touchend={handleTouchEnd}>
 				{#key $page.url.pathname}
 					<div in:fly={{ y: 8, duration: 200, delay: 0, opacity: 1 }} style="height: 100%;">
-						<slot />
+						<svelte:boundary>
+							<slot />
+							{#snippet failed(error, reset)}
+								<AppErrorFallback {error} onRetry={reset} />
+							{/snippet}
+						</svelte:boundary>
 					</div>
 				{/key}
 			</main>
@@ -685,33 +854,60 @@
 		{/if}
 		<DynamicIsland />
 		<PipFloatingIsland />
-		{#if !isPreview && aiMentorReady}
-			<AIOmentor />
+		{#if !isPreview && !isAuthRoute && AIOmentorComponent}
+			<svelte:component this={AIOmentorComponent} />
 		{/if}
 		{#if $formulaVaultOpen}
-			<FormulaVault bind:open={$formulaVaultOpen} />
+			{#await import('$lib/components/FormulaVault.svelte') then { default: FormulaVault }}
+				<FormulaVault bind:open={$formulaVaultOpen} />
+			{/await}
 		{/if}
 		{#if $testDaySheetOpen}
-			<TestDaySheetModal bind:open={$testDaySheetOpen} />
+			{#await import('$lib/components/tests/TestDaySheetModal.svelte') then { default: TestDaySheetModal }}
+				<TestDaySheetModal bind:open={$testDaySheetOpen} />
+			{/await}
 		{/if}
 		{#if !isPreview}
 			<PwaBanner />
 		{/if}
 
 		<CommandPalette />
-		{#if $feynmanDuckOpen}
-			<FeynmanDuckModal />
+		<SmartStudyNotification bind:open={smartNotifOpen} />
+		{#if $quickLogOpen}
+			{#await import('$lib/components/log/QuickLogModal.svelte') then { default: QuickLogModal }}
+				<QuickLogModal />
+			{/await}
 		{/if}
-		{#if hotkeyModalOpen}
-			<HotkeyCheatsheetModal bind:open={hotkeyModalOpen} />
+		{#if $studySessionOpen}
+			{#await import('$lib/components/study/StudySessionModal.svelte') then { default: StudySessionModal }}
+				<StudySessionModal />
+			{/await}
+		{/if}
+		{#if $feynmanDuckOpen}
+			{#await import('$lib/components/feynman/FeynmanDuckModal.svelte') then { default: FeynmanDuckModal }}
+				<FeynmanDuckModal />
+			{/await}
+		{/if}
+		{#if $shortcutsModalOpen}
+			{#await import('$lib/components/ui/HotkeyCheatsheetModal.svelte') then { default: HotkeyCheatsheetModal }}
+				<HotkeyCheatsheetModal bind:open={$shortcutsModalOpen} />
+			{/await}
 		{/if}
 		{#if showOnboarding}
-			<Onboarding />
+			{#await import('$lib/components/Onboarding.svelte') then { default: Onboarding }}
+				<Onboarding />
+			{/await}
 		{/if}
 	</div>
 
+	{#if !isPreview && !isAuthRoute}
+		<ContextualDiscoveryToast />
+	{/if}
+
 	{#if $wrappedStoryOpen}
-		<BTrackerWrappedModal bind:open={$wrappedStoryOpen} />
+		{#await import('$lib/components/stats/BTrackerWrappedModal.svelte') then { default: BTrackerWrappedModal }}
+			<BTrackerWrappedModal bind:open={$wrappedStoryOpen} />
+		{/await}
 	{/if}
 {/if}
 
@@ -739,28 +935,29 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		gap: 1rem;
 		min-height: 76px;
 		padding: 1.15rem clamp(1.5rem, 4vw, 4rem);
 		position: sticky;
 		top: 0;
 		z-index: 30;
-		transition: min-height 0.26s var(--ease-ios-spring), padding 0.26s var(--ease-ios-spring), background 0.26s ease, border-color 0.26s ease, box-shadow 0.26s ease;
+		transition: min-height 0.26s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)), padding 0.26s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)), background 0.26s ease, border-color 0.26s ease, box-shadow 0.26s ease;
 	}
 	.topbar.scrolled {
 		min-height: 62px;
 		padding-top: 0.75rem;
 		padding-bottom: 0.75rem;
 		background: var(--glass-bg, var(--surface-3));
-		backdrop-filter: blur(24px) saturate(180%);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		backdrop-filter: blur(28px) saturate(190%);
+		-webkit-backdrop-filter: blur(28px) saturate(190%);
 		border-bottom: 1px solid var(--border-subtle);
-		box-shadow: 0 4px 24px -8px rgba(0, 0, 0, 0.18);
+		box-shadow: 0 8px 32px -8px rgba(0, 0, 0, 0.22), inset 0 -1px 0 var(--border-subtle), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 	}
-	.page-heading, .topbar-actions { display: flex; align-items: center; }
-	.page-heading { gap: .85rem; }
+	.page-heading, .topbar-actions { display: flex; align-items: center; flex-shrink: 0; }
+	.page-heading { gap: .85rem; min-width: max-content; }
 	.breadcrumb { margin: 0 0 .2rem; color: var(--text-secondary); font-size: .72rem; font-weight: 650; }
 	.breadcrumb span { margin: 0 .26rem; color: color-mix(in srgb, var(--text-secondary), transparent 45%); }
-	h2 { margin: 0; font-size: 1.15rem; line-height: 1.1; letter-spacing: -.035em; font-weight: 800; color: var(--text-primary); }
+	h2 { margin: 0; font-size: 1.15rem; line-height: 1.1; letter-spacing: -.035em; font-weight: 800; color: var(--text-primary); white-space: nowrap; }
 	
 	:global(:root[data-wallpaper='true']:not([data-wallpaper-luminance='bright'])) .topbar:not(.scrolled) .breadcrumb,
 	:global(:root[data-live-wallpaper='true']) .topbar:not(.scrolled) .breadcrumb {
@@ -794,18 +991,85 @@
 		border-radius: 999px;
 		background: var(--surface-2);
 		border: 1px solid var(--border-subtle);
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 8px rgba(0, 0, 0, 0.04);
 		color: var(--text-secondary);
 		font-size: 0.78rem;
 		font-weight: 600;
 		cursor: pointer;
-		transition: all 0.2s var(--ease-ios-spring);
-		width: clamp(200px, 28vw, 360px);
+		transition: all 0.2s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
+		width: clamp(140px, 24vw, 340px);
+		max-width: 100%;
 		box-sizing: border-box;
 	}
 	.topbar-search-pill:hover {
 		border-color: var(--accent);
 		color: var(--text-primary);
-		box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+	}
+	.topbar-search-pill:active {
+		transform: scale(0.98);
+	}
+	.zen-exit-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		height: 34px;
+		padding: 0 0.95rem;
+		border-radius: 999px;
+		background: #111827;
+		border: 1px solid rgba(245, 158, 11, 0.4);
+		color: #fbbf24;
+		font-size: 0.76rem;
+		font-weight: 700;
+		cursor: pointer;
+		box-shadow: 0 0 16px rgba(245, 158, 11, 0.25);
+		transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+		animation: pulseGlow 3s infinite alternate;
+	}
+	.zen-exit-pill:hover {
+		transform: scale(1.02);
+		border-color: #f59e0b;
+		box-shadow: 0 0 22px rgba(245, 158, 11, 0.4);
+	}
+	@keyframes pulseGlow {
+		from { box-shadow: 0 0 12px rgba(245, 158, 11, 0.2); }
+		to { box-shadow: 0 0 20px rgba(245, 158, 11, 0.35); }
+	}
+
+	.topbar-notif-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		border: none;
+		background: transparent;
+		color: var(--text-secondary);
+		cursor: pointer;
+		transition: all 0.15s ease;
+	}
+	.topbar-notif-btn:hover,
+	.topbar-notif-btn.active {
+		color: var(--accent);
+		background: color-mix(in srgb, var(--accent) 15%, transparent);
+	}
+
+	.app-shell.zen-mode {
+		--sidebar-w: 0px !important;
+		padding-left: 0 !important;
+	}
+	.app-shell.zen-mode :global(aside) {
+		transform: translateX(-105%) !important;
+		opacity: 0 !important;
+		pointer-events: none !important;
+		transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease !important;
+	}
+	.app-shell.zen-mode .topbar .topbar-actions .telemetry-capsule,
+	.app-shell.zen-mode .topbar .topbar-actions .quick-add,
+	.app-shell.zen-mode .topbar .topbar-actions :global(.quick-actions-btn),
+	.app-shell.zen-mode .topbar .topbar-actions :global(.account-menu) {
+		display: none !important;
 	}
 	.topbar-search-pill .search-hint {
 		flex: 1;
@@ -814,7 +1078,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		font-size: 0.76rem;
-		color: var(--text-muted);
+		color: var(--text-secondary);
 	}
 	.topbar-search-pill kbd {
 		display: inline-flex;
@@ -829,9 +1093,6 @@
 		line-height: 1;
 		font-weight: 600;
 	}
-	@media (max-width: 768px) {
-		.topbar-center { display: none !important; }
-	}
 	.topbar-actions { display: flex; align-items: center; gap: .65rem; }
 
 	/* Telemetry Capsule (Pillar 3.1) */
@@ -840,10 +1101,12 @@
 		align-items: center;
 		gap: 2px;
 		background: var(--surface-2);
+		backdrop-filter: blur(16px);
+		-webkit-backdrop-filter: blur(16px);
 		border: 1px solid var(--border-subtle);
 		border-radius: 999px;
 		padding: 3px 5px;
-		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 2px 10px rgba(0, 0, 0, 0.06);
 	}
 	.capsule-sep {
 		display: block;
@@ -943,6 +1206,46 @@
 	}
 	.scrim { display: none; }
 	
+	@media (max-width: 1200px) {
+		.topbar-search-pill kbd { display: none; }
+		.topbar-search-pill { width: clamp(120px, 20vw, 240px); }
+	}
+	@media (max-width: 1024px) {
+		.topbar-search-pill {
+			width: 36px;
+			height: 36px;
+			padding: 0;
+			justify-content: center;
+			flex-shrink: 0;
+		}
+		.topbar-search-pill .search-hint,
+		.topbar-search-pill kbd {
+			display: none;
+		}
+		.save-state {
+			padding: 0 0.4rem;
+		}
+	}
+	@media (max-width: 900px) {
+		.topbar {
+			padding-left: 1.25rem;
+			padding-right: 1.25rem;
+		}
+		.save-state {
+			display: none;
+		}
+		.quick-add span {
+			display: none;
+		}
+		.quick-add {
+			width: 36px;
+			height: 36px;
+			padding: 0;
+			justify-content: center;
+			border-radius: 50%;
+		}
+	}
+
 	@media (max-width: 768px) {
 		.app-shell { --sidebar-w: 0px !important; padding-left: 0; }
 		.app-shell.sidebar-collapsed { padding-left: 0; }
@@ -953,6 +1256,7 @@
 			padding-left: 1.15rem;
 			padding-right: 1.15rem;
 			padding-bottom: 0.75rem;
+			gap: 0.5rem;
 			position: sticky;
 			top: 0;
 			z-index: 30;
@@ -990,17 +1294,38 @@
 			box-shadow: 0 4px 18px -4px rgba(0, 0, 0, 0.08) !important;
 		}
 		.breadcrumb { display: none; }
-		.page-heading { gap: 0.6rem; min-width: 0; flex: 1; }
+		.page-heading { gap: 0.6rem; min-width: 0; flex: 1 1 auto; }
 		.page-heading > div { min-width: 0; }
-		.page-heading h2 { font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: clamp(80px, 22vw, 150px); }
+		.page-heading h2 { font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 		@media (max-width: 380px) {
-			.page-heading h2 { max-width: 85px; }
 			.topbar { padding-left: 0.65rem; padding-right: 0.65rem; }
 		}
-		@media (max-width: 340px) {
+		@media (max-width: 480px) {
 			.page-heading h2 { display: none; }
 		}
-		.topbar-actions { gap: 0.35rem; flex-shrink: 0; }
+		.topbar-actions { gap: 0.35rem; flex: 0 0 auto; }
+		.topbar-search-pill {
+			width: 36px;
+			height: 36px;
+			padding: 0;
+			justify-content: center;
+			flex-shrink: 0;
+		}
+		.topbar-search-pill .search-hint,
+		.topbar-search-pill kbd { display: none; }
+		.capsule-sep,
+		.topbar-notif-btn { display: none; }
+		.zen-exit-pill { padding: 0 0.7rem; }
+		.zen-exit-pill span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.telemetry-capsule {
+			padding: 2px 4px !important;
+			gap: 1px !important;
+		}
+		.telemetry-capsule :global(.streak-button),
+		.telemetry-capsule :global(.tri-rings-btn) {
+			padding: 0 4px !important;
+			height: 28px !important;
+		}
 		.mobile-menu {
 			display: grid;
 			width: 38px;
@@ -1029,7 +1354,26 @@
 		.quick-add:active {
 			transform: scale(0.92);
 		}
-		main { padding: 1rem .85rem calc(96px + env(safe-area-inset-bottom, 0px)); }
+		@media (max-width: 600px) {
+			.topbar-actions :global(.signin) {
+				width: 36px;
+				height: 36px;
+				padding: 0;
+				justify-content: center;
+			}
+			.topbar-actions :global(.signin span) {
+				display: none;
+			}
+		}
+		@media (max-width: 480px) {
+			.topbar-actions :global(.quick-actions-wrapper) {
+				display: none;
+			}
+		}
+		main {
+			padding: 1rem .85rem;
+			padding-bottom: calc(88px + max(env(safe-area-inset-bottom), 16px)) !important;
+		}
 		.scrim {
 			display: block;
 			position: fixed;

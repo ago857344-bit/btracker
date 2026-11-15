@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { fade, slide } from 'svelte/transition';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import NavIcon from '$lib/components/NavIcon.svelte';
@@ -7,7 +8,7 @@
 	import QuestionSheet from '$lib/components/log/QuestionSheet.svelte';
 	import AddExerciseModal from '$lib/components/log/AddExerciseModal.svelte';
 	import UniversalLog from '$lib/components/log/UniversalLog.svelte';
-	import { setQuestionCount, tracker } from '$lib/stores/tracker';
+	import { setQuestionCount, tracker, batchLogQuestions } from '$lib/stores/tracker';
 	import {
 		allChapters, allChaptersWithCustom, questionCount, syllabusChapter, syllabusModule, syllabusSubject, SYLLABUS, visibleExercises,
 		type SyllabusExercise
@@ -16,16 +17,16 @@
 		accuracyOf, cellClasses, chapterStats, exerciseStats, logTotals, moduleStats, pctOf, subjectStats,
 		type QuestionStats
 	} from '$lib/state/questions';
-	import { getEloRank } from '$lib/state/gamification';
+	import { getEloRank, defaultElo } from '$lib/state/gamification';
 
 	interface View { s: string | null; m: number | null; c: number | null; e: string | null }
 	let view: View = { s: null, m: null, c: null, e: null };
 
 	$: {
-		const s = $page.url.searchParams.get('s');
-		const mStr = $page.url.searchParams.get('m');
-		const cStr = $page.url.searchParams.get('c');
-		const e = $page.url.searchParams.get('e');
+		const s = $page.url.searchParams.get('s') || $page.url.searchParams.get('sc');
+		const mStr = $page.url.searchParams.get('m') || $page.url.searchParams.get('mod');
+		const cStr = $page.url.searchParams.get('c') || $page.url.searchParams.get('ch');
+		const e = $page.url.searchParams.get('e') || $page.url.searchParams.get('ex');
 
 		let m = mStr ? parseInt(mStr, 10) : null;
 		let c = cStr ? parseInt(cStr, 10) : null;
@@ -46,6 +47,22 @@
 	let showAddExercise = false;
 	let newCount = '';
 	let countMsg = '';
+
+	let inlineLogOpen = false;
+	let quickSub: 'P' | 'C' | 'M' = 'P';
+	let inlineLogSuccess = '';
+	let successTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function handleInlineQuickLog(count: number) {
+		const chapters = allChapters(quickSub);
+		const targetCh = chapters[0]?.no || 1;
+		const exercises = visibleExercises($tracker, quickSub, targetCh);
+		const targetEx = exercises[0]?.code || '1';
+		batchLogQuestions({ sc: quickSub, ch: targetCh, ex: targetEx }, count, { stuckCount: 0 });
+		inlineLogSuccess = `+${count} ${syllabusSubject(quickSub)?.short || quickSub} questions logged!`;
+		clearTimeout(successTimer);
+		successTimer = setTimeout(() => { inlineLogSuccess = ''; }, 2400);
+	}
 
 	$: subject = view.s ? syllabusSubject(view.s) : null;
 	$: module = view.s !== null && view.m !== null ? syllabusModule(view.s, view.m) : null;
@@ -85,6 +102,10 @@
 	].filter((b) => b.value > 0);
 </script>
 
+<svelte:head>
+	<title>Log · BTracker</title>
+</svelte:head>
+
 {#if $tracker.coaching_type === 'GENERIC'}
 	<UniversalLog />
 {:else}
@@ -100,7 +121,7 @@
 		<span>/</span><button type="button" class:here={view.e === null} on:click={() => open({ s: view.s, m: view.m, c: chapter.no })}>{chapter.no}. {chapter.name}</button>
 	{/if}
 	{#if exercise}
-		<span>/</span><button type="button" class="here">{exercise.name}</button>
+		<span>/</span><span class="here" aria-current="page">{exercise.name}</span>
 	{/if}
 </nav>
 
@@ -119,16 +140,63 @@
 			<small>{total.correct.toLocaleString()} correct · {total.wrong.toLocaleString()} wrong · {total.cant.toLocaleString()} stuck</small>
 		</div>
 	</div>
+
+	<!-- Inline Quick Problem Counter (Strategy 6: Merge Overlapping Features) -->
+	<div class="log-quick-strip glass">
+		<div class="lqs-head">
+			<div class="lqs-title">
+				<NavIcon name="bolt" size={14} />
+				<strong>Instant Question Counter</strong>
+				<span class="lqs-sub">Log solved DPPs or textbook problems without opening an exercise</span>
+			</div>
+			<button type="button" class="lqs-toggle-btn" on:click={() => (inlineLogOpen = !inlineLogOpen)}>
+				<span>{inlineLogOpen ? 'Hide' : '+ Instant Log'}</span>
+				<NavIcon name={inlineLogOpen ? 'minus' : 'plus'} size={12} />
+			</button>
+		</div>
+
+		{#if inlineLogOpen}
+			<div class="lqs-body" transition:slide={{ duration: 180 }}>
+				<div class="lqs-sub-row">
+					{#each ['P', 'C', 'M'] as sc}
+						{@const subMeta = syllabusSubject(sc)}
+						<button
+							type="button"
+							class="lqs-sub-pill"
+							class:active={quickSub === sc}
+							style="--sc: {subMeta?.accent || 'var(--accent)'}"
+							on:click={() => (quickSub = sc as 'P' | 'C' | 'M')}
+						>
+							<span class="sub-dot"></span>
+							<span>{subMeta?.name || sc}</span>
+						</button>
+					{/each}
+				</div>
+
+				<div class="lqs-actions-row">
+					<span class="lqs-action-label">Quick add to {syllabusSubject(quickSub)?.short || quickSub}:</span>
+					<div class="lqs-btns">
+						<button type="button" class="lqs-btn" on:click={() => handleInlineQuickLog(1)}>+1</button>
+						<button type="button" class="lqs-btn" on:click={() => handleInlineQuickLog(5)}>+5</button>
+						<button type="button" class="lqs-btn primary" on:click={() => handleInlineQuickLog(10)}>+10</button>
+					</div>
+					{#if inlineLogSuccess}
+						<span class="lqs-success-tag" transition:fade>{inlineLogSuccess}</span>
+					{/if}
+				</div>
+			</div>
+		{/if}
+	</div>
 	<div class="grid g3">
 		{#each SYLLABUS as sub (sub.code)}
 			{@const st = subjectStats($tracker, sub.code)}
-			{@const elo = getEloRank(($tracker.gamification?.elo || { P: 300, C: 300, M: 300 })[sub.code as "P" | "C" | "M"] || 300)}
+			{@const elo = getEloRank(($tracker.gamification?.elo || defaultElo())[sub.code as "P" | "C" | "M"])}
 			<button type="button" class="card subj" style="--c: {sub.accent}" on:click={() => open({ s: sub.code })}>
 				<span class="bar"></span>
 				<div class="card-top">
 					<h2>{sub.name}</h2>
 					<div class="top-rights">
-						<span class="elo-tag" style="--elo: {elo.color}"><NavIcon name={elo.icon as any} size={11} /> {elo.name} ({Math.floor(($tracker.gamification?.elo || { P: 300, C: 300, M: 300 })[sub.code as "P" | "C" | "M"] || 300)})</span>
+						<span class="elo-tag" style="--elo: {elo.color}"><NavIcon name={elo.icon as any} size={11} /> {elo.name} ({Math.floor(($tracker.gamification?.elo || defaultElo())[sub.code as "P" | "C" | "M"])})</span>
 						<span class="pct" class:zero={!pctOf(st)}>{pctOf(st)}%</span>
 					</div>
 				</div>
@@ -260,7 +328,7 @@
 	.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-bottom: 1.1rem; color: var(--border-subtle); font-size: .76rem; font-weight: 700; }
 	.crumbs button { border: 0; background: transparent; color: var(--text-secondary); font-size: .76rem; font-weight: 700; padding: .15rem .3rem; border-radius: 7px; }
 	.crumbs button:hover { color: var(--accent); background: var(--accent-soft); }
-	.crumbs button.here { color: var(--text-primary); }
+	.crumbs button.here, .crumbs span.here { color: var(--text-primary); }
 	.pagehead { margin-bottom: 1.3rem; }
 	.eyebrow { margin: 0 0 .3rem; color: var(--accent); font-size: .68rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
 	h1 { margin: 0 0 .35rem; font-size: clamp(1.5rem, 3vw, 2.1rem); letter-spacing: -.04em; }
@@ -349,5 +417,135 @@
 		.row input { width: 100%; min-height: 44px; }
 		.primary { width: 100%; min-height: 44px; }
 		.card-top { flex-wrap: wrap; }
+	}
+
+	.log-quick-strip {
+		background: var(--surface-panel, rgba(24, 24, 27, 0.7));
+		border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+		border-radius: 16px;
+		padding: 12px 14px;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		backdrop-filter: blur(14px);
+		box-shadow: var(--shadow-card, 0 4px 16px rgba(0,0,0,0.06));
+	}
+	.lqs-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.lqs-title {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--accent, #6366f1);
+		font-size: 0.8rem;
+	}
+	.lqs-title strong {
+		color: var(--text-primary);
+	}
+	.lqs-sub {
+		font-size: 0.72rem;
+		color: var(--text-tertiary);
+		margin-left: 4px;
+	}
+	.lqs-toggle-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 4px 10px;
+		border-radius: 99px;
+		border: 1px solid var(--border-subtle);
+		background: var(--surface-subtle);
+		color: var(--text-secondary);
+		font-size: 0.72rem;
+		font-weight: 650;
+		cursor: pointer;
+		transition: all 0.15s ease;
+		font-family: inherit;
+	}
+	.lqs-toggle-btn:hover {
+		color: var(--text-primary);
+		border-color: var(--accent);
+	}
+	.lqs-body {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		padding-top: 8px;
+		border-top: 1px solid var(--border-subtle);
+	}
+	.lqs-sub-row {
+		display: flex;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+	.lqs-sub-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 5px 12px;
+		border-radius: 99px;
+		border: 1px solid var(--border-subtle);
+		background: var(--surface-subtle);
+		color: var(--text-secondary);
+		font-size: 0.75rem;
+		font-weight: 650;
+		cursor: pointer;
+		transition: all 0.15s ease;
+	}
+	.lqs-sub-pill .sub-dot {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--sc);
+	}
+	.lqs-sub-pill.active {
+		background: color-mix(in srgb, var(--sc) 16%, transparent);
+		border-color: var(--sc);
+		color: var(--text-primary);
+	}
+	.lqs-actions-row {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		flex-wrap: wrap;
+	}
+	.lqs-action-label {
+		font-size: 0.75rem;
+		color: var(--text-secondary);
+		font-weight: 600;
+	}
+	.lqs-btns {
+		display: inline-flex;
+		gap: 5px;
+	}
+	.lqs-btn {
+		padding: 4px 12px;
+		border-radius: 7px;
+		border: 1px solid var(--border-subtle);
+		background: var(--surface-subtle);
+		color: var(--text-primary);
+		font-size: 0.75rem;
+		font-weight: 700;
+		cursor: pointer;
+		transition: all 0.15s ease;
+	}
+	.lqs-btn:hover {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+	.lqs-btn.primary {
+		background: var(--accent);
+		color: white;
+		border-color: var(--accent);
+	}
+	.lqs-success-tag {
+		font-size: 0.73rem;
+		font-weight: 700;
+		color: var(--success, #10b981);
 	}
 </style>

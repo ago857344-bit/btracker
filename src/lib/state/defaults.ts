@@ -3,12 +3,15 @@ import type {
 	RevisionState, TrackerState, UiPreferences, WidgetLayout, ChapterRecallData, SubtopicProgress, ModalityTag, StudyFlowMode
 } from '$lib/types/tracker';
 import { createInitialDecayMetrics } from './decay';
+import { SEASON_START_ELO } from './gamification';
 import { dayKeyOf, lastNDays, todayKey } from './dates';
 import { isMobileDevice } from './themes';
 
 export const DEFAULT_POMODORO: PomodoroSettings = {
 	focus: 25, brk: 5, chime: 'both', endless: false, autoBrk: false, autoFocus: false, kind: 'pomo', srQ: 10, srM: 15
 };
+/** Default spaced-repetition decay window, shared by hydration and cloud merges. */
+export const DEFAULT_DECAY_DAYS = 14;
 export const createCustomization = (): CustomizationState => ({
 	subs: [], mods: {}, chs: {}, exs: {}, cnt: {}, ren: {}, num: {}, mod: {}, tags: [], acts: [], refAdded: {}
 });
@@ -81,7 +84,7 @@ const makeSeedChapter = (
 
 export const createRevision = (): RevisionState => ({
 	items: {},
-	decayDays: 14,
+	decayDays: DEFAULT_DECAY_DAYS,
 	chapters: {},
 	dailyHeatmap: {},
 	studyBlocks: [],
@@ -198,7 +201,7 @@ export const getDefaultNavForMode = (mode?: StudyFlowMode): string[] => {
 			return ['/', '/revise', '/tests', '/review', '/stats'];
 		case 'all-features':
 		default:
-			return ['/', '/log', '/review', '/plan', '/tests', '/dump', '/todo', '/focus', '/revise', '/stats', '/reminders'];
+			return ['/', '/log', '/review', '/plan', '/tests', '/dump', '/todo', '/focus', '/revise', '/stats', '/reminders', '/settings'];
 	}
 };
 
@@ -213,9 +216,11 @@ export const createUiPreferences = (): UiPreferences => ({
 	haptics: true,
 	sounds: true,
 	cutoutStyle: 'auto',
-	dashboardLayout: isMobileDevice() ? 'compact' : 'default',
+	dashboardLayout: 'default',
 	sidebarCollapsed: false,
-	studyFlowMode: 'all-features'
+	studyFlowMode: 'all-features',
+	dismissedHints: [],
+	featureVisits: {}
 });
 export const createInitialTrackerState = (): TrackerState => ({
 	stateVersion: 5, d: {}, n: {}, r: {}, x: createCustomization(), h: [], hd: [], log: [], stat: {}, marks: createMarks(), dl: [],
@@ -226,7 +231,7 @@ export const createInitialTrackerState = (): TrackerState => ({
 	studyDump: { files: [] },
 	timetable: { batchName: '', periods: [] },
 	brainDump: '',
-	gamification: { xp: 0, level: 1, elo: { P: 300, C: 300, M: 300 } },
+	gamification: { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } },
 	settings: { focusPet: 'orb' },
 	streakFreezes: { available: 2, usedDates: [] },
 	onboarded: false,

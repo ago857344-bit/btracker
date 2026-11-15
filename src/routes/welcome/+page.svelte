@@ -7,6 +7,7 @@
 	import BrandLogo from '$lib/components/BrandLogo.svelte';
 	import DownloadModal from '$lib/components/DownloadModal.svelte';
 	import GetStartedModal from '$lib/components/GetStartedModal.svelte';
+	import { applyLandingTheme, setLandingThemePref } from '$lib/utils/landingTheme';
 
 	type Mode = 'tracker' | 'mock';
 	type Stage = 'mains' | 'advanced' | 'olympiad';
@@ -263,13 +264,13 @@
 
 	const jsonLd = JSON.stringify(schema);
 
-	let mode: Mode = 'tracker';
+	let mode: Mode = $page.url.searchParams.get('mode') === 'mock' ? 'mock' : 'tracker';
 	let stage: Stage = 'mains';
-	let previewPath = '/';
+	let previewPath = mode === 'mock' ? '/tests' : '/';
 	let mobileOpen = false;
 	let reduced = false;
 
-	let previewInitialSrc = '/?preview=1';
+	let previewInitialSrc = mode === 'mock' ? '/tests?preview=1' : '/?preview=1';
 	let previewDevice: PreviewDevice = 'laptop';
 	let previewIframeEl: HTMLIFrameElement | undefined;
 	let previewFrameEl: HTMLElement | undefined;
@@ -309,9 +310,9 @@
 
 	$: urlMode = $page.url.searchParams.get('mode');
 	$: if (browser && urlMode === 'mock' && mode !== 'mock') {
-		setMode('mock');
+		setMode('mock', false);
 	} else if (browser && !urlMode && mode === 'mock' && $page.url.pathname === '/welcome') {
-		setMode('tracker');
+		setMode('tracker', false);
 	}
 
 	function handleNavClick(href: string) {
@@ -329,11 +330,12 @@
 				el?.scrollIntoView({ behavior: 'smooth' });
 			}
 		} else {
+			applyLandingTheme('light');
 			void goto(href);
 		}
 	}
 
-	function setMode(next: Mode) {
+	function setMode(next: Mode, syncUrl = true) {
 		if (mode === next) return;
 		mode = next;
 		previewSpots = [];
@@ -347,10 +349,8 @@
 			previewLoadTimer = setTimeout(() => (previewLoading = false), 15000);
 			if (typeof window !== 'undefined') {
 				window.scrollTo({ top: 0, behavior: 'smooth' });
-				if (window.history?.replaceState) {
-					const url = new URL(window.location.href);
-					url.searchParams.set('mode', 'mock');
-					window.history.replaceState({}, '', url.toString());
+				if (syncUrl && $page.url.searchParams.get('mode') !== 'mock') {
+					void goto('/welcome?mode=mock', { replaceState: true, noScroll: true, keepFocus: true });
 				}
 			}
 		} else {
@@ -360,10 +360,8 @@
 			previewIframeEl = undefined;
 			if (typeof window !== 'undefined') {
 				window.scrollTo({ top: 0, behavior: 'smooth' });
-				if (window.history?.replaceState) {
-					const url = new URL(window.location.href);
-					url.searchParams.delete('mode');
-					window.history.replaceState({}, '', url.toString());
+				if (syncUrl && $page.url.searchParams.has('mode')) {
+					void goto('/welcome', { replaceState: true, noScroll: true, keepFocus: true });
 				}
 				setTimeout(() => {
 					startReveals();
@@ -451,6 +449,9 @@
 		previewLoading = true;
 		previewSpots = [];
 		previewInitialSrc = `${previewPath}?preview=1&device=${device}`;
+		if (previewIframeEl) {
+			previewIframeEl.src = `${previewPath}?preview=1&device=${device}`;
+		}
 		resizePreview();
 		if (previewLoadTimer) clearTimeout(previewLoadTimer);
 		previewLoadTimer = setTimeout(() => (previewLoading = false), 15000);
@@ -768,6 +769,7 @@
 	}
 
 	onMount(() => {
+		applyLandingTheme('light');
 		// overflow-x: hidden makes body a scroll container and kills the pinned method
 		const htmlEl = document.documentElement;
 		const bodyEl = document.body;
@@ -780,7 +782,7 @@
 		
 		const params = new URLSearchParams(window.location.search);
 		if (params.get('mode') === 'mock') {
-			setMode('mock');
+			setMode('mock', false);
 		} else {
 			startRibbon();
 			startReveals();
@@ -1258,7 +1260,7 @@
 			</section>
 
 		<!-- wx:sections -->
-		<section class="wx-scoop" aria-labelledby="wx-bench-title">
+		<section class="wx-scoop" id="why-us" aria-labelledby="wx-bench-title">
 			<div class="wx-wrap">
 				<div class="wx-scoop-head" data-reveal>
 					<p class="wx-eyebrow wx-eyebrow-light">
@@ -1681,7 +1683,7 @@
 						<a href="/faq">FAQ</a>
 						<a href="/guides">Guides</a>
 						<a href="/goals">Goals</a>
-						<a href="/landing">Dark Mode</a>
+						<a href="/landing" on:click={() => applyLandingTheme('dark')}>Dark Mode</a>
 						<a href="/login">Log in</a>
 					</nav>
 					<p class="wx-footer-note">100% free · No card · No trial clock</p>

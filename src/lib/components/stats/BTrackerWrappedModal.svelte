@@ -6,11 +6,12 @@
 	import { loadout } from '$lib/stores/cosmetics';
 	import { buildWeekReport } from '$lib/state/weekly';
 	import { renderReportImage } from '$lib/services/reportCardImage';
-	import { SUBJECTS, subjectName, subjectColor } from '$lib/state/subjects';
+	import { subjectName, subjectColor } from '$lib/state/subjects';
 	import { uiClick, uiSuccess } from '$lib/utils/feedback';
 	import { logTotals, chapterStats, pctOf, accuracyOf } from '$lib/state/questions';
 	import { allChaptersWithCustom } from '$lib/state/syllabus';
 	import { universalEntries, universalTotals, universalChapters } from '$lib/state/universal';
+	import { defaultElo, SEASON_START_ELO } from '$lib/state/gamification';
 
 	export let open = false;
 
@@ -166,15 +167,15 @@
 
 	// 4. Biggest Elo Comeback
 	$: eloStats = (() => {
-		const elo = $tracker.gamification?.elo || { P: 300, C: 300, M: 300 };
+		const elo = $tracker.gamification?.elo || defaultElo();
 		const subjects = [
-			{ code: 'P', name: 'Physics', elo: elo.P, color: '#3b82f6' },
-			{ code: 'C', name: 'Chemistry', elo: elo.C, color: '#10b981' },
-			{ code: 'M', name: 'Maths', elo: elo.M, color: '#f59e0b' }
+			{ code: 'P', name: 'Physics', elo: elo.P, color: subjectColor('P') },
+			{ code: 'C', name: 'Chemistry', elo: elo.C, color: subjectColor('C') },
+			{ code: 'M', name: 'Maths', elo: elo.M, color: subjectColor('M') }
 		];
 		subjects.sort((a, b) => b.elo - a.elo);
 		const top = subjects[0];
-		const delta = Math.round(top.elo - 300);
+		const delta = Math.round(top.elo - SEASON_START_ELO);
 		return {
 			subject: top.name,
 			elo: Math.round(top.elo),

@@ -1,4 +1,141 @@
 import { SYLLABUS } from '$lib/state/syllabus';
+import type { MistakeLog, MockTest } from '$lib/types/tracker';
+import { extractPdfTextDocument } from './pdfText';
+
+export type TestEntry = MockTest;
+
+export interface SubjectBalance {
+	physicsPct: number;
+	chemistryPct: number;
+	mathsPct: number;
+	/** 100 = perfectly equal P : C : M split, 0 = everything in one subject. */
+	parityScore: number;
+}
+
+export interface NegativeMarkingImpact {
+	lostMarks: number;
+	potentialScore: number;
+	potentialPercentileEstimate: number;
+	/** Marks attributable to mistakes tagged Silly or Formula for this paper. */
+	preventableMarks: number;
+}
+
+export interface MarksTrend {
+	/** Percentage-points gained per test, least-squares fit. */
+	slope: number;
+	trend: 'improving' | 'stable' | 'declining';
+	projectedNextScore: number;
+}
+
+const SUBJECT_LABELS: Record<'P' | 'C' | 'M', string> = {
+	P: 'Physics',
+	C: 'Chemistry',
+	M: 'Maths'
+};
+
+function subjectScore(test: TestEntry, code: 'P' | 'C' | 'M'): number {
+	const entry = test.subjects?.[SUBJECT_LABELS[code]] || test.subjects?.[code];
+	return Number(entry?.score) || 0;
+}
+
+function totalMarksOf(test: TestEntry): number {
+	const total = Number(test.totalMarks) || 0;
+	return total > 0 ? total : 300;
+}
+
+/** P : C : M score share plus a 0–100 parity score (100 = even tri-section). */
+export function calculateSubjectBalance(test: TestEntry): SubjectBalance {
+	const scores = [
+		Math.max(0, subjectScore(test, 'P')),
+		Math.max(0, subjectScore(test, 'C')),
+		Math.max(0, subjectScore(test, 'M'))
+	];
+	const total = scores[0] + scores[1] + scores[2];
+	if (total <= 0) {
+		return { physicsPct: 0, chemistryPct: 0, mathsPct: 0, parityScore: 0 };
+	}
+
+	const shares = scores.map((score) => (score / total) * 100);
+	const spread = Math.max(...shares) - Math.min(...shares);
+
+	return {
+		physicsPct: Math.round(shares[0]),
+		chemistryPct: Math.round(shares[1]),
+		mathsPct: Math.round(shares[2]),
+		parityScore: Math.max(0, Math.round(100 - spread))
+	};
+}
+
+/** Negative-marking bleed and the score available if every wrong answer had been right. */
+export function calculateNegativeMarkingImpact(
+	test: TestEntry,
+	mistakes: MistakeLog[] = []
+): NegativeMarkingImpact {
+	const penaltyPerWrong = test.category === 'CET' ? 0 : 1;
+	const incorrect = Math.max(0, Number(test.incorrect) || 0);
+	const lostMarks = incorrect * penaltyPerWrong;
+	const potentialScore = Math.max(0, Number(test.score) || 0) + lostMarks;
+
+	const testName = String(test.name || '').trim().toLowerCase();
+	const preventable = testName
+		? mistakes.filter((mistake) =>
+			mistake.errorType === 'Silly' || mistake.errorType === 'Formula'
+				? String(mistake.testName || '').trim().toLowerCase() === testName
+				: false
+		).length
+		: 0;
+
+	const pct = Math.min(1, potentialScore / totalMarksOf(test));
+	const curve = 1 - Math.exp(-2.5);
+	const percentile = curve > 0 ? (1 - Math.exp(-2.5 * pct)) / curve : 0;
+
+	return {
+		lostMarks,
+		potentialScore: Math.round(potentialScore),
+		potentialPercentileEstimate: Math.max(0, Math.min(100, Math.round(percentile * 1000) / 10)),
+		preventableMarks: Math.min(incorrect, preventable) * penaltyPerWrong
+	};
+}
+
+/** Least-squares trend over the last eight papers, projected one paper forward. */
+export function calculateMarksOverTimeTrend(tests: TestEntry[]): MarksTrend {
+	const ordered = [...tests]
+		.filter((test) => Number(test.date))
+		.sort((a, b) => Number(a.date) - Number(b.date))
+		.slice(-8);
+
+	if (ordered.length < 2) {
+		const last = ordered[ordered.length - 1];
+		return { slope: 0, trend: 'stable', projectedNextScore: last ? Math.round(Number(last.score) || 0) : 0 };
+	}
+
+	const points = ordered.map((test) => ({
+		pct: (Math.max(0, Number(test.score) || 0) / totalMarksOf(test)) * 100,
+		marks: Number(test.score) || 0,
+		total: totalMarksOf(test)
+	}));
+
+	const n = points.length;
+	const meanX = (n - 1) / 2;
+	const meanY = points.reduce((sum, point) => sum + point.pct, 0) / n;
+	let numerator = 0;
+	let denominator = 0;
+	for (let i = 0; i < n; i++) {
+		numerator += (i - meanX) * (points[i].pct - meanY);
+		denominator += (i - meanX) ** 2;
+	}
+	const slope = denominator > 0 ? numerator / denominator : 0;
+
+	const last = points[n - 1];
+	const projectedPct = Math.max(0, Math.min(100, last.pct + slope));
+	const trend: MarksTrend['trend'] = slope > 1 ? 'improving' : slope < -1 ? 'declining' : 'stable';
+
+	return {
+		slope: Math.round(slope * 100) / 100,
+		trend,
+		projectedNextScore: Math.round((projectedPct / 100) * last.total)
+	};
+}
 
 export interface ChapterRef {
 	code: string; subName: string; moduleName: string; no: number; name: string;
@@ -69,9 +206,9 @@ export function matchChapters(text: string, threshold = 0.72): ChapterMatch[] {
 /** Downscales an image via canvas so the request body stays well under Vercel's ~4.5MB limit. */
 async function downscaleImage(file: File, maxDim = 1600, quality = 0.85): Promise<Blob> {
 	const bitmap = await createImageBitmap(file);
+	const canvas = document.createElement('canvas');
 	try {
 		const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
-		const canvas = document.createElement('canvas');
 		canvas.width = Math.max(1, Math.round(bitmap.width * scale));
 		canvas.height = Math.max(1, Math.round(bitmap.height * scale));
 		const ctx = canvas.getContext('2d');
@@ -82,6 +219,8 @@ async function downscaleImage(file: File, maxDim = 1600, quality = 0.85): Promis
 		});
 	} finally {
 		bitmap.close();
+		canvas.width = 0;
+		canvas.height = 0;
 	}
 }
 
@@ -119,7 +258,7 @@ export async function extractImageText(file: File): Promise<string> {
 
 	if (!res.ok) {
 		const errData = await res.json().catch(() => ({}));
-		throw new Error(errData.error || `Image extraction failed. Add OPENROUTER_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY to your environment variables.`);
+		throw new Error(errData.error || `Image extraction failed. Add GROQ_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY to your environment variables.`);
 	}
 	const data = await res.json();
 	if (data.error) throw new Error(data.error);
@@ -129,42 +268,9 @@ export async function extractImageText(file: File): Promise<string> {
 	return data.text;
 }
 
-/** Extracts the plain text of a PDF file (client-side, via pdfjs-dist). Falls back to OCR if text is too sparse. */
+/** Extracts the plain text of a PDF file (client-side, via pdfjs-dist). Rejects scanned PDFs. */
 export async function extractPdfText(file: File): Promise<string> {
-	const pdfjs = await import('pdfjs-dist');
-	const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default as string;
-	pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-	const data = await file.arrayBuffer();
-	const doc = await pdfjs.getDocument({ data }).promise;
-	try {
-		let text = '';
-		for (let page = 1; page <= doc.numPages; page += 1) {
-			const content = await doc.getPage(page);
-			const chunk = await content.getTextContent();
-			let lastY: number | null = null;
-			let line = '';
-			for (const item of chunk.items as { str?: string; transform?: number[] }[]) {
-				if (typeof item.str !== 'string') continue;
-				const y = item.transform?.[5] ?? 0;
-				if (lastY !== null && Math.abs(y - lastY) > 3) { text += `${line}\n`; line = ''; }
-				line += item.str;
-				lastY = y;
-			}
-			text += `${line}\n`;
-		}
-		
-		// If extracted text is too sparse, PDF might be scanned (image-based)
-		if (text.trim().length < 50) {
-			console.warn(`PDF text extraction returned only ${text.trim().length} chars, PDF may be scanned`);
-			throw new Error('This PDF appears to be scanned/image-based. Please convert it to images and upload as JPG/PNG instead, or use a text-based PDF.');
-		}
-		
-		return text;
-	} finally {
-		try {
-			await doc.destroy();
-		} catch {}
-	}
+	return extractPdfTextDocument(file, { minChars: 50, timeoutMs: 12000 });
 }
 
 /**
@@ -221,7 +327,8 @@ Example JSON output:
 	
 	try {
 		// Clean up any markdown json formatting if present
-		const cleanText = data.text.replace(/^\s*```json/m, '').replace(/```\s*$/m, '').trim();
+		const jsonMatch = data.text.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
+		const cleanText = jsonMatch ? jsonMatch[0] : data.text.replace(/^\s*```json/m, '').replace(/```\s*$/m, '').trim();
 		const parsed = JSON.parse(cleanText);
 		const matchesArray = Array.isArray(parsed) ? parsed : (parsed.matches || parsed.chapters);
 		

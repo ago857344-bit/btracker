@@ -21,10 +21,13 @@
 
 	$: GROUPS = [
 		{
-			title: 'Global Essentials',
+			title: 'Global Essentials & Actions',
 			icon: 'sparkles' as const,
 			shortcuts: [
 				{ keys: [cmdKey, 'K'], description: 'Open Command Palette & Quick Search' },
+				{ keys: ['S'], description: 'Start Study Session Launcher' },
+				{ keys: ['L'], description: 'Open Rapid Question Logger' },
+				{ keys: ['Z'], description: 'Toggle Zen / ADHD Tunnel Vision Mode' },
 				{ keys: ['F'], description: 'Toggle Formula Vault & Quick Math Lookup' },
 				{ keys: ['?'], description: 'Show Keyboard Shortcuts (this cheatsheet)' },
 				{ keys: ['Esc'], description: 'Close any active modal, drawer, or palette' }
@@ -35,19 +38,21 @@
 			icon: 'focus' as const,
 			shortcuts: [
 				{ keys: ['Space'], description: 'Start / Pause active Pomodoro or Stopwatch' },
-				{ keys: ['+'], description: 'Add 5 minutes to active study block' },
-				{ keys: ['S'], description: 'Stop and save current session' }
+				{ keys: ['+'], description: 'Add 5 minutes to active study block' }
 			]
 		},
 		{
-			title: 'Quick App Navigation',
+			title: 'Sequential Navigation (Press G then ...)',
 			icon: 'layers' as const,
 			shortcuts: [
-				{ keys: ['1'], description: 'Go to Home Command Center', context: 'Nav' },
-				{ keys: ['2'], description: 'Go to Question Log', context: 'Nav' },
-				{ keys: ['3'], description: 'Go to Focus & Stopwatch', context: 'Nav' },
-				{ keys: ['4'], description: 'Go to Tasks & Brain Dump', context: 'Nav' },
-				{ keys: ['5'], description: 'Go to Settings & Cosmetics', context: 'Nav' }
+				{ keys: ['G', 'H'], description: 'Go to Home Command Center', context: 'Nav' },
+				{ keys: ['G', 'L'], description: 'Go to Question Log', context: 'Nav' },
+				{ keys: ['G', 'F'], description: 'Go to Focus & Stopwatch', context: 'Nav' },
+				{ keys: ['G', 'R'], description: 'Go to Active Recall Flashcards', context: 'Nav' },
+				{ keys: ['G', 'P'], description: 'Go to Planner & Timetable', context: 'Nav' },
+				{ keys: ['G', 'T'], description: 'Go to Tests & Score Analysis', context: 'Nav' },
+				{ keys: ['G', 'D'], description: 'Go to Study Dump Scratchpad', context: 'Nav' },
+				{ keys: ['G', 'S'], description: 'Go to Stats & Standing', context: 'Nav' }
 			]
 		}
 	];

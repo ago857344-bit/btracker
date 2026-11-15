@@ -23,7 +23,12 @@
 	type RevTab = 'due' | 'critical' | 'all';
 	const RATINGS: [number, string][] = [[1, 'Again'], [3, 'Hard'], [4, 'Good'], [5, 'Easy']];
 	import FlashcardsPanel from '$lib/components/revise/FlashcardsPanel.svelte';
-	let viewMode: 'topic' | 'flashcards' = 'topic';
+	import QuestionReviewPanel from '$lib/components/revise/QuestionReviewPanel.svelte';
+	import RemindersPanel from '$lib/components/revise/RemindersPanel.svelte';
+	import { goto } from '$app/navigation';
+
+	type ViewMode = 'topic' | 'flashcards' | 'stuck' | 'reminders';
+	let viewMode: ViewMode = 'topic';
 	let tab: RevTab = "due";
 	let query = '';
 	let subFilter = '';
@@ -35,10 +40,18 @@
 	let crashCourseKey = '';
 	let ratingFor: string | null = null;
 
-	$: if ($page.url.searchParams.get('view') === 'flashcards') {
-		viewMode = 'flashcards';
-	} else if ($page.url.searchParams.get('view') === 'topic') {
-		viewMode = 'topic';
+	$: {
+		const v = $page.url.searchParams.get('view');
+		if (v === 'flashcards' || v === 'stuck' || v === 'reminders' || v === 'topic') {
+			viewMode = v;
+		}
+	}
+
+	function selectViewMode(mode: ViewMode) {
+		viewMode = mode;
+		const url = new URL($page.url);
+		url.searchParams.set('view', mode);
+		void goto(url.toString(), { replaceState: true, noScroll: true, keepFocus: true });
 	}
 
 	$: today = todayKey();
@@ -124,11 +137,9 @@
 	let activeChapter: ChapterRecallData | null = null;
 
 	function handleRevise(chapterKey: string) {
-		console.log('Revise clicked for', chapterKey);
 		activeChapterKey = chapterKey;
 		activeChapter = $tracker.rev.chapters[chapterKey] ?? recallChapters.find((c) => c.chapterKey === chapterKey) ?? null;
 		reviseOpen = true;
-		console.log('reviseOpen set to', reviseOpen);
 	}
 
 	let lastHandledReviseParam = '';
@@ -159,20 +170,51 @@
 <section class="revise">
 	<header class="page-header">
 		<div class="page-header-copy">
-			<span class="page-eyebrow">Spaced Repetition Engine</span>
-			<h1 class="page-title">Active Recall Hub</h1>
-			<p class="page-subtitle">Track cognitive memory half-lives, smash forgetting curves, and master active recall.</p>
+			<span class="page-eyebrow">
+				{#if viewMode === 'topic'}Spaced Repetition Engine
+				{:else if viewMode === 'flashcards'}Active Recall Decks
+				{:else if viewMode === 'stuck'}Smart Doubt Queue
+				{:else}Revision Milestones & Deadlines{/if}
+			</span>
+			<h1 class="page-title">
+				{#if viewMode === 'topic'}Active Recall Hub
+				{:else if viewMode === 'flashcards'}Flashcards
+				{:else if viewMode === 'stuck'}Question Review
+				{:else}Reminders{/if}
+			</h1>
+			<p class="page-subtitle">
+				{#if viewMode === 'topic'}Track cognitive memory half-lives, smash forgetting curves, and master active recall.
+				{:else if viewMode === 'flashcards'}Master definitions, formulas, and flashcard queues with SM-2 spaced repetition.
+				{:else if viewMode === 'stuck'}Questions you marked stuck or retry across physics, chemistry, and mathematics modules.
+				{:else}Stay ahead of target dates, upcoming tests, and spaced revision milestones.{/if}
+			</p>
 		</div>
 		<div class="page-header-actions">
-			<div class="segmented-control" role="tablist" aria-label="Revise View Mode">
-				<button type="button" class:active={viewMode === 'topic'} on:click={() => viewMode = 'topic'}>Topic Decay</button>
-				<button type="button" class:active={viewMode === 'flashcards'} on:click={() => viewMode = 'flashcards'}>Flashcards</button>
+			<div class="segmented-control mode-selector" role="tablist" aria-label="Revise View Mode">
+				<button type="button" class:active={viewMode === 'topic'} on:click={() => selectViewMode('topic')}>
+					<NavIcon name="revise" size={13} />
+					<span>Topic Decay</span>
+				</button>
+				<button type="button" class:active={viewMode === 'flashcards'} on:click={() => selectViewMode('flashcards')}>
+					<NavIcon name="layers" size={13} />
+					<span>Flashcards</span>
+				</button>
+				<button type="button" class:active={viewMode === 'stuck'} on:click={() => selectViewMode('stuck')}>
+					<NavIcon name="target" size={13} />
+					<span>Review</span>
+				</button>
+				<button type="button" class:active={viewMode === 'reminders'} on:click={() => selectViewMode('reminders')}>
+					<NavIcon name="reminders" size={13} />
+					<span>Reminders</span>
+				</button>
 			</div>
-			<button type="button" class="duck-header-btn" on:click={() => openFeynmanDuck()} title="Socratic Feynman Duck (Explain to Learn)">
-				🦆 Teach Duck
-			</button>
-			<button type="button" class="btn-icon" on:click={() => (manualOpen = true)} title="How this works"><NavIcon name="info" size={16} /></button>
-			<button type="button" class="add" on:click={() => (addOpen = true)}><NavIcon name="plus" size={15} /> Add Chapter</button>
+			{#if viewMode === 'topic'}
+				<button type="button" class="duck-header-btn" on:click={() => openFeynmanDuck()} title="Socratic Feynman Duck (Explain to Learn)">
+					🦆 Teach Duck
+				</button>
+				<button type="button" class="btn-icon" on:click={() => (manualOpen = true)} title="How this works"><NavIcon name="info" size={16} /></button>
+				<button type="button" class="add" on:click={() => (addOpen = true)}><NavIcon name="plus" size={15} /> Add Chapter</button>
+			{/if}
 		</div>
 	</header>
 
@@ -256,8 +298,12 @@
 			</div>
 		</div>
 	{/if}
-	{:else}
+	{:else if viewMode === 'flashcards'}
 		<FlashcardsPanel />
+	{:else if viewMode === 'stuck'}
+		<QuestionReviewPanel />
+	{:else if viewMode === 'reminders'}
+		<RemindersPanel />
 	{/if}
 </section>
 
@@ -364,7 +410,19 @@
 	@media (max-width: 768px) {
 		.duck-header-btn { height: 40px; font-size: 0.8rem; }
 		.add { height: 40px; font-size: 0.82rem; }
-		.heatmap-section { overflow-x: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; }
+		.heatmap-section {
+			overflow-x: auto;
+			-webkit-overflow-scrolling: touch;
+			touch-action: pan-x pan-y;
+			scrollbar-width: none;
+		}
+		.heatmap-section::-webkit-scrollbar {
+			display: none;
+		}
+		.heatmap-section :global(.heatmap) {
+			flex: 0 0 auto;
+			min-width: max-content;
+		}
 		.kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
 		.kpi { padding: 0.75rem 0.5rem; text-align: center; justify-items: center; }
 		.kpi b { font-size: 1.35rem; }

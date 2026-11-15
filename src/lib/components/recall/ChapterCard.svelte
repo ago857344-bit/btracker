@@ -11,9 +11,7 @@
 	import { openFeynmanDuck, tracker } from '$lib/stores/tracker';
 	import { getMicroChallenge } from '$lib/services/aiTriage';
 	import { buildAcademicConstraintPrompt } from '$lib/services/aiContext';
-	import { marked } from 'marked';
-
-		
+	import { renderMarkdownSync } from '$lib/services/markdown';
 
 	const dispatch = createEventDispatcher<{ revise: string; delete: string; crashcourse: string }>();
 
@@ -94,9 +92,7 @@
 		try {
 			const constraint = buildAcademicConstraintPrompt($tracker);
 			const res = await getMicroChallenge(subName, chapterNumber, constraint);
-			// Process to handle inline math safely if it includes backslashes
-			let processed = res.replace(/\\\((.*?)\\\)/gs, '$$1$');
-			challengeText = marked.parseInline(processed) as string;
+			challengeText = renderMarkdownSync(res);
 		} catch(e) {
 			challengeText = 'Failed to load challenge.';
 		}

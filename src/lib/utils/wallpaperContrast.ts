@@ -362,8 +362,8 @@ export async function analyzeWallpaperLuminance(sourceUrl: string | null): Promi
 
 		img.onload = () => {
 			clearTimeout(timer);
+			const canvas = document.createElement('canvas');
 			try {
-				const canvas = document.createElement('canvas');
 				canvas.width = 32;
 				canvas.height = 32;
 				const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -375,6 +375,9 @@ export async function analyzeWallpaperLuminance(sourceUrl: string | null): Promi
 				done(result);
 			} catch {
 				done(fallback);
+			} finally {
+				canvas.width = 0;
+				canvas.height = 0;
 			}
 		};
 
@@ -410,8 +413,8 @@ export function sampleVideoFrame(videoEl: HTMLVideoElement): LuminanceResult {
 		return fallback;
 	}
 
+	const canvas = document.createElement('canvas');
 	try {
-		const canvas = document.createElement('canvas');
 		canvas.width = 32;
 		canvas.height = 32;
 		const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -425,5 +428,8 @@ export function sampleVideoFrame(videoEl: HTMLVideoElement): LuminanceResult {
 		return result;
 	} catch {
 		return fallback;
+	} finally {
+		canvas.width = 0;
+		canvas.height = 0;
 	}
 }

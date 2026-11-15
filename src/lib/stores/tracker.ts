@@ -12,9 +12,10 @@ import {
 } from '$lib/services/persistence';
 import { addDaysKey, focusMinutesOn, dayKeyOf, lastNDays, sessionDayKey, startOfWeek, todayKey } from '$lib/state/dates';
 import { SUBJECTS, dayPartOf, intervalFor, subjectColor, subjectName } from '$lib/state/subjects';
-import { cellKey, questionCount, questionKey, syllabusChapter } from '$lib/state/syllabus';
+import { cellKey, questionCount, questionKey, SYLLABUS, syllabusChapter } from '$lib/state/syllabus';
 import { isDone, isFlag, resultOf, setDone, setFlag, setResult, setStars, starsOf, subjectStats } from '$lib/state/questions';
-import { applyEloResult, ascend, canAscend } from '$lib/state/gamification';
+import { isStreakDayMet, calculateStreakDays } from '$lib/state/streak';
+import { applyEloResult, ascend, canAscend, SEASON_START_ELO } from '$lib/state/gamification';
 import { updateDecayAfterRevision } from '$lib/state/decay';
 import { applySessionBoost, isRolloverBlocked } from '$lib/stores/timer-bridge';
 import { DEFAULT_BT_NAME } from '$lib/state/coaching';
@@ -211,8 +212,126 @@ if (typeof window !== 'undefined') {
 	window.addEventListener('pagehide', onUnload);
 }
 
-export const activeHomework = derived(tracker, ($tracker) => ($tracker?.h || []).filter((item) => !item.done));
-export const dueRevision = derived(tracker, ($tracker) => {
+/* ------------------------------------------------------------------ *
+ * CSV exports (RFC 4180)
+ * ------------------------------------------------------------------ */
+
+function csvField(value: unknown): string {
+	let text = value == null ? '' : String(value);
+	// Neutralise spreadsheet formula injection from user-authored names.
+	if (typeof value === 'string' && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+	return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function csvDocument(rows: unknown[][]): string {
+	return rows.map((row) => row.map(csvField).join(',')).join('\r\n') + '\r\n';
+}
+
+interface QuestionCsvMeta {
+	subject: string;
+	chapter: string;
+	exercise: string;
+}
+
+function buildQuestionCsvLookup(state: TrackerState): Map<string, QuestionCsvMeta> {
+	const lookup = new Map<string, QuestionCsvMeta>();
+	for (const subject of SYLLABUS) {
+		for (const module of subject.modules) {
+			for (const chapter of module.chapters) {
+				const base = {
+					subject: subject.name,
+					chapter: `${chapter.no}. ${chapter.name}`
+				};
+				for (const exercise of chapter.exs) {
+					lookup.set(cellKey(subject.code, chapter.no, exercise.code), {
+						...base,
+						exercise: exercise.name
+					});
+				}
+				for (const custom of state.x?.exs?.[`${subject.code}${chapter.no}`] || []) {
+					lookup.set(cellKey(subject.code, chapter.no, custom.code), {
+						...base,
+						exercise: custom.name
+					});
+				}
+			}
+		}
+	}
+	return lookup;
+}
+
+/** All solved, answered or starred questions as RFC 4180 CSV. */
+export function exportQuestionsToCsv(): string {
+	const state = get(tracker);
+	const lookup = buildQuestionCsvLookup(state);
+	const rows: unknown[][] = [
+		['Date', 'Subject', 'Chapter', 'Exercise', 'Question Number', 'Result', 'Time Spent (min)']
+	];
+
+	for (const [key, cells] of Object.entries(state.d || {})) {
+		if (!Array.isArray(cells)) continue;
+		const meta = lookup.get(key);
+		if (!meta) continue;
+		cells.forEach((cell, index) => {
+			const done = isDone(cell);
+			const result = resultOf(cell);
+			const flagged = isFlag(cell);
+			if (!done && !result && !flagged) return;
+
+			const questionKeyValue = `${key}.${index}`;
+			const label = result === 1 ? 'Correct'
+				: result === 2 ? 'Wrong'
+				: result === 3 ? 'Stuck'
+				: flagged ? 'Starred'
+				: 'Solved';
+
+			rows.push([
+				state.r?.[questionKeyValue]?.d || '',
+				meta.subject,
+				meta.chapter,
+				meta.exercise,
+				index + 1,
+				label,
+				// Per-question timers are not stored; leave the column blank rather than invent values.
+				''
+			]);
+		});
+	}
+
+	return csvDocument(rows);
+}
+
+/** All logged mock tests as RFC 4180 CSV. */
+export function exportTestsToCsv(): string {
+	const state = get(tracker);
+	const rows: unknown[][] = [
+		['Date', 'Test Name', 'Syllabus', 'Total Marks', 'Physics', 'Chemistry', 'Maths', 'Percentile']
+	];
+
+	const ordered = [...(state.mocks || [])].sort((a, b) => (a.date || 0) - (b.date || 0));
+	for (const test of ordered) {
+		const subjectScore = (code: 'P' | 'C' | 'M', label: string) =>
+			Number(test.subjects?.[label]?.score ?? test.subjects?.[code]?.score) || 0;
+		const total = Number(test.totalMarks) || 300;
+		const pct = Math.max(0, Math.min(1, (Number(test.score) || 0) / total));
+		const percentile = (1 - Math.exp(-2.5 * pct)) / (1 - Math.exp(-2.5));
+
+		rows.push([
+			test.date ? dayKeyOf(new Date(test.date)) : '',
+			test.name,
+			test.category || 'Btest',
+			total,
+			subjectScore('P', 'Physics'),
+			subjectScore('C', 'Chemistry'),
+			subjectScore('M', 'Maths'),
+			Math.round(percentile * 1000) / 10
+		]);
+	}
+
+	return csvDocument(rows);
+}
+
+export const activeHomework = derived(tracker, ($tracker) => ($tracker?.h || []).filter((item) => !item.done));export const dueRevision = derived(tracker, ($tracker) => {
 	const today = todayKey();
 	return Object.entries($tracker?.rev?.items || {}).filter(([, item]) => item.remindDate && item.remindDate <= today && !item.remindDone);
 });
@@ -368,7 +487,7 @@ export function logStudySession(session: StudySession) {
 	const parts = splitSessionAtMidnight(session);
 	updateTracker((state) => {
 		for (const part of parts) state.log.push(part);
-		if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: 300, C: 300, M: 300 } };
+		if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } };
 		state.gamification.xp += session[1] * 10;
 		// Level calculation will be derived dynamically, or we can update it here.
 	});
@@ -384,7 +503,7 @@ export function logStudySession(session: StudySession) {
 export function triggerAscend(): boolean {
 	let success = false;
 	updateTracker((state) => {
-		if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: 300, C: 300, M: 300 } };
+		if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } };
 		success = ascend(state.gamification);
 	});
 	return success;
@@ -573,15 +692,24 @@ export function closeWrappedStory() {
 	wrappedStoryOpen.set(false);
 }
 
-export const recapModalOpen = writable(false);
-export function openRecapModal() {
-	recapModalOpen.set(true);
-}
-export function closeRecapModal() {
-	recapModalOpen.set(false);
-}
+import { testDaySheetOpen, openTestDaySheet, closeTestDaySheet, setTestDaySheetTrackerUpdater } from '$lib/stores/testDaySheet';
+setTestDaySheetTrackerUpdater(updateTracker);
+export { testDaySheetOpen, openTestDaySheet, closeTestDaySheet };
 
-export { testDaySheetOpen, openTestDaySheet, closeTestDaySheet } from '$lib/stores/testDaySheet';
+export const quickLogOpen = writable(false);
+export function openQuickLog() { quickLogOpen.set(true); }
+export function closeQuickLog() { quickLogOpen.set(false); }
+
+export const studySessionOpen = writable(false);
+export function openStudySession() { studySessionOpen.set(true); }
+export function closeStudySession() { studySessionOpen.set(false); }
+
+export const zenMode = writable(false);
+export function toggleZenMode() { zenMode.update((v) => !v); }
+
+export const shortcutsModalOpen = writable<boolean>(false);
+export function openShortcutsModal() { shortcutsModalOpen.set(true); }
+export function closeShortcutsModal() { shortcutsModalOpen.set(false); }
 
 export function addFlashcard(card: { front: string; back: string; subject: string; chapter: string }) {
 	updateTracker((s) => {
@@ -742,8 +870,15 @@ export function patchTask(id: string, patch: Partial<HomeworkItem>) {
 export function deleteTask(id: string) {
 	updateTracker((s) => {
 		markDeleted(s, id);
-		s.h = s.h.filter((item) => item.id !== id);
-		s.hd = s.hd.filter((item) => item.id !== id);
+		const task = (s.h || []).find((item) => item.id === id) ?? (s.hd || []).find((item) => item.id === id);
+		if (task?.todoId && s.todos) {
+			const linked = s.todos.find((t) => t.id === task.todoId);
+			if (linked) {
+				linked.updated = Date.now();
+			}
+		}
+		s.h = (s.h || []).filter((item) => item.id !== id);
+		s.hd = (s.hd || []).filter((item) => item.id !== id);
 	});
 }
 
@@ -976,7 +1111,19 @@ export function deleteTodo(id: string) {
 		s.deletedTodos ??= {};
 		s.deletedTodos[id] = Date.now();
 		markDeleted(s, id);
-		s.todos = s.todos.filter((t) => t.id !== id);
+		s.todos = (s.todos || []).filter((t) => t.id !== id);
+		for (const t of s.h || []) {
+			if (t.todoId === id) {
+				delete t.todoId;
+				t.updated = Date.now();
+			}
+		}
+		for (const t of s.hd || []) {
+			if (t.todoId === id) {
+				delete t.todoId;
+				t.updated = Date.now();
+			}
+		}
 	});
 }
 
@@ -996,13 +1143,12 @@ export function addTodoSubtask(todoId: string, title: string) {
 	title = title.trim();
 	if (!title) return;
 	updateTracker((s) => {
-		const todo = s.todos.find(t => t.id === todoId);
-		if (todo) {
-			if (!todo.subtasks) todo.subtasks = [];
-			todo.subtasks.push({ id: uid(), title, done: false });
-			todo.done = false; // automatically uncheck parent if a new subtask is added
-			todo.updated = Date.now();
-		}
+		const item = s.todos.find((t) => t.id === todoId);
+		if (!item) return;
+		item.subtasks ??= [];
+		item.subtasks.push({ id: uid(), title, done: false });
+		item.done = false; // automatically uncheck parent if a new subtask is added
+		item.updated = Date.now();
 	});
 }
 
@@ -1283,7 +1429,7 @@ export function logUniversalSession(input: UniversalSessionInput): string {
 		});
 		const bucket = s.stat[day] ?? (s.stat[day] = {});
 		bucket[input.sub] = (Number(bucket[input.sub]) || 0) + solved;
-		if (!s.gamification) s.gamification = { xp: 0, level: 1, elo: { P: 300, C: 300, M: 300 } };
+		if (!s.gamification) s.gamification = { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } };
 		if (att > 0) {
 			s.gamification.xp += 10 * solved;
 			applyEloResult(s.gamification, input.sub, (solved / att) * 100, 100, Math.min(1, Math.max(1, att) * 0.01));
@@ -1362,7 +1508,7 @@ export function completeRevision(key: string, rating?: number) {
 		}
 
 		// Gamification Update
-		if (!s.gamification) s.gamification = { xp: 0, level: 1, elo: { P: 300, C: 300, M: 300 } };
+		if (!s.gamification) s.gamification = { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } };
 		s.gamification.xp += 50; // Flat XP for quick inline revisions
 		
 		const subCode = item.sub || key.split(':')[0] || 'P';
@@ -1469,84 +1615,7 @@ export const subjectSolvedTotals = derived(tracker, ($t) => {
 
 export const weeklyFocusMinutes = derived(tracker, ($t) => lastNDays(7).reduce((sum, key) => sum + focusMinutesOn($t.log, key), 0));
 
-/**
- * Daily qualification helper: checks whether focus minutes on dayKey meet
- * the daily goal hours, OR questions solved in state.stat[dayKey] meet the daily question goal.
- */
-export function isStreakDayMet(state: TrackerState, dayKey: string): boolean {
-	const streakNeedMinutes = (state.meta?.streakGoalH || 1) * 60;
-	if (focusMinutesOn(state.log, dayKey) >= streakNeedMinutes) return true;
-
-	const statBucket = state.stat?.[dayKey];
-	if (statBucket) {
-		const solvedCount = Object.values(statBucket).reduce((sum: number, n) => sum + (Number(n) || 0), 0);
-		const questionTarget = state.goals?.day?.q || 30;
-		if (solvedCount >= questionTarget) return true;
-	}
-
-	return false;
-}
-
-export function calculateStreakDays(state: TrackerState): number {
-	const studied = (key: string) => isStreakDayMet(state, key);
-
-	const today = todayKey();
-	const yesterday = addDaysKey(today, -1);
-	const dayBeforeYesterday = addDaysKey(today, -2);
-
-	const freezes = state.streakFreezes || { available: 2, usedDates: [] };
-	const usedSet = new Set(freezes.usedDates || []);
-	const canUseYesterdayFreeze = (freezes.available ?? 0) > 0 || usedSet.has(yesterday);
-
-	let cursor: string;
-	if (studied(today)) {
-		cursor = today;
-	} else {
-		// Today is open / in progress.
-		// Check yesterday:
-		if (studied(yesterday)) {
-			cursor = yesterday;
-		} else {
-			// Yesterday was missed.
-			// Only an isolated missed day with an available or used streak freeze is protected!
-			if (canUseYesterdayFreeze && studied(dayBeforeYesterday)) {
-				// Single missed day (yesterday)! Shielded by streak freeze, streak preserved
-				cursor = yesterday;
-			} else {
-				// 2 or more consecutive missed days or no freeze protection
-				return 0;
-			}
-		}
-	}
-
-	let count = 0;
-	let lastWasFrozen = false;
-
-	while (count < 3650) {
-		if (studied(cursor)) {
-			count += 1;
-			lastWasFrozen = false;
-			cursor = addDaysKey(cursor, -1);
-		} else {
-			// Current cursor was missed.
-			// Can it be bridged by a streak freeze?
-			// Only an actual recorded freeze in usedDates (or yesterday with available freeze protection) bridges:
-			const dayBefore = addDaysKey(cursor, -1);
-			const isFrozenDay = usedSet.has(cursor) || (cursor === yesterday && canUseYesterdayFreeze);
-			if (!lastWasFrozen && isFrozenDay && studied(dayBefore)) {
-				// Missed day shielded by Streak Freeze!
-				lastWasFrozen = true;
-				count += 1; // Protected day maintains streak count
-				cursor = dayBefore;
-			} else {
-				// 2 or more consecutive missed days or unfrozen missed day -> streak terminates!
-				break;
-			}
-		}
-	}
-
-	return count;
-}
+export { isStreakDayMet, calculateStreakDays };
 
 export const streakDays = derived(tracker, ($t) => calculateStreakDays($t));
 
@@ -1599,7 +1668,7 @@ export function earnStreakFreeze(): boolean {
 	let claimed = false;
 	updateTracker((state) => {
 		if (!state.streakFreezes) state.streakFreezes = { available: 2, usedDates: [] };
-		if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: 300, C: 300, M: 300 } };
+		if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } };
 		if (state.streakFreezes.available < 4 && (state.gamification.xp ?? 0) >= 500) {
 			state.gamification.xp -= 500;
 			state.streakFreezes.available += 1;
@@ -1845,7 +1914,7 @@ function bumpSolved(state: TrackerState, sc: string, delta: number) {
 	if (!bucket[sc]) delete bucket[sc];
 	if (!Object.keys(bucket).length) delete state.stat[day];
 
-	if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: 300, C: 300, M: 300 } };
+	if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } };
 	
 	if (delta > 0) {
 		state.gamification.xp += 10 * delta;
@@ -2013,6 +2082,80 @@ export function setQuestionStars(loc: QuestionLoc, i: number, stars: number) {
 		const current = starsOf(cells[i] || 0);
 		cells[i] = setStars(cells[i] || 0, current === stars ? 0 : stars);
 	});
+}
+
+/** Rapid batch logger for effortlessly logging a block of questions (e.g. 15 questions from paper/DPP). */
+export function batchLogQuestions(
+	loc: QuestionLoc,
+	count: number,
+	options?: { stuckCount?: number; correctCount?: number; notes?: string }
+): { countLogged: number; xpEarned: number } {
+	let logged = 0;
+	let xp = 0;
+	if (count <= 0) return { countLogged: 0, xpEarned: 0 };
+
+	updateTracker((s) => {
+		const key = cellKey(loc.sc, loc.ch, loc.ex);
+		let n = questionCount(s, loc.sc, loc.ch, loc.ex);
+		if (n === 0 || n < count) {
+			n = Math.max(n, count, 30);
+			if (!s.x.cnt) s.x.cnt = {};
+			s.x.cnt[key] = n;
+		}
+
+		const cells = cellsFor(s, loc);
+		let remainingToLog = count;
+		let remainingStuck = Math.min(count, Math.max(0, options?.stuckCount || 0));
+
+		// First pass: find unticked questions and tick them
+		for (let i = 0; i < cells.length && remainingToLog > 0; i++) {
+			const current = cells[i] || 0;
+			if (!isDone(current)) {
+				let v = setDone(current, true);
+				if (remainingStuck > 0) {
+					v = setResult(v, 3); // stuck / could not solve
+					v = setFlag(v, true);
+					remainingStuck--;
+				} else {
+					v = setResult(v, 1); // correct
+				}
+				cells[i] = v;
+				bumpSolved(s, loc.sc, 1);
+				logged++;
+				remainingToLog--;
+			}
+		}
+
+		// If all existing cells were already done, expand exercise count and log remaining
+		if (remainingToLog > 0) {
+			const oldLen = cells.length;
+			const newLen = oldLen + remainingToLog;
+			if (!s.x.cnt) s.x.cnt = {};
+			s.x.cnt[key] = newLen;
+			const newCells = cellsFor(s, loc);
+			for (let i = oldLen; i < newLen; i++) {
+				let v = setDone(0, true);
+				if (remainingStuck > 0) {
+					v = setResult(v, 3);
+					v = setFlag(v, true);
+					remainingStuck--;
+				} else {
+					v = setResult(v, 1);
+				}
+				newCells[i] = v;
+				bumpSolved(s, loc.sc, 1);
+				logged++;
+			}
+		}
+
+		xp = logged * 10;
+	});
+
+	if (logged > 0) {
+		triggerToast(`Questions Logged! ⚡ (+${xp} XP)`);
+	}
+
+	return { countLogged: logged, xpEarned: xp };
 }
 
 export function setQuestionNote(loc: QuestionLoc, i: number, text: string) {

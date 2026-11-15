@@ -1,5 +1,3 @@
-<svelte:head><title>Focus · BTracker</title></svelte:head>
-
 <script lang="ts">
 	import {
 		timerSession,
@@ -266,6 +264,7 @@
 				gain.connect(ctx.destination);
 				osc.start();
 				osc.stop(ctx.currentTime + 1.5);
+				setTimeout(() => { try { ctx.close(); } catch {} }, 1600);
 			} catch(e) {}
 		}
 	}
@@ -953,42 +952,43 @@
 
 	.tabs {
 		display: inline-flex;
-		gap: 3px;
-		padding: 3px;
+		gap: 4px;
+		padding: 4px;
 		border: 1px solid var(--border-subtle);
-		border-radius: 999px;
-		background: color-mix(in srgb, var(--surface-panel) 85%, transparent);
-		backdrop-filter: blur(16px);
-		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+		border-radius: 9999px;
+		background: color-mix(in srgb, var(--surface-panel) 82%, transparent);
+		backdrop-filter: blur(24px);
+		-webkit-backdrop-filter: blur(24px);
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 12px rgba(0, 0, 0, 0.06);
 		width: fit-content;
 	}
 	.tab {
-		padding: .5rem 1.15rem;
+		padding: .52rem 1.25rem;
 		border: 0;
-		border-radius: 999px;
+		border-radius: 9999px;
 		background: transparent;
 		color: var(--text-secondary);
 		font-size: .74rem;
-		font-weight: 700;
+		font-weight: 750;
 		letter-spacing: .04em;
 		cursor: pointer;
 		font-family: inherit;
-		transition: all 0.22s var(--ease-ios-spring, cubic-bezier(0.32, 0.72, 0, 1));
+		transition: all 0.22s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
 		-webkit-tap-highlight-color: transparent;
 	}
 	.tab:active { transform: scale(0.96); }
 	.tab.active {
 		color: var(--accent-contrast, #fff);
 		background: var(--accent);
-		box-shadow: 0 3px 12px color-mix(in srgb, var(--accent), transparent 50%), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+		box-shadow: 0 4px 14px color-mix(in srgb, var(--accent), transparent 45%), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 	}
 	.tab.green.active {
 		background: #2f9e6e;
-		box-shadow: 0 3px 12px rgba(47, 158, 110, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+		box-shadow: 0 4px 14px rgba(47, 158, 110, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 	}
 	.tab.blue.active {
 		background: #2b8ba6;
-		box-shadow: 0 3px 12px rgba(43, 139, 166, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+		box-shadow: 0 4px 14px rgba(43, 139, 166, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 	}
 
 	.layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 1.2rem; align-items: stretch; }
@@ -1045,11 +1045,11 @@
 		top: 50%;
 		left: 50%;
 		transform: translate(-50%, -50%);
-		width: 320px;
-		height: 320px;
+		width: 360px;
+		height: 360px;
 		border-radius: 50%;
-		filter: blur(48px);
-		opacity: 0.18;
+		filter: blur(56px);
+		opacity: 0.22;
 		pointer-events: none;
 		z-index: 0;
 		background: radial-gradient(circle, var(--accent) 0%, transparent 72%);
@@ -1060,19 +1060,19 @@
 	}
 	.dial:not(.running) .dial-aura {
 		background: radial-gradient(circle, #f59e0b 0%, transparent 72%);
-		opacity: 0.12;
+		opacity: 0.14;
 	}
 	.dial.break .dial-aura {
 		background: radial-gradient(circle, #2f9e6e 0%, transparent 72%);
 	}
 	@keyframes auraPulse {
 		0%, 100% {
-			transform: translate(-50%, -50%) scale(0.92);
-			opacity: 0.15;
+			transform: translate(-50%, -50%) scale(0.94);
+			opacity: 0.18;
 		}
 		50% {
-			transform: translate(-50%, -50%) scale(1.08);
-			opacity: 0.28;
+			transform: translate(-50%, -50%) scale(1.10);
+			opacity: 0.32;
 		}
 	}
 	.pet-dial-slot { margin-bottom: 0.2rem; display: flex; justify-content: center; transform: scale(0.9); }
@@ -1101,7 +1101,7 @@
 		font-weight: 700;
 		font-family: inherit;
 		cursor: pointer;
-		transition: all 0.2s var(--ease-ios-spring, cubic-bezier(0.32, 0.72, 0, 1));
+		transition: all 0.2s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
 		-webkit-tap-highlight-color: transparent;
 	}
 	.primary:active, .stop:active, .ghost:active { transform: scale(0.96); }
@@ -1111,6 +1111,10 @@
 		box-shadow: 0 4px 14px color-mix(in srgb, var(--btn, var(--accent)), transparent 55%), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 	}
 	.primary.amber { --btn: #d99a2b; }
+	.primary:hover:not(:disabled) {
+		transform: translateY(-1px);
+		box-shadow: 0 6px 20px color-mix(in srgb, var(--btn, var(--accent)), transparent 40%), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+	}
 	.primary:disabled { opacity: .45; box-shadow: none; }
 	.stop {
 		display: inline-flex;
@@ -1120,14 +1124,22 @@
 		background: var(--danger, #e0455a);
 		box-shadow: 0 4px 14px rgba(224, 69, 90, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 	}
+	.stop:hover:not(:disabled) {
+		transform: translateY(-1px);
+		box-shadow: 0 6px 20px rgba(224, 69, 90, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+	}
 	.stop:disabled { opacity: .45; box-shadow: none; }
 	.ghost {
 		color: var(--text-secondary);
 		border-color: var(--border-subtle);
-		background: var(--surface-panel);
+		background: color-mix(in srgb, var(--surface-panel) 70%, transparent);
 		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 	}
-	.ghost:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+	.ghost:hover:not(:disabled) {
+		border-color: var(--accent);
+		color: var(--accent);
+		transform: translateY(-1px);
+	}
 	.ghost:disabled { opacity: .45; }
 
 	.side { display: grid; gap: .8rem; }
@@ -1180,7 +1192,10 @@
 
 	@media (max-width: 1020px) { .layout { grid-template-columns: minmax(0, 1fr); } .stat-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } }
 	@media (max-width: 768px) {
-		.layout { grid-template-columns: 1fr !important; }
+		.layout { grid-template-columns: 1fr !important; min-width: 0; }
+		.timer-column, .stage-wrapper { min-width: 0; }
+		.kinds { flex-wrap: wrap; }
+		.kind { flex: 1 1 auto; min-width: 0; padding-inline: .55rem; }
 		.page-head { flex-direction: column; align-items: flex-start; gap: .75rem; }
 		.clockbox { text-align: left; align-items: flex-start; }
 		.dial .time { font-size: 2.6rem; }
@@ -1197,7 +1212,8 @@
 		.settings { grid-template-columns: 1fr 1fr !important; width: 100% !important; }
 		.chip { flex: 1 1 auto; justify-content: center; }
 		.analytics { grid-template-columns: 1fr !important; gap: 1rem; }
-		.stage { width: 100% !important; box-sizing: border-box; }
+		.focus > *, .layout > * { min-width: 0; }
+		.stage { width: 100% !important; min-width: 0; box-sizing: border-box; }
 	}
 	@media (max-width: 440px) {
 		.stat-grid { grid-template-columns: 1fr; }

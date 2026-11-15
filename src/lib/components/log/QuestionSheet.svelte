@@ -858,7 +858,7 @@
 	@media (max-width: 768px) {
 		.sheet { margin-bottom: 4rem; }
 		.selbar {
-			bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+			bottom: calc(76px + max(env(safe-area-inset-bottom), 12px));
 			width: calc(100% - 1.5rem);
 			max-width: 440px;
 			justify-content: center;

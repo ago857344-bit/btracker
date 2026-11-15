@@ -11,6 +11,7 @@
 		setProfileName, setExamDate, setWeeklyGoalHours, setStreakGoalHours, applyStudyFlowMode,
 		updateCoachingProfile, triggerAscend,
 		captureRecoverySnapshot, restoreRecoverySnapshot, getRecoverySnapshotMeta, clearRecoverySnapshot,
+		exportQuestionsToCsv, exportTestsToCsv,
 		type RecoverySnapshotMeta
 	} from '$lib/stores/tracker';
 	import { COACHING_PRESETS, DEFAULT_BT_NAME, coachingTypeOf } from '$lib/state/coaching';
@@ -22,6 +23,7 @@
 	import { longDateKey, todayKey } from '$lib/state/dates';
 	import { onMount } from 'svelte';
 	import { THEME_PRESETS, presetOf, isDarkTheme, syncThemeWallpaper, isBuiltinWallpaper, resolveLiveWallpaper, resolveEcoMode, isMobileDevice, wallpaperCss, isVideoWallpaper, getActiveWallpaper } from '$lib/state/themes';
+	import { isBloatedWallpaper } from '$lib/utils/storage';
 	import { startThemePreview } from '$lib/stores/themePreview';
 	import { tierEloOf, canAscend } from '$lib/state/gamification';
 	import { eloTier } from '$lib/state/weekly';
@@ -239,7 +241,62 @@
 	let confirmClear = false;
 
 
-	function handleWallpaperUpload(e: Event & { currentTarget: EventTarget & HTMLInputElement }) {
+	const WALLPAPER_SYNC_LIMIT = 500_000;
+
+	function loadWallpaperImage(src: string): Promise<HTMLImageElement> {
+		return new Promise((resolve, reject) => {
+			const img = new Image();
+			img.onload = () => resolve(img);
+			img.onerror = () => reject(new Error('Could not decode image'));
+			img.src = src;
+		});
+	}
+
+	function encodeWallpaper(img: HTMLImageElement, maxWidth: number, maxHeight: number, quality: number): string {
+		const scale = Math.min(1, maxWidth / img.width, maxHeight / img.height);
+		const width = Math.max(1, Math.round(img.width * scale));
+		const height = Math.max(1, Math.round(img.height * scale));
+		const canvas = document.createElement('canvas');
+		canvas.width = width;
+		canvas.height = height;
+		try {
+			const ctx = canvas.getContext('2d');
+			if (!ctx) throw new Error('Canvas is unavailable');
+			ctx.drawImage(img, 0, 0, width, height);
+			return canvas.toDataURL('image/jpeg', quality);
+		} finally {
+			canvas.width = 0;
+			canvas.height = 0;
+		}
+	}
+
+	async function compressWallpaper(file: File): Promise<string> {
+		const data = await new Promise<string>((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(String(reader.result || ''));
+			reader.onerror = () => reject(reader.error ?? new Error('Could not read image'));
+			reader.readAsDataURL(file);
+		});
+		const img = await loadWallpaperImage(data);
+		const mobile = isMobileDevice();
+		const maxWidth = mobile ? 1280 : 1920;
+		const maxHeight = mobile ? 720 : 1080;
+
+		let compressed = encodeWallpaper(img, maxWidth, maxHeight, 0.82);
+		if (compressed.length > 480_000) {
+			compressed = encodeWallpaper(img, maxWidth, maxHeight, 0.70);
+		}
+		// Last resort: shrink dimensions so cloud sync never silently drops it.
+		if (isBloatedWallpaper(compressed)) {
+			compressed = encodeWallpaper(img, Math.round(maxWidth * 0.7), Math.round(maxHeight * 0.7), 0.70);
+		}
+		if (isBloatedWallpaper(compressed)) {
+			throw new Error(`Wallpaper still exceeds the ${WALLPAPER_SYNC_LIMIT / 1000}KB sync limit`);
+		}
+		return compressed;
+	}
+
+	async function handleWallpaperUpload(e: Event & { currentTarget: EventTarget & HTMLInputElement }) {
 		const file = e.currentTarget.files?.[0];
 		if (!file) return;
 		
@@ -267,47 +324,24 @@
 			reader.readAsDataURL(file);
 			return;
 		}
-		
-		const reader = new FileReader();
 
-		reader.onload = (event) => {
-			const data = event.target?.result as string;
-			const img = new Image();
-			img.onload = () => {
-				// Compress the image so we don't blow up IndexedDB storage
-				const canvas = document.createElement('canvas');
-				let width = img.width;
-				let height = img.height;
-				const MAX = 1920; // Max HD resolution for wallpapers
-				
-				if (width > height && width > MAX) {
-					height *= MAX / width; width = MAX;
-				} else if (height > MAX) {
-					width *= MAX / height; height = MAX;
+		try {
+			const compressed = await compressWallpaper(file);
+			updateTracker(s => { 
+				s.ui.wallpaper = compressed; 
+				s.ui.liveWallpaper = false;
+				if (s.ui.cosmetics?.wallpaper) delete s.ui.cosmetics.wallpaper;
+				if (!s.ui.wallpaperHistory) s.ui.wallpaperHistory = [];
+				if (!s.ui.wallpaperHistory.includes(compressed)) {
+					s.ui.wallpaperHistory = [compressed, ...s.ui.wallpaperHistory].slice(0, 10);
 				}
-				
-				canvas.width = width; canvas.height = height;
-				const ctx = canvas.getContext('2d');
-				if (!ctx) return;
-				ctx.drawImage(img, 0, 0, width, height);
-				
-				// Export as compressed JPEG
-				const compressed = canvas.toDataURL('image/jpeg', 0.85);
-				updateTracker(s => { 
-					s.ui.wallpaper = compressed; 
-					s.ui.liveWallpaper = false;
-					if (s.ui.cosmetics?.wallpaper) delete s.ui.cosmetics.wallpaper;
-					if (!s.ui.wallpaperHistory) s.ui.wallpaperHistory = [];
-					if (!s.ui.wallpaperHistory.includes(compressed)) {
-						s.ui.wallpaperHistory = [compressed, ...s.ui.wallpaperHistory].slice(0, 10);
-					}
-					syncThemeWallpaper(s);
-				});
-				celebration.set('Wallpaper uploaded and compressed successfully!');
-			};
-			img.src = data;
-		};
-		reader.readAsDataURL(file);
+				syncThemeWallpaper(s);
+			});
+			celebration.set('Custom wallpaper saved & ready for cloud sync');
+		} catch (err) {
+			console.warn('Wallpaper compression failed:', err);
+			celebration.set('Could not compress that wallpaper. Try a smaller image.');
+		}
 	}
 
 
@@ -420,6 +454,26 @@
 		celebration.set('Backup exported!');
 	}
 
+	function downloadFile(content: string, filename: string, mime: string) {
+		const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = filename;
+		a.click();
+		URL.revokeObjectURL(url);
+	}
+
+	function exportPracticeCsv() {
+		downloadFile(exportQuestionsToCsv(), `btracker-questions-${todayKey()}.csv`, 'text/csv');
+		celebration.set('Practice log exported as CSV!');
+	}
+
+	function exportTestsCsv() {
+		downloadFile(exportTestsToCsv(), `btracker-tests-${todayKey()}.csv`, 'text/csv');
+		celebration.set('BTest results exported as CSV!');
+	}
+
 	function importData(event: Event) {
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
@@ -427,17 +481,39 @@
 		const reader = new FileReader();
 		reader.onload = async () => {
 			input.value = '';
+			let parsed: any;
 			try {
-				const parsed = JSON.parse(String(reader.result));
-				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-					throw new Error('Invalid JSON format: expected an object');
-				}
+				parsed = JSON.parse(String(reader.result));
+			} catch {
+				celebration.set('Invalid JSON file format');
+				return;
+			}
+
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+				celebration.set('Backup file does not contain valid tracker data');
+				return;
+			}
+
+			// Ensure all core array collections are strictly initialized as arrays
+			parsed.todos = Array.isArray(parsed.todos) ? parsed.todos : [];
+			parsed.h = Array.isArray(parsed.h) ? parsed.h : [];
+			parsed.hd = Array.isArray(parsed.hd) ? parsed.hd : [];
+			parsed.customFormulas = Array.isArray(parsed.customFormulas) ? parsed.customFormulas : [];
+			parsed.tests = Array.isArray(parsed.tests) ? parsed.tests : [];
+			parsed.mistakes = Array.isArray(parsed.mistakes) ? parsed.mistakes : [];
+			parsed.meta ??= {};
+			parsed.ui ??= {};
+
+			try {
 				await takeSnapshot($tracker, undefined, 'Pre-Import Backup');
 				await captureRecoverySnapshot('Before importing a JSON backup');
 				await Promise.all([loadSnapshots(), loadRecoveryMeta()]);
 				replaceTracker(normalizeState({ ...createInitialTrackerState(), ...(parsed as Partial<TrackerState>) }));
 				celebration.set('Backup restored! (Safety snapshot created)');
-			} catch { celebration.set('Invalid backup file'); }
+			} catch (err) {
+				console.warn('Backup import failed:', err);
+				celebration.set('Invalid backup file');
+			}
 		};
 		reader.onerror = () => { input.value = ''; celebration.set('Could not read that file'); };
 		reader.readAsText(file);
@@ -686,7 +762,7 @@
 					<button type="button" class="swatch" class:on={$tracker.ui.accent === color} style="background: {color}" aria-label="Accent {color}" on:click={() => setAccent(color)}></button>
 				{/each}
 				<label class="swatch custom" title="Custom color">
-					<input type="color" value={$tracker.ui.accent || '#6d5dfc'} on:input={(e) => setAccent(e.currentTarget.value)} />
+					<input type="color" value={/^#[0-9a-f]{6}$/i.test($tracker.ui.accent || '') ? $tracker.ui.accent : '#6d5dfc'} on:input={(e) => setAccent(e.currentTarget.value)} />
 				</label>
 			</div>
 
@@ -933,6 +1009,7 @@
 				</div>
 				<input 
 					type="range" 
+					aria-label="Glass opacity"
 					min="0" 
 					max="100" 
 					value={($tracker.ui.glassStrength ?? 45)} 
@@ -1062,6 +1139,21 @@
 						</div>
 					</div>
 				{/each}
+			</div>
+
+			<div class="sidebar-edit-card" style="margin-top: 1rem;">
+				<div class="sidebar-edit-row">
+					<div class="sidebar-edit-copy">
+						<b>Bento Grid Widget Customization</b>
+						<small>Reorder widgets, adjust row spans, and hide or show widgets on your Home dashboard.</small>
+					</div>
+					<div class="sidebar-edit-actions">
+						<a href="/?customize=1" class="btn" style="display: inline-flex; align-items: center; gap: 0.4rem; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); border-color: var(--accent); font-weight: 700;">
+							<NavIcon name="settings" size={13} />
+							<span>Customize Home Layout</span>
+						</a>
+					</div>
+				</div>
 			</div>
 		</div>
 
@@ -1198,6 +1290,10 @@
 			<p class="muted">Everything lives locally in your browser (IndexedDB). Backups are plain JSON files.</p>
 			<div class="data-actions">
 				<button type="button" class="btn" on:click={exportData}><NavIcon name="download" size={14} /> Export backup</button>
+				<div class="data-csv-row">
+					<button type="button" class="btn" on:click={exportPracticeCsv}><NavIcon name="download" size={14} /> Export Practice Logs (CSV)</button>
+					<button type="button" class="btn" on:click={exportTestsCsv}><NavIcon name="download" size={14} /> Export BTest Results (CSV)</button>
+				</div>
 				<label class="btn"><NavIcon name="save" size={14} /> Import backup<input type="file" accept="application/json,.json" hidden on:change={importData} /></label>
 				<button type="button" class="btn danger" on:click={() => (confirmClear = true)}><NavIcon name="trash" size={14} /> Clear all data</button>
 			</div>
@@ -1291,7 +1387,7 @@
 <DashboardPreviewModal
 	bind:open={layoutPreviewOpen}
 	layout={previewLayout}
-	on:select={(e) => setLayout(e.detail)}
+	on:select={(e: CustomEvent<DashboardLayout>) => setLayout(e.detail)}
 />
 
 <Modal bind:open={confirmClear} title="CLEAR ALL DATA?" width="420px">
@@ -1495,6 +1591,8 @@
 
 	.muted { margin: 0 0 1rem; color: var(--text-secondary); font-size: .78rem; line-height: 1.55; }
 	.data-actions { display: grid; gap: .55rem; margin-bottom: 1.2rem; }
+	.data-csv-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+	@media (max-width: 560px) { .data-csv-row { grid-template-columns: 1fr; } }
 	.btn { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; padding: .65rem 1rem; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-panel); color: var(--text-primary); font-size: .82rem; font-weight: 650; cursor: pointer; transition: all 0.18s var(--ease-ios-spring); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05); -webkit-tap-highlight-color: transparent; }
 	.btn:hover { border-color: var(--accent); color: var(--accent); }
 	.btn:active { transform: scale(0.965); }

@@ -62,7 +62,7 @@
 	<meta property="og:title" content="JEE Study Guides — BTracker" />
 	<meta
 		property="og:description"
-		content="Practical playbooks on revision, mocks, focus and energy. Free to read, built to be used."
+		content="Practical guides on revision, mocks, focus and energy. Free to read, built to be used."
 	/>
 	<meta property="og:url" content="https://btracker.app/guides" />
 	<meta property="og:image" content="https://btracker.app/landing/og-welcome.jpg" />
@@ -70,7 +70,7 @@
 	<meta name="twitter:title" content="JEE Study Guides — BTracker" />
 	<meta
 		name="twitter:description"
-		content="Nine free, practical playbooks for JEE prep: revision, mocks, focus and energy."
+		content="Nine free, practical guides for JEE prep: revision, mocks, focus and energy."
 	/>
 	<meta name="twitter:image" content="https://btracker.app/landing/og-welcome.jpg" />
 	{@html `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`}
@@ -104,7 +104,7 @@
 				<p class="eyebrow"><span class="eyebrow-dot"></span> BTracker Study Guides</p>
 				<h1>JEE prep,<br />written down<span class="blue">.</span></h1>
 				<p class="hero-lede">
-					Nine practical playbooks on revision, mocks, focus and energy — the systems behind the tracker,
+					Nine practical guides on revision, mocks, focus and energy — the systems behind the tracker,
 					written to be used rather than skimmed. Free to read, no account needed.
 				</p>
 				<div class="hero-meta">
@@ -907,11 +907,15 @@
 	}
 
 	@media (max-width: 620px) {
-		.hero-grid,
 		.library,
 		.guide-cta {
 			padding-left: 0;
 			padding-right: 0;
+		}
+
+		.hero-grid {
+			padding-left: 18px;
+			padding-right: 18px;
 		}
 
 		.hero-lede {

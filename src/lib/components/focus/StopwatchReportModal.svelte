@@ -12,6 +12,8 @@
 
 	let done = 0; let correct = 0; let mistakes = 0; let saved = false;
 	$: if (open && report) { done = report.done; correct = report.correct; mistakes = report.mistakes; saved = false; }
+	$: if (correct > done) correct = done;
+	$: if (mistakes > done) mistakes = done;
 	$: accuracy = done ? Math.round((correct / done) * 100) : 0;
 	$: stamp = report ? new Date(report.at) : null;
 	$: dateLabel = stamp ? `${stamp.getMonth() + 1}/${stamp.getDate()}/${stamp.getFullYear()}, ${stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}` : '';
@@ -57,7 +59,7 @@
 				<div class="stepper">
 					<button type="button" on:click={() => (correct = Math.min(done, Math.max(0, correct - 1)))}>−</button>
 					<b class="green">{correct}</b>
-					<button type="button" on:click={() => (correct = Math.min(done + 10, correct + 1))}>+</button>
+					<button type="button" on:click={() => (correct = Math.min(done, correct + 1))}>+</button>
 				</div>
 			</label>
 			<label>

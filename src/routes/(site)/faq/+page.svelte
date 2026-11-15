@@ -606,8 +606,8 @@
 		gap: 5px;
 		padding: 7px 12px;
 		border-radius: 99px;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 		font-size: 10.5px;
 		font-weight: 600;
 	}
@@ -657,8 +657,8 @@
 	}
 	.empty button {
 		border: 0;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 	}
 	.empty a {
 		border: 1px solid var(--color-line);
@@ -674,29 +674,29 @@
 		margin-top: clamp(30px, 5vw, 56px);
 		padding: clamp(30px, 4.5vw, 50px);
 		border-radius: 28px;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 	}
 	.closing > div {
 		max-width: 580px;
 	}
 	.closing :global(.site-mono) {
-		color: color-mix(in srgb, var(--color-cream) 50%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 50%, transparent);
 	}
 	.closing h2 {
 		margin: 11px 0 12px;
 		font-size: clamp(1.9rem, 4vw, 3.1rem);
 		line-height: 0.98;
-		color: var(--color-cream);
+		color: var(--color-on-forest);
 	}
 	.closing h2 em {
-		color: var(--color-mint);
+		color: var(--color-accent-soft);
 	}
 	.closing p {
 		margin: 0;
 		font-size: 13px;
 		line-height: 1.65;
-		color: color-mix(in srgb, var(--color-cream) 72%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 72%, transparent);
 	}
 	.closing-btn {
 		display: inline-flex;
@@ -705,15 +705,15 @@
 		height: 42px;
 		padding: 0 20px;
 		border-radius: 999px;
-		background: var(--color-cream);
-		color: var(--color-forest);
+		background: var(--color-solid);
+		color: var(--color-on-solid);
 		font-size: 12.5px;
 		font-weight: 650;
 		transition: transform 0.18s ease, background 0.18s ease;
 	}
 	.closing-btn:hover {
 		transform: translateY(-1px);
-		background: #ffffff;
+		background: var(--color-solid-hi);
 	}
 
 	@media (max-width: 940px) {

@@ -9,7 +9,7 @@
 	import YearlyHeatmapWidget from '$lib/components/widgets/YearlyHeatmapWidget.svelte';
 	import { tracker, intelligence, momentum, streakDays, peakProductivity, analysisSummary } from '$lib/stores/tracker';
 	import { dayKeyOf, focusMinutesOn, formatMinutes, shortDateKey, startOfWeek } from '$lib/state/dates';
-	import { getLevelData, getEloRank } from '$lib/state/gamification';
+	import { getLevelData, getEloRank, defaultElo } from '$lib/state/gamification';
 	import { SUBJECTS } from '$lib/state/subjects';
 	import { getWeaknessAnalysis, streamWeaknessAnalysis } from '$lib/services/ai';
 	import { renderMarkdown } from '$lib/services/markdown';
@@ -152,8 +152,8 @@
 	$: recentTrend = (() => {
 		if (testRows.length < 2) return null;
 		const sorted = [...testRows].sort((a, b) => (a.date || 0) - (b.date || 0));
-		const last = sorted[sorted.length - 1].pct;
-		const prev = sorted[sorted.length - 2].pct;
+		const last = Number(sorted[sorted.length - 1]?.pct) || 0;
+		const prev = Number(sorted[sorted.length - 2]?.pct) || 0;
 		const diff = last - prev;
 		return diff > 0 ? `+${diff}%` : `${diff}%`;
 	})();
@@ -236,11 +236,11 @@
 						<span class="lv-label">SUBJECT ELO RATINGS</span>
 						<div class="elo-grid">
 							{#each SUBJECTS as sub (sub.code)}
-								{@const elo = getEloRank(($tracker.gamification?.elo || { P: 300, C: 300, M: 300 })[sub.code as "P" | "C" | "M"] || 300)}
+								{@const elo = getEloRank(($tracker.gamification?.elo || defaultElo())[sub.code as "P" | "C" | "M"])}
 								<div class="elo-item" style="--sub: {sub.color}; --elo: {elo.color}">
 									<span class="elo-sub">{sub.name}</span>
 									<span class="elo-rank"><NavIcon name={elo.icon as any} size={13} /> {elo.name}</span>
-									<b class="elo-score">{Math.floor(($tracker.gamification?.elo || { P: 300, C: 300, M: 300 })[sub.code as "P" | "C" | "M"] || 300)}</b>
+									<b class="elo-score">{Math.floor(($tracker.gamification?.elo || defaultElo())[sub.code as "P" | "C" | "M"])}</b>
 								</div>
 							{/each}
 						</div>
@@ -637,7 +637,20 @@
 		.cell { padding: 0.75rem 0.65rem; }
 		.cell b { font-size: 1.15rem; }
 		.prow b { min-width: 60px; font-size: 0.76rem; }
-		.strip { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+		.strip {
+			overflow-x: auto;
+			overflow-y: hidden;
+			-webkit-overflow-scrolling: touch;
+			touch-action: pan-x pan-y;
+			scrollbar-width: none;
+		}
+		.strip::-webkit-scrollbar {
+			display: none;
+		}
+		.strip .hcol {
+			flex: 1 0 30px;
+			min-width: 30px;
+		}
 		.ai-btn { min-height: 42px; width: 100%; justify-content: center; }
 		.elo-item { padding: 0.75rem 0.8rem; }
 		.elo-rank { margin-right: 0.4rem; font-size: 0.6rem; }

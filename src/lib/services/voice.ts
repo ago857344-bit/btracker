@@ -95,7 +95,7 @@ export class VoiceDictation {
 				} else if (event.error !== 'aborted') {
 					options.onError?.(`Voice error: ${event.error}`);
 				}
-				options.onEnd?.();
+				// onend fires after every error; let it own the single onEnd callback.
 			};
 
 			rec.onend = () => {
@@ -115,9 +115,14 @@ export class VoiceDictation {
 	}
 
 	stop(): void {
-		if (this.recognition) {
+		const rec = this.recognition;
+		if (rec) {
+			// Detach handlers first so the aborted session cannot call the next session's callbacks.
+			rec.onresult = null;
+			rec.onerror = null;
+			rec.onend = null;
 			try {
-				this.recognition.abort();
+				rec.abort();
 			} catch {}
 			this.recognition = null;
 		}

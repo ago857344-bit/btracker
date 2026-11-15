@@ -409,7 +409,6 @@ Explain what happens from **first principles**—avoid reciting formulas without
 		role="presentation"
 		transition:fade={{ duration: 180 }}
 		on:click={closeFeynmanDuck}
-		on:keydown={(e) => { if (e.key === 'Escape') closeFeynmanDuck(); }}
 	>
 		<div
 			class="duck-modal"

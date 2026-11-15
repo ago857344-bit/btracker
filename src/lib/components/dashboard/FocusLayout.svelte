@@ -713,7 +713,7 @@
 						</div>
 					</div>
 				{:else}
-					<div class="countdown-lead" role="button" tabindex="0" on:click={() => (editingTarget = true)} on:keydown={(e) => e.key === 'Enter' && (editingTarget = true)}>
+					<div class="countdown-lead" role="button" tabindex="0" on:click={() => (editingTarget = true)} on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); editingTarget = true; } }}>
 						<div class="title-row">
 							<h3 class="exam-title">{customTitleInput}</h3>
 							<span class="edit-hint-icon"><NavIcon name="edit" size={12} /></span>

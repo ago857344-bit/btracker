@@ -1,5 +1,7 @@
 import { browser } from '$app/environment';
+import { get } from 'svelte/store';
 import { getSupabase, supabaseConfigured } from '$lib/services/supabase';
+import { tracker } from '$lib/stores/tracker';
 import type { DumpSection, DumpFileMeta } from '$lib/types/tracker';
 import JSZip from 'jszip';
 
@@ -15,10 +17,31 @@ export const SECTION_CONFIG: Record<DumpSection, { label: string; name: string; 
 const IDB_NAME = 'btracker-study-dump';
 const IDB_STORE = 'zips';
 
-function openDumpDb(): Promise<IDBDatabase> {
-	return new Promise((resolve, reject) => {
-		if (!browser) return reject(new Error('Browser only'));
-		const req = indexedDB.open(IDB_NAME, 1);
+/**
+ * Private browsing (Safari) and quota-restricted contexts can block IndexedDB
+ * entirely. Keep ZIPs in memory for the session so uploads still work.
+ */
+const memoryZipFallback = new Map<string, Blob>();
+let idbDisabled = false;
+
+function disableIdb(reason: unknown) {
+	if (!idbDisabled) {
+		console.warn('IndexedDB unavailable (private browsing or quota restricted). Using memory fallback.', reason);
+	}
+	idbDisabled = true;
+}
+
+function openDumpDb(): Promise<IDBDatabase | null> {
+	return new Promise((resolve) => {
+		if (!browser) return resolve(null);
+		let req: IDBOpenDBRequest;
+		try {
+			req = indexedDB.open(IDB_NAME, 1);
+		} catch (err) {
+			// Safari private mode may throw SecurityError synchronously.
+			disableIdb(err);
+			return resolve(null);
+		}
 		req.onupgradeneeded = () => {
 			const db = req.result;
 			if (!db.objectStoreNames.contains(IDB_STORE)) {
@@ -26,52 +49,82 @@ function openDumpDb(): Promise<IDBDatabase> {
 			}
 		};
 		req.onsuccess = () => resolve(req.result);
-		req.onerror = () => reject(req.error);
+		req.onerror = () => {
+			disableIdb(req.error);
+			resolve(null);
+		};
 	});
 }
 
 /** Local IndexedDB fallback operations */
 async function getLocalZip(key: string): Promise<Blob | null> {
 	if (!browser) return null;
+	if (idbDisabled) return memoryZipFallback.get(key) ?? null;
+	const db = await openDumpDb();
+	if (!db) return memoryZipFallback.get(key) ?? null;
 	try {
-		const db = await openDumpDb();
-		return new Promise((resolve) => {
+		const result = await new Promise<Blob | null>((resolve) => {
 			const tx = db.transaction(IDB_STORE, 'readonly');
 			const req = tx.objectStore(IDB_STORE).get(key);
 			req.onsuccess = () => resolve((req.result as Blob) ?? null);
-			req.onerror = () => resolve(null);
+			req.onerror = () => {
+				disableIdb(req.error);
+				resolve(memoryZipFallback.get(key) ?? null);
+			};
+			tx.oncomplete = () => db.close();
+			tx.onerror = () => {
+				disableIdb(tx.error);
+				db.close();
+				resolve(memoryZipFallback.get(key) ?? null);
+			};
 		});
-	} catch {
-		return null;
+		return result ?? memoryZipFallback.get(key) ?? null;
+	} catch (e) {
+		disableIdb(e);
+		return memoryZipFallback.get(key) ?? null;
 	}
 }
 
 async function setLocalZip(key: string, blob: Blob): Promise<void> {
 	if (!browser) return;
+	if (idbDisabled) {
+		memoryZipFallback.set(key, blob);
+		return;
+	}
+	const db = await openDumpDb();
+	if (!db) {
+		memoryZipFallback.set(key, blob);
+		return;
+	}
 	try {
-		const db = await openDumpDb();
-		return new Promise((resolve, reject) => {
+		await new Promise<void>((resolve, reject) => {
 			const tx = db.transaction(IDB_STORE, 'readwrite');
 			tx.objectStore(IDB_STORE).put(blob, key);
-			tx.oncomplete = () => resolve();
-			tx.onerror = () => reject(tx.error);
+			tx.oncomplete = () => { db.close(); resolve(); };
+			tx.onerror = () => { db.close(); reject(tx.error); };
 		});
 	} catch (e) {
-		console.warn('Failed to cache zip locally:', e);
+		disableIdb(e);
+		memoryZipFallback.set(key, blob);
 	}
 }
 
 async function deleteLocalZip(key: string): Promise<void> {
 	if (!browser) return;
+	memoryZipFallback.delete(key);
+	if (idbDisabled) return;
+	const db = await openDumpDb();
+	if (!db) return;
 	try {
-		const db = await openDumpDb();
-		return new Promise((resolve, reject) => {
+		await new Promise<void>((resolve, reject) => {
 			const tx = db.transaction(IDB_STORE, 'readwrite');
 			tx.objectStore(IDB_STORE).delete(key);
-			tx.oncomplete = () => resolve();
-			tx.onerror = () => reject(tx.error);
+			tx.oncomplete = () => { db.close(); resolve(); };
+			tx.onerror = () => { db.close(); reject(tx.error); };
 		});
-	} catch {}
+	} catch (e) {
+		disableIdb(e);
+	}
 }
 
 export function getSectionStoragePath(userId: string, section: DumpSection): string {
@@ -238,8 +291,11 @@ export async function uploadFilesToSection(
 				const cloudZip = await JSZip.loadAsync(cloudData);
 				const cloudManifest = await readManifestFromZip(cloudData);
 				if (cloudManifest?.files?.length) {
+					const deletedIds = get(tracker)?.deletedIds ?? {};
 					for (const cFile of cloudManifest.files) {
 						if (!cFile?.name) continue;
+						// Tombstoned files were deleted deliberately; never resurrect them from cloud.
+						if (cFile.id && deletedIds[cFile.id]) continue;
 						const existsLocally = currentManifest.files.some((f) => (f?.name || '').toLowerCase() === (cFile?.name || '').toLowerCase());
 						if (!existsLocally) {
 							const zipFile = cloudZip.file(cFile.name);
@@ -365,6 +421,8 @@ export async function deleteFileFromSection(
 	fileName: string,
 	currentMetas: DumpFileMeta[]
 ): Promise<{
+	success: boolean;
+	error?: string;
 	remainingMetas: DumpFileMeta[];
 	zipSize: number;
 	cloudSynced: boolean;
@@ -374,6 +432,7 @@ export async function deleteFileFromSection(
 	const zipBlob = await fetchSectionZip(userId, section);
 	if (!zipBlob) {
 		return {
+			success: true,
 			remainingMetas: currentMetas.filter((f) => !(f.section === section && f.name === fileName)),
 			zipSize: 0,
 			cloudSynced: true
@@ -402,13 +461,32 @@ export async function deleteFileFromSection(
 	if (manifest.files.length === 0) {
 		// All files removed from section: clean up
 		await deleteLocalZip(`${userId || 'guest'}_${section.toLowerCase()}`);
+		let cloudSynced = true;
+		let cloudError: string | undefined;
 		const sb = getSupabase();
 		if (sb) {
 			try {
-				await sb.storage.from(DUMP_BUCKET).remove([getSectionStoragePath(userId, section)]);
-			} catch {}
+				const { error } = await sb.storage.from(DUMP_BUCKET).remove([getSectionStoragePath(userId, section)]);
+				if (error) {
+					cloudSynced = false;
+					cloudError = error.message;
+				}
+			} catch (e: any) {
+				cloudSynced = false;
+				cloudError = e?.message || String(e);
+			}
 		}
-		return { remainingMetas, zipSize: 0, cloudSynced: true };
+		if (!cloudSynced) {
+			return {
+				success: false,
+				error: cloudError || 'Failed to remove cloud archive',
+				remainingMetas,
+				zipSize: 0,
+				cloudSynced,
+				cloudError
+			};
+		}
+		return { success: true, remainingMetas, zipSize: 0, cloudSynced };
 	} else {
 		zip.file('manifest.json', JSON.stringify(manifest, null, 2));
 		zipBlobUpdated = await zip.generateAsync({
@@ -418,6 +496,7 @@ export async function deleteFileFromSection(
 		});
 		const { cloudSynced, cloudError } = await saveSectionZip(userId, section, zipBlobUpdated);
 		return {
+			success: true,
 			remainingMetas,
 			zipSize: zipBlobUpdated.size,
 			cloudSynced,

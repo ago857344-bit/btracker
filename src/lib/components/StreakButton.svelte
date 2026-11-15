@@ -4,6 +4,7 @@
 	import { celebrateConfetti } from '$lib/utils/confetti';
 	import { celebration, hydration, intelligence, streakDays, tracker, updateTracker, triggerToast, useStreakFreeze, earnStreakFreeze, isStreakDayMet } from '$lib/stores/tracker';
 	import { todayKey, addDaysKey, focusMinutesOn } from '$lib/state/dates';
+	import { defaultElo } from '$lib/state/gamification';
 
 	interface Badge { id: string; icon: string; name: string; need: number; unit: 'day' | 'hour'; label: string }
 
@@ -81,7 +82,7 @@
 		} else if (canBuyWithXp) {
 			updateTracker((state) => {
 				if (!state.streakFreezes) state.streakFreezes = { available: 2, usedDates: [] };
-				if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: 300, C: 300, M: 300 } };
+				if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: defaultElo() };
 				if (state.gamification) {
 					state.gamification.xp = Math.max(0, state.gamification.xp - 500);
 				}

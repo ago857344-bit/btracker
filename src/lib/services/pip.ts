@@ -71,6 +71,8 @@ export async function openNativePip(): Promise<boolean> {
 			}
 		} catch (err) {
 			console.error('Canvas Video PiP failed:', err);
+			// The canvas render loop and MediaSession handlers may already be live; tear them down.
+			closeNativePip();
 		}
 	}
 
@@ -412,11 +414,7 @@ async function setupCanvasPip(): Promise<boolean> {
 	await fallbackVideo.play();
 	await fallbackVideo.requestPictureInPicture();
 
-	if (!fallbackVideo.onleavepictureinpicture) {
-		fallbackVideo.onleavepictureinpicture = () => {
-			closeNativePip();
-		};
-	}
+	fallbackVideo.addEventListener('leavepictureinpicture', () => closeNativePip(), { once: true });
 
 	// Hook media session for lockscreen / PiP controls
 	if ('mediaSession' in navigator) {
@@ -428,8 +426,13 @@ async function setupCanvasPip(): Promise<boolean> {
 
 		navigator.mediaSession.setActionHandler('play', () => {
 			const cur = get(globalTimer);
-			if (cur && !cur.running) {
-				cur.toggle();
+			if (!cur) return;
+			// Resume an in-flight session instead of restarting it at the full 25:00.
+			const sessionActive = cur.sessionStarted || cur.elapsed > 0 || cur.remaining < (cur.activeLen || 25) * 60;
+			if (sessionActive) {
+				if (!cur.running) cur.toggle();
+			} else if (!cur.running) {
+				cur.start(cur.subject ?? 'P', (cur.activeLen || 25) * 60, cur.chapter || 'Focus');
 			}
 		});
 

@@ -3,6 +3,7 @@
 	import { fade, scale } from 'svelte/transition';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import MacInstallGuideModal from '$lib/components/MacInstallGuideModal.svelte';
+	import { triggerNativeInstall, pwaInstalled } from '$lib/stores/pwa';
 
 	export let open = false;
 	export let onClose: () => void = () => {
@@ -12,10 +13,9 @@
 	type OS = 'mac' | 'windows' | 'linux';
 	let detectedOS: OS = 'mac';
 	let activeOS: 'mac' | 'windows' = 'mac';
-	let deferredPrompt: any = null;
-	let pwaInstalled = false;
 	let copiedKey = '';
 	let macGuideOpen = false;
+	let installHint = '';
 
 	$: if (!open && macGuideOpen) macGuideOpen = false;
 
@@ -43,19 +43,6 @@
 			activeOS = 'mac';
 		}
 
-		const handleInstallPrompt = (e: Event) => {
-			e.preventDefault();
-			deferredPrompt = e;
-		};
-
-		const handleAppInstalled = () => {
-			pwaInstalled = true;
-			deferredPrompt = null;
-		};
-
-		window.addEventListener('beforeinstallprompt', handleInstallPrompt);
-		window.addEventListener('appinstalled', handleAppInstalled);
-
 		const handleKeydown = (e: KeyboardEvent) => {
 			if (e.key === 'Escape' && open && !macGuideOpen) {
 				onClose();
@@ -63,8 +50,6 @@
 		};
 		window.addEventListener('keydown', handleKeydown);
 		return () => {
-			window.removeEventListener('beforeinstallprompt', handleInstallPrompt);
-			window.removeEventListener('appinstalled', handleAppInstalled);
 			window.removeEventListener('keydown', handleKeydown);
 		};
 	});
@@ -78,15 +63,10 @@
 	}
 
 	async function installPWA() {
-		if (deferredPrompt) {
-			deferredPrompt.prompt();
-			const choice = await deferredPrompt.userChoice;
-			if (choice.outcome === 'accepted') {
-				pwaInstalled = true;
-			}
-			deferredPrompt = null;
-		} else {
-			alert('To install BTracker in your browser, click the "Install" or "Add to Home Screen" icon in your URL address bar.');
+		installHint = '';
+		const outcome = await triggerNativeInstall();
+		if (outcome === 'unavailable') {
+			installHint = 'Open the browser menu and choose "Install app" or "Add to Home Screen".';
 		}
 	}
 </script>
@@ -100,6 +80,7 @@
 	>
 		<div
 			class="btracker-dl-dialog"
+			role="dialog"
 			aria-modal="true"
 			aria-labelledby="download-title"
 			transition:scale={{ start: 0.95, duration: 220 }}
@@ -331,9 +312,12 @@
 						<span class="pwa-sub">Install directly from Chrome, Edge, or Safari (Add to Dock) with zero security prompts.</span>
 					</div>
 					<button type="button" class="pwa-btn" on:click={installPWA}>
-						{pwaInstalled ? 'Installed ✓' : 'Install App →'}
+						{$pwaInstalled ? 'Installed ✓' : 'Install App →'}
 					</button>
 				</div>
+				{#if installHint}
+					<p class="pwa-hint">{installHint}</p>
+				{/if}
 			</div>
 		</div>
 	</div>
@@ -805,6 +789,13 @@
 
 	.pwa-btn:hover {
 		background: #184732 !important;
+	}
+
+	.pwa-hint {
+		margin: 8px 0 0 !important;
+		font-size: 0.72rem !important;
+		font-weight: 600 !important;
+		color: #4a5c52 !important;
 	}
 
 	@media (max-width: 540px) {

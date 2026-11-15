@@ -23,6 +23,10 @@
 	});
 </script>
 
+<svelte:head>
+	<title>Signing in · BTracker</title>
+</svelte:head>
+
 {#if loading}
 	<div class="loading">
 		<p>Completing sign-in…</p>
@@ -32,7 +36,7 @@
 		<div class="error-content">
 			<h2>Sign-in failed</h2>
 			<p>{error}</p>
-			<button on:click={() => goto('/login')}>Back to sign in</button>
+			<button type="button" on:click={() => goto('/login')}>Back to sign in</button>
 		</div>
 	</div>
 {/if}

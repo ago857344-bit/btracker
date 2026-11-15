@@ -1,28 +1,10 @@
 import type { TrackerState } from "$lib/types/tracker";
 import { askGemini, streamGeminiChat } from "./gemini";
 import { SUBJECTS } from "$lib/state/subjects";
+import { SEASON_START_ELO } from "$lib/state/gamification";
 import { buildAcademicConstraintPrompt } from "./aiContext";
 
-export async function getWeaknessAnalysis(tracker: TrackerState): Promise<string> {
-	const mistakes = tracker.mistakes || [];
-	const recentMistakes = mistakes.slice(-15).map(m => {
-		const subName = SUBJECTS.find(s => s.code === m.subject)?.name || m.subject;
-		return `- [${subName}] ${m.errorType} Error: ${m.description} (Context: ${m.testName || 'Practice'})`;
-	}).join('\n');
-	
-	const elo = tracker.gamification?.elo || { P: 300, C: 300, M: 300 };
-	const academicConstraints = buildAcademicConstraintPrompt(tracker);
-	
-	const prompt = `
-STUDENT DATA:
-Elo Ratings: Physics (${Math.floor(elo.P)}), Chemistry (${Math.floor(elo.C)}), Math (${Math.floor(elo.M)})
-(Note: Base Elo is 300. Above 1200 is elite. Below 500 is weak.)
-${academicConstraints}
-Recent Mistakes (Last 15):
-${recentMistakes || 'No recent mistakes logged.'}
-`;
-
-	const sys = `You are an elite, strict, highly analytical JEE Mentor AI. 
+const WEAKNESS_SYSTEM_PROMPT = `You are an elite, strict, highly analytical JEE Mentor AI. 
 Analyze the student's Elo ratings and recent mistakes.
 Format your output cleanly in markdown.
 Do NOT use a generic intro. Dive straight in.
@@ -37,47 +19,34 @@ Structure your response exactly as follows:
 ### ⚡ Mentor's Note
 (A 1-2 sentence tough-love, motivational closing based on their Elo performance.)`;
 
-	return await askGemini(prompt, sys);
+function buildWeaknessPrompt(tracker: TrackerState): string {
+	const mistakes = tracker.mistakes || [];
+	const recentMistakes = mistakes.slice(-15).map(m => {
+		const subName = SUBJECTS.find(s => s.code === m.subject || s.name === m.subject)?.name || m.subject;
+		return `- [${subName}] ${m.errorType} Error: ${m.description} (Context: ${m.testName || 'Practice'})`;
+	}).join('\n');
+	const elo = tracker.gamification?.elo || { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO };
+	const academicConstraints = buildAcademicConstraintPrompt(tracker);
+
+	return `
+STUDENT DATA:
+Elo Ratings: Physics (${Math.floor(elo.P)}), Chemistry (${Math.floor(elo.C)}), Math (${Math.floor(elo.M)})
+(Note: Base Elo is ${SEASON_START_ELO}. Above 1200 is elite. Below 500 is weak.)
+${academicConstraints}
+Recent Mistakes (Last 15):
+${recentMistakes || 'No recent mistakes logged.'}
+`;
+}
+
+export async function getWeaknessAnalysis(tracker: TrackerState): Promise<string> {
+	return await askGemini(buildWeaknessPrompt(tracker), WEAKNESS_SYSTEM_PROMPT);
 }
 
 export async function streamWeaknessAnalysis(
 	tracker: TrackerState,
 	onChunk: (chunk: string) => void
 ): Promise<string> {
-	const mistakes = tracker.mistakes || [];
-	const recentMistakes = mistakes.slice(-15).map(m => {
-		const subName = SUBJECTS.find(s => s.code === m.subject)?.name || m.subject;
-		return `- [${subName}] ${m.errorType} Error: ${m.description} (Context: ${m.testName || 'Practice'})`;
-	}).join('\n');
-	
-	const elo = tracker.gamification?.elo || { P: 300, C: 300, M: 300 };
-	const academicConstraints = buildAcademicConstraintPrompt(tracker);
-	
-	const prompt = `
-STUDENT DATA:
-Elo Ratings: Physics (${Math.floor(elo.P)}), Chemistry (${Math.floor(elo.C)}), Math (${Math.floor(elo.M)})
-(Note: Base Elo is 300. Above 1200 is elite. Below 500 is weak.)
-${academicConstraints}
-Recent Mistakes (Last 15):
-${recentMistakes || 'No recent mistakes logged.'}
-`;
-
-	const sys = `You are an elite, strict, highly analytical JEE Mentor AI. 
-Analyze the student's Elo ratings and recent mistakes.
-Format your output cleanly in markdown.
-Do NOT use a generic intro. Dive straight in.
-
-Structure your response exactly as follows:
-### 🚨 Critical Weaknesses
-(Identify 2 critical conceptual or behavioral weak points based on the mistakes and Elo. Be specific.)
-
-### 🎯 Weekly Strategy
-(Provide 1 highly actionable, concrete strategic adjustment they must implement this week to fix the weaknesses.)
-
-### ⚡ Mentor's Note
-(A 1-2 sentence tough-love, motivational closing based on their Elo performance.)`;
-
-	return await streamGeminiChat([{ role: 'user', parts: [{ text: prompt }] }], sys, onChunk);
+	return await streamGeminiChat([{ role: 'user', parts: [{ text: buildWeaknessPrompt(tracker) }] }], WEAKNESS_SYSTEM_PROMPT, onChunk);
 }
 
 export async function getAIPlannerBalance(
@@ -125,11 +94,16 @@ Do not include Markdown fences like \`\`\`json. Return ONLY the raw JSON object.
 		if (res && typeof res === 'string') {
 			const match = res.match(/\{[\s\S]*\}/);
 			let parsed: any = null;
-			if (match) {
-				parsed = JSON.parse(match[0]);
-			} else {
-				const cleanRes = res.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '').trim();
-				parsed = JSON.parse(cleanRes);
+			try {
+				if (match) {
+					parsed = JSON.parse(match[0]);
+				} else {
+					const cleanRes = res.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '').trim();
+					parsed = JSON.parse(cleanRes);
+				}
+			} catch (err) {
+				console.warn('Failed to parse AI schedule JSON:', err);
+				parsed = null;
 			}
 
 			if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length > 0) {
@@ -154,13 +128,13 @@ Do not include Markdown fences like \`\`\`json. Return ONLY the raw JSON object.
 	// Smart fallback: distribute tasks across days, prioritizing weaker subjects earlier
 	const fallbackMap: Record<string, string> = {};
 	const subjectElo: Record<string, number> = {
-		P: elo?.P ?? 300,
-		C: elo?.C ?? 300,
-		M: elo?.M ?? 300
+		P: elo?.P ?? SEASON_START_ELO,
+		C: elo?.C ?? SEASON_START_ELO,
+		M: elo?.M ?? SEASON_START_ELO
 	};
 	const sortedTasks = [...tasks].sort((a, b) => {
-		const eloA = subjectElo[a.sub] ?? 300;
-		const eloB = subjectElo[b.sub] ?? 300;
+		const eloA = subjectElo[a.sub] ?? SEASON_START_ELO;
+		const eloB = subjectElo[b.sub] ?? SEASON_START_ELO;
 		return eloA - eloB;
 	});
 	sortedTasks.forEach((t, i) => {
@@ -177,7 +151,7 @@ export async function getAICrashCourse(
 ): Promise<string> {
 	const prompt = `Chapter: ${chapterName}\nSubject: ${subjectName}\nCurrent Elo in Subject: ${Math.floor(elo)}\n${academicConstraint}`;
 	const sys = `You are a JEE expert tutor. The student needs a rapid 2-minute conceptual crash course on this chapter.
-Their Elo is ${Math.floor(elo)} (Base is 300, 1200+ is Elite, <500 is weak).
+Their Elo is ${Math.floor(elo)} (Base is ${SEASON_START_ELO}, 1200+ is Elite, <500 is weak).
 Adapt the explanation complexity to their Elo and academic grade level strictly.
 Format cleanly in Markdown.
 Structure exactly as follows:

@@ -29,6 +29,83 @@
 	--font-mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
 }
 
+/* Semantic aliases so pages can name a role (surface, on-surface, alert) instead of
+   hardcoding a colour. The dark skin swaps these alongside the @theme tokens. */
+:root {
+	--color-forest-solid: #0f2e20;
+	--color-on-forest: #fbf8f3;
+	--color-accent-soft: #dff0e4;
+	--color-solid: #fbf8f3;
+	--color-solid-hi: #ffffff;
+	--color-on-solid: #0f2e20;
+	--color-on-ink: #ffffff;
+	--color-card: #ffffff;
+	--color-danger: #8c3224;
+	--color-danger-line: #a33a2a;
+	--color-glow: rgba(223, 240, 228, 0.14);
+	--color-cta: #0f2e20;
+	--color-on-cta: #fbf8f3;
+	--color-cta-hover: #143a29;
+	--color-hover: rgba(20, 20, 19, 0.05);
+	--shadow-rgb: 20, 20, 19;
+	--shadow-forest-rgb: 15, 46, 32;
+}
+
+/* Dark marketing skin: same editorial layout, inverted palette. */
+:root[data-landing-theme='dark'] {
+	background: #08080a;
+	color-scheme: dark !important;
+}
+
+html[data-landing-theme='dark'] .site-root {
+	color-scheme: dark;
+	background: #08080a;
+	--color-cream: #0e0f12;
+	--color-cream-2: #121318;
+	--color-cream-3: #131316;
+	--color-forest: #34d399;
+	--color-forest-2: #0f7a52;
+	--color-forest-solid: #0d2a1d;
+	--color-on-forest: #eefaf2;
+	--color-accent-soft: #6ee7b7;
+	--color-solid: #fafafa;
+	--color-solid-hi: #ffffff;
+	--color-on-solid: #09090b;
+	--color-on-ink: #0b0c0f;
+	--color-card: #17191f;
+	--color-danger: #fca5a5;
+	--color-danger-line: #f87171;
+	--color-glow: rgba(52, 211, 153, 0.12);
+	--color-cta: #fafafa;
+	--color-on-cta: #09090b;
+	--color-cta-hover: #ffffff;
+	--color-hover: rgba(255, 255, 255, 0.07);
+	--shadow-rgb: 0, 0, 0;
+	--shadow-forest-rgb: 0, 0, 0;
+	--color-ink: #f4f4f5;
+	--color-muted: #a1a1aa;
+	--color-line: rgba(255, 255, 255, 0.1);
+	--color-mint: #17392b;
+	--color-peach: #2a1c12;
+	--color-lav: #1e1a2a;
+	--color-butter: #292310;
+}
+
+html[data-landing-theme='dark'] .site-root ::selection {
+	background: #1c4a35;
+	color: #f4f4f5;
+}
+
+/* app.css paints text/search inputs with a light glass; marketing fields own their surface. */
+html[data-landing-theme='dark'] .site-root input[type='search'],
+html[data-landing-theme='dark'] .site-root input[type='text'] {
+	background: transparent !important;
+	border: 0 !important;
+	box-shadow: none !important;
+	-webkit-backdrop-filter: none !important;
+	backdrop-filter: none !important;
+}
+
 /* Scoped reset: the app's global styles stay untouched because preflight is skipped. */
 .site-root,
 .site-root *,

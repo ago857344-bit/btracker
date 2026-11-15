@@ -65,12 +65,16 @@
 	}
 
 	onMount(() => {
-		if (browser && !localStorage.getItem('btracker_seen_setup_wizard_v1')) {
-			setTimeout(() => {
-				if ($tracker.onboarded) {
-					showSetupWizardUpdateModal = true;
+		if (browser) {
+			try {
+				if (!localStorage.getItem('btracker_seen_setup_wizard_v1')) {
+					setTimeout(() => {
+						if ($tracker.onboarded) {
+							showSetupWizardUpdateModal = true;
+						}
+					}, 700);
 				}
-			}, 700);
+			} catch {}
 		}
 		if (browser) {
 			try {
@@ -94,7 +98,9 @@
 	$: if (browser && readyToCelebrate && $hydration === 'ready' && unlockBatch.length === 0) checkUnlocks($unlockCtx);
 
 	function persistSeen() {
-		localStorage.setItem(UNLOCK_KEY, JSON.stringify([...(seenUnlocks ?? [])]));
+		try {
+			localStorage.setItem(UNLOCK_KEY, JSON.stringify([...(seenUnlocks ?? [])]));
+		} catch {}
 	}
 
 	function checkUnlocks(ctx: UnlockCtx) {

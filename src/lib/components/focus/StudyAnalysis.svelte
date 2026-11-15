@@ -159,5 +159,6 @@
 	@media (max-width: 440px) {
 		.kpis { grid-template-columns: 1fr; gap: .4rem; }
 		.kpis div { padding: .55rem .7rem; }
+		.legend.compact { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); }
 	}
 </style>

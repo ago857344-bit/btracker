@@ -28,12 +28,6 @@
   background: var(--surface-canvas);
   font-synthesis: none;
 
-  --bg: var(--surface-canvas);
-  --surface: var(--surface-panel);
-  --surface-solid: var(--surface-panel);
-  --text: var(--text-primary);
-  --text-muted: var(--text-secondary);
-
   --surface-canvas: #f7f7fb;
   --surface-panel: #ffffff;
   --surface-subtle: #f0eff9;
@@ -46,9 +40,9 @@
 
   /* 4-Tier Optical Surface System */
   --surface-0: var(--surface-canvas);
-  --surface-1: color-mix(in srgb, var(--surface-panel) 88%, transparent);
-  --surface-2: color-mix(in srgb, var(--surface-panel) 94%, var(--text-primary) 4%);
-  --surface-3: color-mix(in srgb, var(--surface-panel) 96%, var(--text-primary) 7%);
+  --surface-1: color-mix(in srgb, var(--surface-panel) 90%, transparent);
+  --surface-2: color-mix(in srgb, var(--surface-panel) 95%, var(--text-primary) 3%);
+  --surface-3: color-mix(in srgb, var(--surface-panel) 98%, var(--text-primary) 5%);
 
   --accent: #6d5dfc;
   --accent-strong: #5948f7;
@@ -57,9 +51,17 @@
   --success: #2f9e6e;
   --warning: #d99a2b;
   --danger: #e0455a;
-  --radius-card: 22px;
+  --radius-card: 20px;
+  --radius-modal: 26px;
+  --radius-btn: 12px;
+  --radius-pill: 9999px;
   --radius-control: 14px;
-  --ease-ios-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-press: cubic-bezier(0.2, 0.9, 0.3, 1);
+  --ease-ios-spring: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-ios-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-ios-press: cubic-bezier(0.2, 0.9, 0.3, 1);
   --shadow-card: 0 4px 6px -1px rgb(44 37 92 / 5%), 0 14px 40px -4px rgb(44 37 92 / 12%);
@@ -68,14 +70,30 @@
 
   /* Apple VisionOS / Light Acrylic Tokens */
   --vision-glass-bg: color-mix(in srgb, #ffffff 88%, transparent);
-  --vision-glass-blur: blur(24px) saturate(185%);
+  --vision-glass-blur: blur(28px) saturate(190%);
   --vision-bevel-inner: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
   --vision-bevel-border: color-mix(in srgb, var(--border-subtle, rgba(15, 23, 42, 0.06)) 85%, rgba(0, 0, 0, 0.06));
+  --vision-specular-rim: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.85) 20%, #ffffff 50%, rgba(255, 255, 255, 0.85) 80%, transparent 100%);
 
   /* Adaptive Popup Token */
   --surface-popup: rgba(255, 255, 255, 0.96);
   --surface-popup-solid: #ffffff;
   --surface-popup-border: color-mix(in srgb, var(--border-subtle) 80%, rgba(0, 0, 0, 0.08));
+
+  /* Fallback and Component Token Aliases */
+  --accent-2: var(--accent, #6366f1);
+  --aurora-1: rgba(99, 102, 241, 0.15);
+  --aurora-2: rgba(168, 85, 247, 0.15);
+  --aurora-3: rgba(236, 72, 153, 0.12);
+  --b-color: var(--border-subtle, rgba(255, 255, 255, 0.08));
+  --bg-main: var(--surface-bg, #0b0b0e);
+  --c-color: var(--accent, #6366f1);
+  --btn: var(--surface-panel, #18181b);
+  --bar-color: var(--accent, #6366f1);
+  --cell-size: 14px;
+  --card-tone-ring: var(--border-subtle);
+  --subject-color: var(--accent, #6366f1);
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 :root[data-theme='light'] {
@@ -167,17 +185,19 @@
   --border-subtle: rgba(255, 255, 255, 0.06);
   --border-strong: rgba(255, 255, 255, 0.12);
   --inner-glow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+  --text-tertiary: color-mix(in srgb, var(--text-secondary) 75%, transparent);
 
   --surface-0: var(--surface-canvas);
-  --surface-1: color-mix(in srgb, var(--surface-panel) 88%, transparent);
-  --surface-2: color-mix(in srgb, var(--surface-panel) 94%, var(--text-primary) 4%);
-  --surface-3: color-mix(in srgb, var(--surface-popup-solid, var(--surface-panel)) 96%, var(--text-primary) 7%);
+  --surface-1: color-mix(in srgb, var(--surface-panel) 82%, transparent);
+  --surface-2: color-mix(in srgb, var(--surface-panel) 92%, var(--text-primary) 3%);
+  --surface-3: color-mix(in srgb, var(--surface-popup-solid, var(--surface-panel)) 97%, var(--text-primary) 5%);
 
   /* Apple VisionOS / Smoked Acrylic Design Tokens for All Dark Themes */
-  --vision-glass-bg: color-mix(in srgb, var(--surface-panel) 88%, transparent);
-  --vision-glass-blur: blur(24px) saturate(185%);
-  --vision-bevel-inner: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 0 0 1px rgba(255, 255, 255, 0.035);
+  --vision-glass-bg: color-mix(in srgb, var(--surface-panel) 85%, transparent);
+  --vision-glass-blur: blur(28px) saturate(190%);
+  --vision-bevel-inner: inset 0 1px 0 rgba(255, 255, 255, 0.11), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
   --vision-bevel-border: color-mix(in srgb, var(--border-subtle) 80%, rgba(255, 255, 255, 0.12));
+  --vision-specular-rim: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.18) 18%, rgba(255, 255, 255, 0.42) 50%, rgba(255, 255, 255, 0.18) 82%, transparent 100%);
 }
 
 :root[data-theme='dark'] {
@@ -196,10 +216,11 @@
   --shadow-hover: 0 10px 15px -3px rgb(0 0 0 / 10%), 0 24px 50px -8px rgb(0 0 0 / 40%);
 
   /* Apple VisionOS / Smoked Acrylic Design Tokens (Phase 2) */
-  --vision-glass-bg: color-mix(in srgb, var(--surface-panel) 88%, transparent);
-  --vision-glass-blur: blur(24px) saturate(185%);
-  --vision-bevel-inner: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 0 0 1px rgba(255, 255, 255, 0.035);
+  --vision-glass-bg: color-mix(in srgb, var(--surface-panel) 85%, transparent);
+  --vision-glass-blur: blur(28px) saturate(190%);
+  --vision-bevel-inner: inset 0 1px 0 rgba(255, 255, 255, 0.11), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
   --vision-bevel-border: color-mix(in srgb, var(--border-subtle) 80%, rgba(255, 255, 255, 0.12));
+  --vision-specular-rim: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.18) 18%, rgba(255, 255, 255, 0.42) 50%, rgba(255, 255, 255, 0.18) 82%, transparent 100%);
 
   /* Universal Smoked Acrylic Popup & Floating Overlay Token (Strict 96% Opacity) */
   --surface-popup: rgba(18, 16, 32, 0.96);
@@ -338,7 +359,10 @@
 * { box-sizing: border-box; }
 html, body { min-height: 100%; margin: 0; overflow-x: hidden; width: 100%; position: relative; }
 body { min-width: 320px; }
-button, input, select, textarea { font: inherit; }
+/* Layered so Tailwind's font utilities (marketing pages) can override it. */
+@layer base {
+  button, input, select, textarea { font: inherit; }
+}
 button { cursor: pointer; }
 
 /* Responsive pre/code and KaTeX math containers */
@@ -405,6 +429,24 @@ textarea:not(.cell-input),
 	border: 1px solid color-mix(in srgb, var(--border-subtle), transparent 30%);
 	box-shadow: inset 0 1px 2px rgba(255,255,255,0.05);
 	transition: transform 0.2s, box-shadow 0.2s, background 0.2s;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+	.glass {
+		background: var(--surface-panel) !important;
+	}
+	.glass-element {
+		background: var(--surface-panel) !important;
+	}
+}
+
+@media (prefers-reduced-transparency: reduce) {
+	.glass,
+	.glass-element {
+		backdrop-filter: none !important;
+		-webkit-backdrop-filter: none !important;
+		background: var(--surface-panel) !important;
+	}
 }
 
 /* Composite search wrapper input reset: keep inputs transparent inside styled parent pill wrappers */
@@ -657,10 +699,10 @@ button:active:not(:disabled), .tb:active, .ic:active, .btn:active:not(:disabled)
 	left: 0;
 	right: 0;
 	height: 1px;
-	background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16) 20%, rgba(255, 255, 255, 0.32) 50%, rgba(255, 255, 255, 0.16) 80%, transparent);
+	background: var(--vision-specular-rim, linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.18) 20%, rgba(255, 255, 255, 0.38) 50%, rgba(255, 255, 255, 0.18) 80%, transparent));
 	pointer-events: none;
 	z-index: 2;
-	opacity: 0.9;
+	opacity: 0.95;
 }
 
 :root[data-theme='light'] :is(.specular-card, .bento-card, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before,
@@ -668,8 +710,28 @@ button:active:not(:disabled), .tb:active, .ic:active, .btn:active:not(:disabled)
 :root[data-theme='duolingo'] :is(.specular-card, .bento-card, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before,
 :root[data-theme='anki'] :is(.specular-card, .bento-card, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before,
 :root[data-theme='master'] :is(.specular-card, .bento-card, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before {
-	background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85) 25%, #ffffff 50%, rgba(255, 255, 255, 0.85) 75%, transparent);
-	opacity: 0.95;
+	background: var(--vision-specular-rim, linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85) 25%, #ffffff 50%, rgba(255, 255, 255, 0.85) 75%, transparent));
+	opacity: 0.98;
+}
+
+/* Optical Typography & Tracking */
+h1, h2, h3, h4, .heading-display {
+	letter-spacing: -0.028em;
+	text-wrap: balance;
+}
+h1 {
+	letter-spacing: -0.038em;
+}
+.tabular-nums, .time, .stat-value, .dial-label, kbd, .badge, .chip {
+	font-variant-numeric: tabular-nums;
+	font-feature-settings: "tnum" 1;
+}
+
+/* Metallic gradient text sheen utility */
+.text-gradient-sheen {
+	background: linear-gradient(135deg, var(--text-primary) 20%, color-mix(in srgb, var(--text-primary) 65%, var(--accent)) 60%, var(--text-primary) 100%);
+	-webkit-background-clip: text;
+	-webkit-text-fill-color: transparent;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1240,28 +1302,28 @@ aside a:active,
 
 /* Chrome, Edge, Safari */
 ::-webkit-scrollbar {
-	width: 7px;
-	height: 7px;
+	width: 6px;
+	height: 6px;
 }
 
 ::-webkit-scrollbar-track {
 	background: transparent;
-	border-radius: 10px;
 }
 
 ::-webkit-scrollbar-thumb {
-	background: color-mix(in srgb, var(--text-secondary), transparent 65%);
-	border-radius: 10px;
+	background: color-mix(in srgb, var(--text-secondary), transparent 72%);
+	border-radius: 9999px;
+	transition: background 0.2s ease;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-	background: color-mix(in srgb, var(--text-secondary), transparent 30%);
+	background: color-mix(in srgb, var(--text-secondary), transparent 35%);
 }
 
 /* Firefox */
 * {
 	scrollbar-width: thin;
-	scrollbar-color: color-mix(in srgb, var(--text-secondary), transparent 65%) transparent;
+	scrollbar-color: color-mix(in srgb, var(--text-secondary), transparent 72%) transparent;
 }
 
 /* ========================================================================= */
@@ -2006,4 +2068,81 @@ html.btracker-preview .app-main {
 }
 html.btracker-preview ::-webkit-scrollbar {
 	display: none;
+}
+
+/* ========================================================================= */
+/* MOBILE PAGE HEADERS: stack copy + actions, keep wide controls scrollable */
+/* ========================================================================= */
+@media (max-width: 768px) {
+	.page-header {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 0.85rem;
+		min-width: 0;
+		max-width: 100%;
+	}
+
+	.page-header-copy {
+		flex: 0 0 auto;
+		width: 100%;
+		min-width: 0;
+	}
+
+	.page-header-actions {
+		margin-left: 0;
+		width: 100%;
+		min-width: 0;
+		flex-wrap: wrap;
+	}
+
+	.page-header-actions > * {
+		min-width: 0;
+	}
+
+	.segmented-control {
+		max-width: 100%;
+		min-width: 0;
+		overflow-x: auto;
+		overscroll-behavior-x: contain;
+		scrollbar-width: none;
+		-webkit-overflow-scrolling: touch;
+	}
+
+	.segmented-control::-webkit-scrollbar {
+		display: none;
+	}
+
+	.segmented-control > button,
+	.segmented-control > a {
+		flex: 0 0 auto;
+	}
+}
+
+/* ========================================================================= */
+/* iOS SAFARI FOCUS-ZOOM GUARD: inputs render at 16px on phone viewports   */
+/* ========================================================================= */
+@media (max-width: 768px) {
+	input[type="text"],
+	input[type="number"],
+	input[type="password"],
+	input[type="search"],
+	input[type="email"],
+	select,
+	textarea {
+		font-size: 16px !important;
+	}
+}
+
+/* ========================================================================= */
+/* TAURI FLOATING HUD: chromeless, transparent second window               */
+/* ========================================================================= */
+html.tauri-hud,
+html.tauri-hud body {
+	background: transparent !important;
+	overflow: hidden !important;
+}
+
+html.tauri-hud body::before,
+html.tauri-hud body::after {
+	display: none !important;
 }

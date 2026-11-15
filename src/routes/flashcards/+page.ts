@@ -1,5 +1,5 @@
 import { redirect } from '@sveltejs/kit';
 
 export function load() {
-	throw redirect(307, '/revise?view=flashcards');
+	throw redirect(308, '/revise?view=flashcards');
 }

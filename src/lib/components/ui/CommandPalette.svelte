@@ -437,9 +437,14 @@
 
 {#if open}
 	<div class="overlay" transition:fade={{ duration: 150 }}>
-		<!-- svelte-ignore a11y-click-events-have-key-events -->
-		<!-- svelte-ignore a11y-no-static-element-interactions -->
-		<div class="backdrop" on:click={close}></div>
+		<div
+			class="backdrop"
+			role="button"
+			tabindex="-1"
+			aria-label="Close command palette"
+			on:click={close}
+			on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && close()}
+		></div>
 		<div class="modal" transition:scale={{ start: 0.96, duration: 200 }}>
 			<div class="input-wrap">
 				<NavIcon name="search" size={20} />

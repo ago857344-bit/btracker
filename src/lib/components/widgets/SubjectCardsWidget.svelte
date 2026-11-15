@@ -5,7 +5,7 @@
 	import { subjectSolvedTotals, tracker } from '$lib/stores/tracker';
 	import { SUBJECTS } from '$lib/state/subjects';
 	import { universalBySubject, universalEntries } from '$lib/state/universal';
-	import { getEloRank } from '$lib/state/gamification';
+	import { getEloRank, defaultElo } from '$lib/state/gamification';
 	import { subjectStats, pctOf } from '$lib/state/questions';
 
 	let hubOpen = false;
@@ -28,7 +28,7 @@
 <div class="cards">
 	{#each SUBJECTS as subject (subject.code)}
 		{@const st = subjectStats($tracker, subject.code)}
-		{@const eloVal = ($tracker.gamification?.elo || { P: 300, C: 300, M: 300 })[subject.code as "P" | "C" | "M"] || 300}
+		{@const eloVal = ($tracker.gamification?.elo || defaultElo())[subject.code as "P" | "C" | "M"]}
 		{@const elo = getEloRank(eloVal)}
 		{@const genericRow = genericRows[subject.code]}
 		{@const solvedCount = isGeneric ? ($subjectSolvedTotals[subject.code] ?? 0) : Math.max($subjectSolvedTotals[subject.code] ?? 0, st.done)}

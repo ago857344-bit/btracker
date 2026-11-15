@@ -1,7 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the study tracker window.",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "description": "Default capability for the study tracker and floating HUD windows.",
+  "windows": ["main", "mini-hud"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "notification:default",
+    "global-shortcut:default"
+  ]
 }

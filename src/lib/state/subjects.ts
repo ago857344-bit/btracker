@@ -29,6 +29,9 @@ export const chaptersOf = (code: string | null | undefined) => CHAPTERS[code ?? 
 
 export const TASK_COLORS = ['#6d5dfc', '#e0455a', '#d99a2b', '#2f9e6e', '#2b8ba6'];
 
+/** Fallback question-bank size per subject when no custom syllabus count exists. */
+export const SUBJECT_TARGETS: Record<string, number> = { P: 680, C: 720, M: 650 };
+
 export interface SpacingMethod {
 	id: 'steady' | 'fast' | 'smart';
 	name: string;

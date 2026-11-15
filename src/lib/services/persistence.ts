@@ -1,15 +1,17 @@
 import { browser } from '$app/environment';
-import { dayKeyOf, sessionDayKey } from '$lib/state/dates';
+import { dayKeyOf, sessionDayKey, TOMBSTONE_TTL_MS } from '$lib/state/dates';
+import { stripBloatedWallpaper } from '$lib/utils/storage';
 import type { TrackerState, StateSnapshot } from '$lib/types/tracker';
-import { calculateStreakDays } from '$lib/stores/tracker';
+import { calculateStreakDays } from '$lib/state/streak';
 
 const DB_NAME = 'btracker-next';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE = 'documents';
 const KEY = 'primary';
 const SNAPSHOT_STORE = 'snapshots';
 const RECOVERY_STORE = 'recovery';
 const RECOVERY_ID = 'latest';
+const OUTBOX_STORE = 'btracker_offline_outbox';
 
 const EMERGENCY_DB = 'btracker_idb_store';
 const EMERGENCY_STORE = 'state';
@@ -30,6 +32,9 @@ async function browserDb(): Promise<IDBDatabase> {
 			if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
 			if (!db.objectStoreNames.contains(SNAPSHOT_STORE)) db.createObjectStore(SNAPSHOT_STORE, { keyPath: 'id' });
 			if (!db.objectStoreNames.contains(RECOVERY_STORE)) db.createObjectStore(RECOVERY_STORE);
+			if (!db.objectStoreNames.contains(OUTBOX_STORE)) {
+				db.createObjectStore(OUTBOX_STORE, { keyPath: 'id', autoIncrement: true });
+			}
 		};
 		request.onsuccess = () => {
 			const db = request.result;
@@ -63,6 +68,144 @@ async function browserSave(state: TrackerState) {
 		request.onsuccess = () => resolve();
 		request.onerror = () => reject(request.error);
 	});
+}
+
+/* ------------------------------------------------------------------ *
+ * Offline mutation outbox
+ * A durable FIFO of writes that failed because the network was down.
+ * The sync layer registers the executor; this module owns storage and
+ * the retry/backoff loop so it stays usable without importing sync.
+ * ------------------------------------------------------------------ */
+
+export interface OfflineMutation {
+	/** Auto-incremented IndexedDB key; absent before the record is stored. */
+	id?: number;
+	action: string;
+	payload: any;
+	timestamp: number;
+}
+
+type OutboxExecutor = (action: string, payload: any) => Promise<void>;
+
+const OUTBOX_MAX_ATTEMPTS = 3;
+const OUTBOX_BASE_DELAY_MS = 500;
+const NETWORK_ERROR_RE = /failed to fetch|networkerror|network request failed|fetch failed|load failed|econnrefused|econnreset|etimedout|timed? ?out/i;
+
+let outboxExecutor: OutboxExecutor | null = null;
+
+/** The sync layer installs the executor that can actually reach Supabase. */
+export function setOfflineOutboxExecutor(executor: OutboxExecutor | null): void {
+	outboxExecutor = executor;
+}
+
+function isLikelyNetworkError(error: unknown): boolean {
+	if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+	const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? '');
+	return NETWORK_ERROR_RE.test(message);
+}
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export async function enqueueOfflineMutation(action: string, payload: any): Promise<void> {
+	if (!browser) return;
+	try {
+		const db = await browserDb();
+		await new Promise<void>((resolve, reject) => {
+			const tx = db.transaction(OUTBOX_STORE, 'readwrite');
+			tx.objectStore(OUTBOX_STORE).add({ action, payload, timestamp: Date.now() });
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => reject(tx.error);
+		});
+	} catch (error) {
+		console.warn('Offline mutation could not be queued:', error);
+	}
+}
+
+export async function getOutboxCount(): Promise<number> {
+	if (!browser) return 0;
+	try {
+		const db = await browserDb();
+		return await new Promise<number>((resolve) => {
+			const request = db.transaction(OUTBOX_STORE, 'readonly').objectStore(OUTBOX_STORE).count();
+			request.onsuccess = () => resolve(request.result || 0);
+			request.onerror = () => resolve(0);
+		});
+	} catch {
+		return 0;
+	}
+}
+
+async function readOutbox(): Promise<OfflineMutation[]> {
+	const db = await browserDb();
+	return new Promise<OfflineMutation[]>((resolve, reject) => {
+		const request = db.transaction(OUTBOX_STORE, 'readonly').objectStore(OUTBOX_STORE).getAll();
+		request.onsuccess = () => {
+			const rows = (request.result as OfflineMutation[]) || [];
+			resolve(rows.sort((a, b) => (a.id ?? 0) - (b.id ?? 0)));
+		};
+		request.onerror = () => reject(request.error);
+	});
+}
+
+async function removeOutboxEntry(id: number): Promise<void> {
+	const db = await browserDb();
+	await new Promise<void>((resolve, reject) => {
+		const tx = db.transaction(OUTBOX_STORE, 'readwrite');
+		tx.objectStore(OUTBOX_STORE).delete(id);
+		tx.oncomplete = () => resolve();
+		tx.onerror = () => reject(tx.error);
+	});
+}
+
+/**
+ * Replays queued mutations in FIFO order with exponential backoff. Network
+ * failures keep the entry (and everything after it) queued for the next
+ * `online` event; malformed entries are discarded so they cannot wedge the queue.
+ */
+export async function drainOfflineOutbox(): Promise<{ processed: number; errors: number }> {
+	const result = { processed: 0, errors: 0 };
+	if (!browser || !outboxExecutor) return result;
+
+	let entries: OfflineMutation[];
+	try {
+		entries = await readOutbox();
+	} catch {
+		return result;
+	}
+
+	for (const entry of entries) {
+		if (entry.id === undefined) continue;
+		let resolved = false;
+		let networkBlocked = false;
+
+		for (let attempt = 1; attempt <= OUTBOX_MAX_ATTEMPTS; attempt++) {
+			try {
+				await outboxExecutor(entry.action, entry.payload);
+				await removeOutboxEntry(entry.id);
+				result.processed += 1;
+				resolved = true;
+				break;
+			} catch (error) {
+				networkBlocked = isLikelyNetworkError(error);
+				if (attempt === OUTBOX_MAX_ATTEMPTS) {
+					result.errors += 1;
+					if (!networkBlocked) {
+						console.warn(`Dropping unreplayable offline mutation "${entry.action}":`, error);
+						try {
+							await removeOutboxEntry(entry.id);
+						} catch {}
+					}
+					break;
+				}
+				await wait(OUTBOX_BASE_DELAY_MS * 2 ** (attempt - 1));
+			}
+		}
+
+		// Still offline: preserve order and leave the remaining entries queued.
+		if (!resolved && networkBlocked) break;
+	}
+
+	return result;
 }
 
 /* ------------------------------------------------------------------ *
@@ -134,15 +277,7 @@ export function isQuotaError(error: unknown): boolean {
 
 /** Base64 wallpapers and data-URL videos blow the storage budget without adding study data. */
 function stripBloat(state: TrackerState): TrackerState {
-	const clone = structuredClone(state);
-	const heavy = (val: unknown): boolean =>
-		typeof val === 'string' &&
-		(val.startsWith('data:video/') || (val.startsWith('data:') && val.length > 500_000));
-	if (clone.ui?.wallpaper && heavy(clone.ui.wallpaper)) clone.ui.wallpaper = null;
-	if (clone.ui?.wallpaperHistory) {
-		clone.ui.wallpaperHistory = clone.ui.wallpaperHistory.filter((wp) => typeof wp === 'string' && !heavy(wp));
-	}
-	return clone;
+	return stripBloatedWallpaper(structuredClone(state));
 }
 
 /**
@@ -152,7 +287,7 @@ function stripBloat(state: TrackerState): TrackerState {
 export function pruneForStorage(state: TrackerState): { state: TrackerState; pruned: boolean } {
 	const clone = structuredClone(state);
 	const yearCutoff = dayKeyOf(new Date(Date.now() - 365 * 24 * 60 * 60 * 1000));
-	const tombstoneCutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
+	const tombstoneCutoff = Date.now() - TOMBSTONE_TTL_MS;
 	const reminderCutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
 	let pruned = false;
 
@@ -201,19 +336,16 @@ export function pruneForStorage(state: TrackerState): { state: TrackerState; pru
 	return { state: clone, pruned };
 }
 
-/** Clears disposable localStorage caches. Never touches study data or user notes. */
+/** Clears disposable UI caches only; lecture history and user notes are never touched. */
 function pruneTransientLocalStorage(): boolean {
 	if (!browser) return false;
-	let removed = false;
-	for (const key of ['btracker_recent_lectures', 'btracker_pwa_last_prompt']) {
-		try {
-			if (localStorage.getItem(key) !== null) {
-				localStorage.removeItem(key);
-				removed = true;
-			}
-		} catch {}
-	}
-	return removed;
+	try {
+		if (localStorage.getItem('btracker_pwa_last_prompt') !== null) {
+			localStorage.removeItem('btracker_pwa_last_prompt');
+			return true;
+		}
+	} catch {}
+	return false;
 }
 
 /**

@@ -667,4 +667,13 @@
 			justify-content: center;
 		}
 	}
+
+	@media (max-width: 620px) {
+		.actions {
+			flex-wrap: wrap;
+		}
+		.btn {
+			flex: 1 1 100%;
+		}
+	}
 </style>

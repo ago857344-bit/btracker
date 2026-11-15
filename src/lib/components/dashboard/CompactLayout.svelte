@@ -8,26 +8,18 @@
 	import {
 		tracker, streakDays, dailyProgress, subjectSolvedTotals,
 		recentActivity, toggleTask, updateTracker, logManualMinutes,
-		logBulkQuestions, celebration, formulaVaultOpen
+		logBulkQuestions, celebration, formulaVaultOpen, openQuickLog
 	} from '$lib/stores/tracker';
 	import { globalTimer } from '$lib/stores/timerState';
-	import { SUBJECTS, subjectName, subjectColor } from '$lib/state/subjects';
+	import { SUBJECTS, subjectName, subjectColor, SUBJECT_TARGETS } from '$lib/state/subjects';
 	import { universalBySubject, universalEntries } from '$lib/state/universal';
 	import { subjectStats } from '$lib/state/questions';
-	import { getEloRank } from '$lib/state/gamification';
+	import { getEloRank, defaultElo } from '$lib/state/gamification';
 	import { QUOTES, quoteForDay } from '$lib/state/quotes';
 	import { formatMinutes, todayKey, lastNDays, focusMinutesOn, weekdayShort } from '$lib/state/dates';
+	import { haptic } from '$lib/utils/feedback';
 
 	export let deviceMode: 'auto' | 'desktop' | 'tablet' | 'mobile' = 'auto';
-
-	// Haptic feedback helper
-	function haptic(pattern: number | number[] = 15) {
-		if (typeof window !== 'undefined' && 'navigator' in window && 'vibrate' in navigator) {
-			try {
-				navigator.vibrate(pattern);
-			} catch {}
-		}
-	}
 
 	// Tab navigation & swipe
 	const TABS: Array<'tasks' | 'subjects' | 'activity' | 'target'> = ['tasks', 'subjects', 'activity', 'target'];
@@ -103,16 +95,11 @@
 		logMinutes = 45;
 	}
 
-	// Rapid Question Counter Modal & Actions
-	let quickLogModalOpen = false;
-	let quickLogSubject = 'P';
-
 	function handleDirectQuickLog(count: number, subCode?: string) {
-		const code = subCode || quickLogSubject || 'P';
+		const code = subCode || 'P';
 		logBulkQuestions(code, 1, count, 'Pocket Quick Log');
 		celebration.set(`+${count} questions logged for ${subjectName(code)}! 🎯`);
 		haptic([15, 30, 20]);
-		quickLogModalOpen = false;
 	}
 
 	function handleStartSubjectFocus(code: string) {
@@ -214,7 +201,7 @@
 			return {
 				text: `⚡ ${rem} more questions to hit your 100% daily goal!`,
 				cta: '+10 Qs',
-				action: () => handleDirectQuickLog(10)
+				action: () => { haptic(10); openQuickLog(); }
 			};
 		}
 		if ($streakDays > 0) {
@@ -232,7 +219,6 @@
 	})();
 
 	// Subject Summaries
-	const SUBJECT_TARGETS: Record<string, number> = { P: 680, C: 720, M: 650 };
 	$: genericSubjects = Object.fromEntries(
 		universalBySubject(universalEntries($tracker)).map((row) => [row.code, row])
 	);
@@ -244,7 +230,7 @@
 		const pct = isGeneric
 			? Math.round(generic?.accuracy ?? 0)
 			: Math.min(100, Math.round((solved / total) * 100));
-		const eloVal = ($tracker.gamification?.elo || { P: 300, C: 300, M: 300 })[sub.code as 'P' | 'C' | 'M'] || 300;
+		const eloVal = ($tracker.gamification?.elo || defaultElo())[sub.code as 'P' | 'C' | 'M'];
 		const elo = getEloRank(eloVal);
 		return { ...sub, solved, total, attempts, pct, elo, eloVal };
 	});
@@ -427,7 +413,7 @@
 		<button
 			type="button"
 			class="dock-btn"
-			on:click={() => { haptic(10); quickLogModalOpen = true; }}
+			on:click={() => { haptic(10); openQuickLog(); }}
 		>
 			<div class="dock-icon-wrap">
 				<NavIcon name="edit" size={15} />
@@ -778,50 +764,6 @@
 	<SubjectHubModal bind:open={hubOpen} sub={hubSub} />
 {/if}
 
-<!-- Rapid Question Counter Modal -->
-<Modal bind:open={quickLogModalOpen} title="Instant Problem Counter" width="380px">
-	<div class="modal-form-body">
-		<label class="form-field">
-			<span>SELECT SUBJECT</span>
-			<select bind:value={quickLogSubject} class="num-input">
-				{#each SUBJECTS as s}
-					<option value={s.code}>{s.name}</option>
-				{/each}
-			</select>
-		</label>
-
-		<div class="quick-batch-section">
-			<span class="batch-title">RAPID LOG (1-TAP)</span>
-			<div class="quick-step-grid">
-				<button type="button" class="btn-step-count" on:click={() => handleDirectQuickLog(5)}>
-					+5 Qs
-				</button>
-				<button type="button" class="btn-step-count" on:click={() => handleDirectQuickLog(10)}>
-					+10 Qs
-				</button>
-				<button type="button" class="btn-step-count" on:click={() => handleDirectQuickLog(15)}>
-					+15 Qs
-				</button>
-				<button type="button" class="btn-step-count highlight" on:click={() => handleDirectQuickLog(25)}>
-					+25 Qs
-				</button>
-			</div>
-		</div>
-
-		<div class="modal-secondary-link">
-			<button
-				type="button"
-				class="text-link"
-				on:click={() => { quickLogModalOpen = false; goto('/log'); }}
-			>
-				Open Detailed Question Sheet →
-			</button>
-		</div>
-	</div>
-	<svelte:fragment slot="footer">
-		<button type="button" class="btn-cancel" on:click={() => quickLogModalOpen = false}>Close</button>
-	</svelte:fragment>
-</Modal>
 
 <!-- Manual Offline Time Log Modal -->
 <Modal bind:open={logOpen} title="Quick Log Study Session" width="380px">
@@ -2025,6 +1967,25 @@
 		}
 		.dot-day {
 			font-size: 0.54rem;
+		}
+	}
+
+	@media (max-width: 375px) {
+		.kpi-hero-card {
+			grid-template-columns: 62px 1fr;
+			gap: 0.7rem;
+			padding: 0.9rem 0.8rem;
+		}
+		.progress-ring-wrap {
+			width: 58px;
+			height: 58px;
+		}
+		.ring-val {
+			font-size: 0.92rem;
+		}
+		.ring-sub {
+			font-size: 0.5rem;
+			margin-top: 0;
 		}
 	}
 

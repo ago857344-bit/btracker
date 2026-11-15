@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { fade, slide, scale } from 'svelte/transition';
-	import { tracker, updateTracker, celebration } from '$lib/stores/tracker';
+	import { tracker, updateTracker, celebration, addTodos, triggerToast } from '$lib/stores/tracker';
 	import { currentUser } from '$lib/stores/auth';
 	import { supabaseConfigured } from '$lib/services/supabase';
 	import {
@@ -29,6 +29,47 @@
 		if (urlQ) {
 			searchQuery = urlQ;
 		}
+	}
+
+	// Scratchpad state for unified Notebook view
+	let scratchpadText = $tracker?.brainDump ?? '';
+	let copiedScratchpad = false;
+	let scratchpadSaveTimer: ReturnType<typeof setTimeout> | undefined;
+
+	$: if ($tracker?.brainDump !== undefined && $tracker.brainDump !== scratchpadText && !scratchpadSaveTimer) {
+		scratchpadText = $tracker.brainDump;
+	}
+
+	function handleScratchpadInput(e: Event & { currentTarget: HTMLTextAreaElement }) {
+		scratchpadText = e.currentTarget.value;
+		clearTimeout(scratchpadSaveTimer);
+		scratchpadSaveTimer = setTimeout(() => {
+			updateTracker((draft) => {
+				draft.brainDump = scratchpadText;
+			});
+			scratchpadSaveTimer = undefined;
+		}, 300);
+	}
+
+	async function handleCopyScratchpad() {
+		if (!scratchpadText) return;
+		try {
+			await navigator.clipboard.writeText(scratchpadText);
+			copiedScratchpad = true;
+			setTimeout(() => (copiedScratchpad = false), 1500);
+		} catch {}
+	}
+
+	function handleConvertScratchpadToTodo() {
+		const lines = scratchpadText.split('\n').map((l: string) => l.trim()).filter(Boolean);
+		if (!lines.length) return;
+		addTodos(lines.map((title: string) => ({ title, sub: 'P' as const })));
+		triggerToast(`Converted ${lines.length} items to Tasks`);
+	}
+
+	function handleClearScratchpad() {
+		scratchpadText = '';
+		updateTracker((d) => { d.brainDump = ''; });
 	}
 
 	// Upload Modal State
@@ -303,6 +344,10 @@
 		isDeletingFile = true;
 		try {
 			const res = await deleteFileFromSection(userId, file.section, file.name, allFiles);
+			if (!res || !res.success) {
+				bannerNotice = { type: 'error', text: res?.error || 'Failed to remove file from vault' };
+				return;
+			}
 			updateTracker((t) => {
 				t.deletedIds ??= {};
 				t.deletedIds[file.id] = Date.now();
@@ -314,12 +359,12 @@
 
 			bannerNotice = {
 				type: 'success',
-				text: `Deleted "${file.name}". Updated ZIP archive (${formatBytes(res.zipSize)}).`
+				text: `Removed "${file.name}". Updated ZIP archive (${formatBytes(res.zipSize)}).`
 			};
 			deleteFileModalOpen = false;
 			fileToDelete = null;
-		} catch (e: any) {
-			bannerNotice = { type: 'error', text: `Delete error: ${e?.message || String(e)}` };
+		} catch (err: any) {
+			bannerNotice = { type: 'error', text: err?.message || 'Error deleting file' };
 		} finally {
 			isDeletingFile = false;
 		}
@@ -539,7 +584,7 @@
 </script>
 
 <svelte:head>
-	<title>Study Dump | BTracker</title>
+	<title>Study Dump · BTracker</title>
 </svelte:head>
 
 <svelte:window on:keydown={(e) => { if (e.key === 'Escape' && previewOpen) closePreview(); }} />
@@ -567,9 +612,9 @@
 	<!-- Header Hero -->
 	<header class="dump-header page-header">
 		<div class="page-header-copy">
-			<span class="page-eyebrow">Cloud Zip Vault</span>
+			<span class="page-eyebrow">Offline-First Cloud Vault</span>
 			<h1 class="page-title">Study Dump</h1>
-			<p class="page-subtitle">Store notes, DPPs, tests & reference PDFs in compressed section ZIPs with on-demand retrieval across devices.</p>
+			<p class="page-subtitle">Jot down quick thoughts and store notes, DPPs, tests & reference PDFs in compressed section ZIPs with on-demand retrieval.</p>
 			
 			<!-- Quick stats bar -->
 			<div class="stats-strip" style="margin-top: 0.5rem;">
@@ -643,6 +688,41 @@
 			</div>
 		{/if}
 	</header>
+
+	<!-- Quick Scratchpad & Brain Dump Unified Workspace -->
+	<div class="notebook-scratchpad glass">
+		<div class="scratchpad-head">
+			<div class="scratchpad-title">
+				<NavIcon name="edit" size={14} />
+				<strong>Quick Scratchpad & Brain Dump</strong>
+				<span class="scratchpad-hint">Auto-saves to your local ledger</span>
+			</div>
+			<div class="scratchpad-actions">
+				<button type="button" class="sp-btn" on:click={handleCopyScratchpad} title="Copy to clipboard">
+					<NavIcon name="copy" size={12} />
+					<span>{copiedScratchpad ? 'Copied' : 'Copy'}</span>
+				</button>
+				<button type="button" class="sp-btn" on:click={handleConvertScratchpadToTodo} title="Convert lines to Tasks">
+					<NavIcon name="list" size={12} />
+					<span>To-Do</span>
+				</button>
+				<button type="button" class="sp-btn" on:click={(e) => { sendToAiMentor({ prompt: scratchpadText, initialMessage: scratchpadText, autoSend: true }); triggerOrbFlight(e.currentTarget); }} title="Send to AI Mentor">
+					<NavIcon name="sparkles" size={12} />
+					<span>Ask AI</span>
+				</button>
+				<button type="button" class="sp-btn danger" on:click={handleClearScratchpad} title="Clear scratchpad">
+					<NavIcon name="trash" size={12} />
+				</button>
+			</div>
+		</div>
+		<textarea
+			class="scratchpad-textarea"
+			rows="3"
+			placeholder="Quick thought, doubt, formula reminder, or unorganized questions... type freely here."
+			bind:value={scratchpadText}
+			on:input={handleScratchpadInput}
+		></textarea>
+	</div>
 
 	<!-- Section Navigation Tabs -->
 	<nav class="section-tabs segmented-control" aria-label="Study Dump Sections">
@@ -1347,6 +1427,86 @@ PUBLIC_SUPABASE_ANON_KEY=your-anon-key-here</pre>
 		min-height: 85vh;
 	}
 
+	.notebook-scratchpad {
+		background: var(--surface-panel, rgba(24, 24, 27, 0.7));
+		border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+		border-radius: 16px;
+		padding: 12px 14px;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		backdrop-filter: blur(14px);
+		box-shadow: var(--shadow-card, 0 4px 16px rgba(0,0,0,0.06));
+	}
+	.scratchpad-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.scratchpad-title {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--accent, #6366f1);
+		font-size: 0.8rem;
+	}
+	.scratchpad-title strong {
+		color: var(--text-primary);
+	}
+	.scratchpad-hint {
+		font-size: 0.7rem;
+		color: var(--text-tertiary);
+		margin-left: 4px;
+	}
+	.scratchpad-actions {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+	}
+	.sp-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 4px 9px;
+		border-radius: 6px;
+		border: 1px solid var(--border-subtle);
+		background: var(--surface-subtle);
+		color: var(--text-secondary);
+		font-size: 0.72rem;
+		font-weight: 600;
+		cursor: pointer;
+		transition: all 0.15s ease;
+		font-family: inherit;
+	}
+	.sp-btn:hover {
+		color: var(--text-primary);
+		border-color: var(--accent);
+		background: var(--surface-panel);
+	}
+	.sp-btn.danger:hover {
+		color: var(--danger, #ef4444);
+		border-color: var(--danger, #ef4444);
+	}
+	.scratchpad-textarea {
+		width: 100%;
+		border: 1px solid var(--border-subtle);
+		background: var(--surface-subtle);
+		color: var(--text-primary);
+		border-radius: 10px;
+		padding: 10px 12px;
+		font-family: var(--font-mono, monospace);
+		font-size: 0.82rem;
+		line-height: 1.45;
+		resize: vertical;
+		outline: none;
+		transition: border-color 0.18s ease;
+	}
+	.scratchpad-textarea:focus {
+		border-color: var(--accent);
+	}
+
 	/* Drag over backdrop */
 	.drag-backdrop {
 		position: fixed;
@@ -1447,7 +1607,7 @@ PUBLIC_SUPABASE_ANON_KEY=your-anon-key-here</pre>
 		font-size: 0.75rem;
 		font-weight: 600;
 		border: 1px solid transparent;
-		background: var(--surface-card, rgba(255, 255, 255, 0.05));
+		background: var(--surface-subtle);
 		color: var(--text-secondary, #94a3b8);
 	}
 
@@ -1491,7 +1651,7 @@ PUBLIC_SUPABASE_ANON_KEY=your-anon-key-here</pre>
 		border-radius: 0.6rem;
 		font-size: 0.82rem;
 		font-weight: 600;
-		background: var(--surface-card, rgba(255, 255, 255, 0.05));
+		background: var(--surface-subtle);
 		border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
 		color: var(--text-primary, #fff);
 		cursor: pointer;
@@ -1764,21 +1924,27 @@ PUBLIC_SUPABASE_ANON_KEY=your-anon-key-here</pre>
 	}
 
 	.file-card {
-		background: var(--surface-panel, rgba(255, 255, 255, 0.04));
-		border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-		border-radius: 1rem;
+		background: var(--vision-glass-bg, var(--surface-panel));
+		backdrop-filter: var(--vision-glass-blur, blur(16px));
+		-webkit-backdrop-filter: var(--vision-glass-blur, blur(16px));
+		border: 1px solid var(--vision-bevel-border, var(--border-subtle));
+		border-radius: var(--radius-card);
 		padding: 1.15rem;
 		display: flex;
 		flex-direction: column;
 		justify-content: space-between;
 		gap: 1rem;
-		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
-		transition: transform 0.15s ease, border-color 0.15s ease;
+		box-shadow: var(--shadow-card), var(--vision-bevel-inner, inset 0 1px 0 rgba(255, 255, 255, 0.08));
+		transition: transform 0.22s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)), border-color 0.25s ease, box-shadow 0.25s ease;
 	}
 
 	.file-card:hover {
 		transform: translateY(-2px);
-		border-color: rgba(255, 255, 255, 0.18);
+		border-color: color-mix(in srgb, var(--accent), var(--border-subtle) 40%);
+		box-shadow: var(--shadow-hover), var(--vision-bevel-inner);
+	}
+	.file-card:active {
+		transform: scale(0.985);
 	}
 
 	.file-card-top {

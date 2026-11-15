@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { createEventDispatcher, onDestroy } from 'svelte';
+	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import NavIcon from '$lib/components/NavIcon.svelte';
+	import { haptic } from '$lib/utils/feedback';
 
 	export let open = false;
 	export let title = '';
@@ -10,18 +11,10 @@
 
 	const dispatch = createEventDispatcher<{ close: void }>();
 	const close = () => {
-		triggerHaptic(8);
+		haptic(8);
 		open = false;
 		dispatch('close');
 	};
-
-	function triggerHaptic(pattern: number | number[] = 10) {
-		if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-			try {
-				navigator.vibrate(pattern);
-			} catch {}
-		}
-	}
 
 	let touchStartY = 0;
 	let touchStartX = 0;
@@ -29,6 +22,34 @@
 	let currentTranslateY = 0;
 	let isSwiping = false;
 	let modalCardEl: HTMLElement | null = null;
+	let backdropEl: HTMLElement | null = null;
+
+	let previouslyFocusedElement: HTMLElement | null = null;
+
+	function cleanupSheetOpen() {
+		if (typeof document === 'undefined') return;
+		const otherBackdrops = Array.from(
+			document.querySelectorAll('.modal-backdrop, .sheet-modal-backdrop, .preview-modal-backdrop, .wx-modal-backdrop, .gm-backdrop, .vault-backdrop, .overlay, .island-scrim')
+		).filter((el) => el !== backdropEl && !el.classList.contains('outro'));
+
+		if (otherBackdrops.length === 0) {
+			delete document.body.dataset.sheetOpen;
+		}
+	}
+
+	$: if (open) {
+		if (typeof document !== 'undefined') {
+			previouslyFocusedElement = document.activeElement as HTMLElement | null;
+			requestAnimationFrame(() => {
+				modalCardEl?.focus();
+			});
+		}
+	} else if (previouslyFocusedElement) {
+		if (typeof document !== 'undefined' && previouslyFocusedElement.isConnected) {
+			try { previouslyFocusedElement.focus(); } catch {}
+		}
+		previouslyFocusedElement = null;
+	}
 
 	$: if (!open) {
 		currentTranslateY = 0;
@@ -42,22 +63,32 @@
 		if (open) {
 			document.body.dataset.sheetOpen = 'true';
 		} else {
-			setTimeout(() => {
-				if (!document.querySelector('.modal-backdrop')) {
-					delete document.body.dataset.sheetOpen;
-				}
-			}, 50);
+			cleanupSheetOpen();
+			setTimeout(cleanupSheetOpen, 60);
+			setTimeout(cleanupSheetOpen, 220);
 		}
 	}
 
 	onDestroy(() => {
-		if (typeof document !== 'undefined') {
-			setTimeout(() => {
-				if (!document.querySelector('.modal-backdrop')) {
-					delete document.body.dataset.sheetOpen;
-				}
-			}, 50);
+		if (previouslyFocusedElement && previouslyFocusedElement.isConnected) {
+			try { previouslyFocusedElement.focus(); } catch {}
 		}
+		cleanupSheetOpen();
+		setTimeout(cleanupSheetOpen, 0);
+	});
+
+	onMount(() => {
+		const vp = window.visualViewport;
+		if (!vp) return;
+		const onResize = () => {
+			if (modalCardEl && window.innerWidth <= 768) {
+				modalCardEl.style.maxHeight = `${Math.min(vp.height - 20, window.innerHeight * 0.9)}px`;
+			} else if (modalCardEl) {
+				modalCardEl.style.maxHeight = '';
+			}
+		};
+		vp.addEventListener('resize', onResize);
+		return () => vp.removeEventListener('resize', onResize);
 	});
 
 	function portal(node: HTMLElement) {
@@ -67,6 +98,7 @@
 				if (node.parentNode) {
 					node.parentNode.removeChild(node);
 				}
+				cleanupSheetOpen();
 			}
 		};
 	}
@@ -122,7 +154,7 @@
 
 			// Dismiss if dragged down > 110px OR flicked down with velocity
 			if (currentTranslateY > 110 || (currentTranslateY > 38 && velocity > 0.45)) {
-				triggerHaptic([10, 20]);
+				haptic([10, 20]);
 				close();
 			}
 		}
@@ -137,7 +169,16 @@
 <svelte:window on:keydown={(e) => { if (e.key === 'Escape' && open) close(); }} />
 
 {#if open}
-	<div use:portal class="modal-backdrop" transition:fade={{ duration: 180 }} role="presentation" on:click={close} on:keydown={() => {}}>
+	<div
+		use:portal
+		bind:this={backdropEl}
+		class="modal-backdrop"
+		transition:fade={{ duration: 180 }}
+		on:outroend={cleanupSheetOpen}
+		role="presentation"
+		on:click={close}
+		on:keydown={() => {}}
+	>
 		<div
 			class="modal-card glass no-tilt"
 			class:solid
@@ -258,10 +299,18 @@
 			margin: 0; 
 			border-radius: 28px 28px 0 0; 
 			border-bottom: none; 
-			max-height: calc(100dvh - 44px); 
+			height: auto;
+			max-height: min(88dvh, calc(100% - 24px));
+			overflow: hidden;
 			padding-bottom: max(env(safe-area-inset-bottom), 16px);
 			box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 -16px 48px rgba(0, 0, 0, 0.55);
 			animation: sheet-slide-up 0.32s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+		}
+		.modal-body {
+			overflow-y: auto;
+			-webkit-overflow-scrolling: touch;
+			overscroll-behavior: contain;
+			max-height: 65dvh;
 		}
 		.modal-card.swiping {
 			animation: none !important;

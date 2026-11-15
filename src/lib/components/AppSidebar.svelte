@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import type { ComponentProps } from 'svelte';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import AccountMenu from '$lib/components/AccountMenu.svelte';
@@ -10,7 +10,7 @@
 	import { sidebarDragWidth, sidebarResizeMode } from '$lib/stores/sidebar';
 	import { chaptersDueToday } from '$lib/stores/recall-selectors';
 	import { currentUser } from '$lib/stores/auth';
-	import { getLevelData, tierEloOf } from '$lib/state/gamification';
+	import { getLevelData, tierEloOf, SEASON_START_ELO } from '$lib/state/gamification';
 	import { eloTier } from '$lib/state/weekly';
 	import { loadout } from '$lib/stores/cosmetics';
 	import { getDefaultNavForMode } from '$lib/state/defaults';
@@ -18,8 +18,15 @@
 	export let collapsed = false;
 	export let mobileOpen = false;
 
+	$: if (typeof document !== 'undefined') {
+		document.body.style.overflow = mobileOpen ? 'hidden' : '';
+	}
+	onDestroy(() => {
+		if (typeof document !== 'undefined') document.body.style.overflow = '';
+	});
+
 	$: isPreview = $page.url.searchParams.get('preview') === '1';
-	$: tierElo = isPreview ? 300 : Math.round(tierEloOf($tracker.gamification));
+	$: tierElo = isPreview ? SEASON_START_ELO : Math.round(tierEloOf($tracker.gamification));
 	$: tier = eloTier(tierElo);
 	$: stars = isPreview ? 0 : ($tracker.gamification?.prestige?.count ?? 0);
 	$: frame = isPreview ? null : $loadout.frame;
@@ -54,27 +61,24 @@
 		{ href: '/focus', label: 'Focus', icon: 'focus' },
 		{ href: '/revise', label: 'Revise', icon: 'revise' },
 		{ href: '/stats', label: 'Stats', icon: 'stats' },
-		{ href: '/reminders', label: 'Reminders', icon: 'reminders' }
+		{ href: '/reminders', label: 'Reminders', icon: 'reminders' },
+		{ href: '/settings', label: 'Settings', icon: 'settings' }
 	] as const;
 
 	$: isGeneric = $tracker.coaching_type === 'GENERIC';
-	$: availableTools = isGeneric ? ALL_TOOLS.filter((tool) => tool.href !== '/review') : ALL_TOOLS;
-	$: pinnedHrefs = ((flowMode === 'all-features')
-		? ALL_TOOLS.map((t) => t.href)
-		: ($tracker.ui?.pinnedNav || getDefaultNavForMode(flowMode)))
-		.filter((href) => availableTools.some((tool) => tool.href === href));
+	$: availableTools = ALL_TOOLS;
 	$: primary = (() => {
-		const visible = Array.from(new Set(pinnedHrefs));
-		const ordered = ($tracker.ui?.navOrder ?? []).filter((href) => visible.includes(href));
-		const hrefs = [...ordered, ...visible.filter((href) => !ordered.includes(href))];
-		return hrefs.map((href) => availableTools.find((tool) => tool.href === href)).filter((tool): tool is NavItem => Boolean(tool));
+		const savedOrder = $tracker.ui?.navOrder;
+		if (savedOrder && savedOrder.length >= availableTools.length) {
+			const ordered = savedOrder
+				.map((href) => availableTools.find((tool) => tool.href === href))
+				.filter((tool): tool is NavItem => Boolean(tool));
+			const remaining = availableTools.filter((tool) => !savedOrder.includes(tool.href));
+			return [...ordered, ...remaining];
+		}
+		return [...availableTools];
 	})();
-	const ALL_SECONDARY: readonly NavItem[] = [
-		{ href: '/stats', label: 'Stats', icon: 'stats' },
-		{ href: '/reminders', label: 'Reminders', icon: 'reminders' }
-	] as const;
-
-	$: secondary = ALL_SECONDARY.filter((s) => !primary.some((p) => p.href === s.href));
+	$: secondary = [] as readonly NavItem[];
 
 	const isActive = (href: string) => href === '/' ? $page.url.pathname === '/' : $page.url.pathname.startsWith(href);
 	const closeMobile = () => mobileOpen = false;
@@ -245,7 +249,6 @@
 	</div>
 
 	<nav>
-		<p class="nav-label">Workspace</p>
 		{#each primary as item (item.href)}
 			<a
 				class:active={isActive(item.href)}
@@ -260,7 +263,7 @@
 				on:drop={(e) => onItemDrop(e, item.href)}
 				on:dragend={onItemDragEnd}
 			>
-				<span class="nav-icon"><NavIcon name={item.icon} size={22} /></span><span class="nav-text">{item.href === '/log' && isGeneric ? 'Study Log' : item.label}</span>
+				<span class="nav-icon"><NavIcon name={item.icon} size={22} /></span><span class="nav-text">{item.label}</span>
 				{#if dragEnabled}
 					<span class="nav-grip" aria-hidden="true"><NavIcon name="drag" size={13} /></span>
 				{/if}
@@ -269,40 +272,14 @@
 				{/if}
 			</a>
 		{/each}
-
-		{#if flowMode !== 'all-features'}
-			<button
-				type="button"
-				class="btn-tools-modal-open"
-				title="Customize tools in sidebar"
-				on:click={() => {
-					closeMobile();
-					toolsModalOpen = true;
-				}}
-			>
-				<span class="nav-icon"><NavIcon name="plus" size={15} /></span>
-				<span class="nav-text">Add / Edit Tools</span>
-			</button>
-		{/if}
-
-		{#if secondary.length > 0}
-			<div class="nav-divider"></div>
-			<p class="nav-label">Insights</p>
-			{#each secondary as item (item.href)}
-				<a class:active={isActive(item.href)} href={item.href} on:click={closeMobile}>
-					<span class="nav-icon"><NavIcon name={item.icon} size={22} /></span><span class="nav-text">{item.label}</span>
-					{#if item.href === '/reminders' && $chaptersDueToday.length}
-						<span class="due-badge" title="{$chaptersDueToday.length} revision(s) due">{$chaptersDueToday.length}</span>
-					{/if}
-				</a>
-			{/each}
-		{/if}
 	</nav>
 
 	<div class="sidebar-bottom">
-		<a class="settings-link" href="/settings" on:click={closeMobile}>
-			<span class="nav-icon"><NavIcon name="settings" size={22} /></span><span class="nav-text">Settings</span>
-		</a>
+		{#if !primary.some((item) => item.href === '/settings')}
+			<a class="settings-link" href="/settings" on:click={closeMobile}>
+				<span class="nav-icon"><NavIcon name="settings" size={22} /></span><span class="nav-text">Settings</span>
+			</a>
+		{/if}
 		<div class="profile-container gamer-card">
 			<div class="avatar-ring" class:active={frame} class:animated={frame?.id === 'flame' || frame?.id === 'celestial'} style={frame ? `--ring-bg: linear-gradient(135deg, ${frame.colors?.join(', ')})` : undefined}>
 				<AccountMenu showSignIn={false} />
@@ -437,7 +414,7 @@
 		text-decoration: none;
 		font-size: clamp(0.85rem, 1.2vh, 1rem);
 		font-weight: 650;
-		transition: all 0.2s var(--ease-ios-spring, cubic-bezier(0.32, 0.72, 0, 1));
+		transition: all 0.2s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
 		-webkit-tap-highlight-color: transparent;
 	}
 	.btn-tools-modal-open {

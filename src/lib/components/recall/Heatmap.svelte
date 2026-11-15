@@ -205,7 +205,7 @@
 	.tooltip {
 		position: absolute;
 		padding: 0.5rem 0.6rem;
-		background: var(--surface-card);
+		background: var(--surface-popup-solid);
 		border: 1px solid var(--border-subtle);
 		border-radius: 8px;
 		font-size: 0.7rem;

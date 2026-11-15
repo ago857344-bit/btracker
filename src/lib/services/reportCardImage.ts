@@ -386,7 +386,12 @@ export async function renderReportImage(report: WeekReport): Promise<Blob> {
 	}
 
 	return new Promise<Blob>((resolve, reject) => {
-		canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Canvas export failed'))), 'image/png');
+		canvas.toBlob((blob) => {
+			canvas.width = 0;
+			canvas.height = 0;
+			if (blob) resolve(blob);
+			else reject(new Error('Canvas export failed'));
+		}, 'image/png');
 	});
 }
 
@@ -716,6 +721,11 @@ export async function renderDailyReportImage(report: DailyReport): Promise<Blob>
 	}
 
 	return new Promise<Blob>((resolve, reject) => {
-		canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Canvas export failed'))), 'image/png');
+		canvas.toBlob((blob) => {
+			canvas.width = 0;
+			canvas.height = 0;
+			if (blob) resolve(blob);
+			else reject(new Error('Canvas export failed'));
+		}, 'image/png');
 	});
 }

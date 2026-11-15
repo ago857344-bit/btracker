@@ -4,7 +4,7 @@ import type { Session } from '@supabase/supabase-js';
 import { derived, get, writable } from 'svelte/store';
 
 export interface AuthUser { id: string; email: string; name: string; avatar: string | null }
-export type SyncStatus = 'off' | 'idle' | 'pulling' | 'pushing' | 'synced' | 'error';
+export type SyncStatus = 'off' | 'idle' | 'pulling' | 'pushing' | 'synced' | 'offline' | 'error';
 
 export const authConfigured = writable(false);
 export const authReady = writable(false);
@@ -14,7 +14,8 @@ export const currentUser = writable<AuthUser | null>(null);
 export const syncStatus = writable<SyncStatus>('off');
 export const hasSkippedLogin = writable(false);
 
-const SKIP_LOGIN_KEY = 'btracker:skip-login';
+const SKIP_LOGIN_KEY = 'btracker_skip_login';
+const LEGACY_SKIP_LOGIN_KEY = 'btracker:skip-login';
 
 type SignInHandler = (userId: string) => Promise<void> | void;
 
@@ -48,7 +49,9 @@ if (browser) {
 
 	// Guests should survive a reload without re-skipping, but only for this tab session.
 	try {
-		hasSkippedLogin.set(sessionStorage.getItem(SKIP_LOGIN_KEY) === '1');
+		hasSkippedLogin.set(
+			(sessionStorage.getItem(SKIP_LOGIN_KEY) ?? sessionStorage.getItem(LEGACY_SKIP_LOGIN_KEY)) === '1'
+		);
 	} catch {}
 	hasSkippedLogin.subscribe((skipped) => {
 		try {

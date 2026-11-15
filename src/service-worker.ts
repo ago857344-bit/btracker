@@ -15,7 +15,8 @@ const ASSETS = [
 ];
 
 const ROUTES = [
-  '/', '/log', '/plan', '/focus', '/revise', '/todo', '/tests', '/stats', '/settings'
+  '/', '/log', '/plan', '/focus', '/revise', '/flashcards', '/todo',
+  '/tests', '/mocks', '/review', '/dump', '/reminders', '/goals', '/stats', '/settings'
 ];
 
 self.addEventListener('install', (event: any) => {
@@ -42,7 +43,8 @@ self.addEventListener('install', (event: any) => {
 self.addEventListener('activate', (event: any) => {
   async function deleteOldCaches() {
     for (const key of await caches.keys()) {
-      if (key !== CACHE) await caches.delete(key);
+      // Only remove caches this worker owns; other apps may share the origin.
+      if (key !== CACHE && key.startsWith('btracker-cache-')) await caches.delete(key);
     }
   }
   event.waitUntil(deleteOldCaches());
@@ -79,7 +81,9 @@ self.addEventListener('fetch', (event: any) => {
         try {
             const response = await fetch(event.request);
             if (response.ok) {
-                cache.put(event.request, response.clone());
+                // Await the write: the worker may be terminated as soon as the
+                // response settles, which would silently drop the cache entry.
+                try { await cache.put(event.request, response.clone()); } catch {}
             }
             return response;
         } catch {
@@ -88,6 +92,10 @@ self.addEventListener('fetch', (event: any) => {
             // Fallback to offline page or root if needed
             const rootResponse = await cache.match('/');
             if (rootResponse) return rootResponse;
+            return new Response('Offline — this page is not available without a connection.', {
+                status: 503,
+                headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+            });
         }
     }
 
@@ -98,7 +106,7 @@ self.addEventListener('fetch', (event: any) => {
     try {
       const response = await fetch(event.request);
       if (response.status === 200 && (response.type === 'basic' || response.type === 'cors')) {
-        cache.put(event.request, response.clone());
+        try { await cache.put(event.request, response.clone()); } catch {}
       }
       return response;
     } catch {

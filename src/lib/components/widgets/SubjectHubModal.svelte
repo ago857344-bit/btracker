@@ -6,7 +6,7 @@
 	import { longDateKey } from '$lib/state/dates';
 	import { allChaptersWithCustom } from '$lib/state/syllabus';
 	import { chapterStats, subjectStats, accuracyOf, pctOf } from '$lib/state/questions';
-	import { getEloRank } from '$lib/state/gamification';
+	import { getEloRank, defaultElo } from '$lib/state/gamification';
 	import { goto } from '$app/navigation';
 
 	export let open = false;
@@ -22,7 +22,7 @@
 	$: chapters = chaptersOf(sub);
 	$: sylChapters = allChaptersWithCustom($tracker, sub);
 	$: st = subjectStats($tracker, sub);
-	$: eloVal = ($tracker.gamification?.elo || { P: 300, C: 300, M: 300 })[sub as "P" | "C" | "M"] || 300;
+	$: eloVal = ($tracker.gamification?.elo || defaultElo())[sub as "P" | "C" | "M"];
 	$: elo = getEloRank(eloVal);
 	$: if (!chapters.includes(chapter)) chapter = chapters[0] ?? '';
 	$: past = $tracker.sess.filter((entry) => entry.sub === sub);

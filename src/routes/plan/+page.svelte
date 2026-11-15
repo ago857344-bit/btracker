@@ -15,6 +15,7 @@
 	import type { HomeworkItem } from '$lib/types/tracker';
 	import { getAIPlannerBalance } from '$lib/services/ai';
 	import { buildAcademicConstraintPrompt } from '$lib/services/aiContext';
+	import { defaultElo } from '$lib/state/gamification';
 
 	let tab: 'planner' | 'goals' = 'planner';
 	let view: 'week' | 'month' = 'week';
@@ -53,7 +54,7 @@
 				return;
 			}
 			
-			const elo = $tracker.gamification?.elo || { P: 300, C: 300, M: 300 };
+			const elo = $tracker.gamification?.elo || defaultElo();
 			const days = [];
 			for (let i = 0; i < balanceDays; i++) {
 				days.push(addDaysKey(today, i));
@@ -625,6 +626,9 @@
 	.lib-empty { margin: 0; color: var(--text-secondary); font-size: .8rem; line-height: 1.6; }
 
 	@media (max-width: 768px) {
+		.plan {
+			padding-bottom: calc(96px + max(env(safe-area-inset-bottom), 16px));
+		}
 		.toolbar {
 			display: flex;
 			flex-wrap: wrap;

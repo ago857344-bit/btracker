@@ -1,4 +1,5 @@
 import type { CoachingTimetable, TimetablePeriod, TimetableDay } from '$lib/types/tracker';
+import { extractPdfTextDocument } from './pdfText';
 
 const VALID_DAYS: TimetableDay[] = [
 	'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'
@@ -175,10 +176,17 @@ export function parseBakliwalTimetable(text: string): CoachingTimetable | null {
 			let startTime = defaultStart;
 			let endTime = defaultEnd;
 
-			// Check for start time override: e.g. "11:30) C02" or "(11:30 to 2:45)"
-			const overrideMatch = block.match(/(?:^|\s|\()(\d{1,2}:\d{2})\s*(?:am|pm)?\)?/i);
-			if (overrideMatch) {
-				startTime = parseTime12to24(overrideMatch[1], 'am');
+			// Check for a full time-range override: e.g. "(11:30 am to 1:30 pm)"
+			const rangeMatch = block.match(/\(?\s*(\d{1,2}:\d{2})\s*(am|pm)?\s*(?:to|-|–)\s*(\d{1,2}:\d{2})\s*(am|pm)?\s*\)?/i);
+			if (rangeMatch) {
+				startTime = parseTime12to24(`${rangeMatch[1]} ${rangeMatch[2] || ''}`.trim(), 'am');
+				endTime = parseTime12to24(`${rangeMatch[3]} ${rangeMatch[4] || ''}`.trim(), 'pm');
+			} else {
+				// Start-only override: e.g. "11:30) C02"
+				const overrideMatch = block.match(/(?:^|\s|\()(\d{1,2}:\d{2})\s*(?:am|pm)?\)?/i);
+				if (overrideMatch) {
+					startTime = parseTime12to24(overrideMatch[1], 'am');
+				}
 			}
 
 			let notes = '';
@@ -236,39 +244,7 @@ export function parseBakliwalTimetable(text: string): CoachingTimetable | null {
  * Extracts plain text from a PDF with horizontal spacing between text elements.
  */
 export async function extractPdfTextWithSpacing(file: File): Promise<string> {
-	const pdfjs = await import('pdfjs-dist');
-	const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default as string;
-	pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-	const data = await file.arrayBuffer();
-	const doc = await pdfjs.getDocument({ data }).promise;
-	let text = '';
-
-	for (let page = 1; page <= doc.numPages; page += 1) {
-		const content = await doc.getPage(page);
-		const chunk = await content.getTextContent();
-		let lastY: number | null = null;
-		let lastX: number | null = null;
-		let line = '';
-
-		for (const item of chunk.items as any[]) {
-			const y = item.transform?.[5] ?? 0;
-			const x = item.transform?.[4] ?? 0;
-			if (lastY !== null && Math.abs(y - lastY) > 3) {
-				text += `${line.trim()}\n`;
-				line = '';
-				lastX = null;
-			}
-			if (lastX !== null && x > lastX + 2 && !line.endsWith(' ') && !item.str.startsWith(' ')) {
-				line += ' ';
-			}
-			line += item.str;
-			lastY = y;
-			lastX = x + (item.width || (item.str.length * 6));
-		}
-		text += `${line.trim()}\n`;
-	}
-
-	return text;
+	return extractPdfTextDocument(file, { spacing: true, timeoutMs: 12000 });
 }
 
 /**
@@ -331,9 +307,14 @@ ${text.substring(0, 80000)}
 		if (res.ok) {
 			const data = await res.json();
 			if (!data.error && data.text) {
-				const cleanText = data.text.replace(/^\s*```json/m, '').replace(/```\s*$/m, '').trim();
-				const parsed = JSON.parse(cleanText);
-				const rawPeriods = Array.isArray(parsed.periods) ? parsed.periods : [];
+				let parsed: any = null;
+				try {
+					const cleanText = data.text.replace(/^\s*```(?:json)?/m, '').replace(/```\s*$/m, '').trim();
+					parsed = JSON.parse(cleanText);
+				} catch (err) {
+					console.warn('Failed to parse timetable AI response:', err);
+				}
+				const rawPeriods = Array.isArray(parsed?.periods) ? parsed.periods : [];
 				const validatedPeriods: TimetablePeriod[] = [];
 
 				for (const p of rawPeriods) {

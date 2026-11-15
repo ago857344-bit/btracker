@@ -11,8 +11,13 @@
 		autoBalancePlannerTasks,
 		saveAiMentorSession,
 		deleteAiMentorSession,
-		clearAiMentorSessions
+		clearAiMentorSessions,
+		openQuickLog,
+		openStudySession,
+		openFeynmanDuck,
+		zenMode
 	} from '$lib/stores/tracker';
+	import { testDaySheetOpen } from '$lib/stores/testDaySheet';
 	import { currentUser } from '$lib/stores/auth';
 	import type { AiMentorSession, AiMentorMessage } from '$lib/types/tracker';
 	import { aiMentorRequest, aiOrbFlowEvent, type DocumentContext } from '$lib/stores/aiMentor';
@@ -22,10 +27,11 @@
 	import { formatClock, addDaysKey, todayKey } from '$lib/state/dates';
 	import { fade, fly, scale } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
-	import { onMount, tick } from 'svelte';
+	import { onMount, onDestroy, tick } from 'svelte';
 	import NavIcon from '../NavIcon.svelte'; // Assuming NavIcon exists
 	import { buildAcademicConstraintPrompt } from '$lib/services/aiContext';
 	import { getAIPlannerBalance } from '$lib/services/ai';
+	import { defaultElo, SEASON_START_ELO } from '$lib/state/gamification';
 	
 	let orbState: 'idle' | 'happy' | 'alert' | 'thinking' | 'active' = 'idle';
 	let message = '';
@@ -37,6 +43,59 @@
 	// Chat State
 	let chatOpen = false;
 	let chatInput = '';
+
+	interface ContextualAction {
+		label: string;
+		icon: 'bolt' | 'tests' | 'revise' | 'list' | 'play' | 'focus';
+		handler: () => void;
+	}
+
+	$: pathname = $page.url.pathname;
+
+	$: contextualAction = ((): ContextualAction | null => {
+		if (pathname === '/tests') {
+			return {
+				label: 'Add Mock Test',
+				icon: 'tests',
+				handler: () => testDaySheetOpen.set(true)
+			};
+		}
+		if (pathname === '/revise') {
+			return {
+				label: 'Recall Session',
+				icon: 'revise',
+				handler: () => openFeynmanDuck({ subject: 'P', concept: 'Active Recall', chapter: '' })
+			};
+		}
+		if (pathname === '/log') {
+			return {
+				label: 'Quick Log (L)',
+				icon: 'bolt',
+				handler: () => openQuickLog()
+			};
+		}
+		if (pathname === '/todo') {
+			return {
+				label: 'Study Session (S)',
+				icon: 'play',
+				handler: () => openStudySession()
+			};
+		}
+		return null;
+	})();
+
+	$: if (typeof document !== 'undefined') {
+		if (chatOpen) {
+			document.body.dataset.aiChatOpen = 'true';
+		} else {
+			delete document.body.dataset.aiChatOpen;
+		}
+	}
+	onDestroy(() => {
+		if (typeof document !== 'undefined') {
+			delete document.body.dataset.aiChatOpen;
+		}
+	});
 	let chatHistory: { role: 'user' | 'ai', text: string }[] = [
 		{ role: 'ai', text: DEFAULT_WELCOME_MSG }
 	];
@@ -482,7 +541,7 @@
 		}, duration);
 	}
 
-	let lastElo = { P: 300, C: 300, M: 300 };
+	let lastElo = defaultElo();
 	
 	let initTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -592,7 +651,7 @@
 
 		const academicConstraints = buildAcademicConstraintPrompt($tracker);
 		let systemInstruction = `You are the BTracker AI Mentor. 
-Current Elo (Scale: 300 = Starting/Bronze, 500–800 = Silver, 800–1200 = Gold, 1200+ = Diamond/Elite, 1600+ = Grandmaster): P: ${$tracker.gamification?.elo?.P ?? 300}, C: ${$tracker.gamification?.elo?.C ?? 300}, M: ${$tracker.gamification?.elo?.M ?? 300}.
+Current Elo (Scale: 300 = Starting/Bronze, 500–800 = Silver, 800–1200 = Gold, 1200+ = Diamond/Elite, 1600+ = Grandmaster): P: ${$tracker.gamification?.elo?.P ?? SEASON_START_ELO}, C: ${$tracker.gamification?.elo?.C ?? SEASON_START_ELO}, M: ${$tracker.gamification?.elo?.M ?? SEASON_START_ELO}.
 ${academicConstraints}
 CRITICAL INSTRUCTIONS:
 1. KEEP IT SHORT! Answer in 1-2 brief sentences max unless explicitly asked for a summary, formula list, or flashcards. NO FLUFF.
@@ -711,7 +770,7 @@ Ensure any generated flashcards test high-yield definitions, core derivations, e
 							const transferred = transferTodosToPlanner();
 							if (cmd.autoPlan) {
 								const today = todayKey();
-								const elo = $tracker.gamification?.elo || { P: 300, C: 300, M: 300 };
+								const elo = $tracker.gamification?.elo || defaultElo();
 								const days = [];
 								for (let i = 0; i < 7; i++) {
 									days.push(addDaysKey(today, i));
@@ -811,6 +870,12 @@ Ensure any generated flashcards test high-yield definitions, core derivations, e
 
 	$: dynamicIslandShowingTime = Boolean(($globalTimer.running || $globalTimer.sessionStarted) && $page.url.pathname !== '/focus');
 </script>
+
+<svelte:window on:keydown={(e) => {
+	if (e.key === 'Escape' && chatOpen) {
+		closeChat();
+	}
+}} />
 
 {#if activeFlow}
 	<svg class="orb-flow-svg">
@@ -1159,39 +1224,59 @@ Ensure any generated flashcards test high-yield definitions, core derivations, e
 		</div>
 	{/if}
 
-{#if $globalTimer.running && $page.url.pathname !== '/focus' && !dynamicIslandShowingTime}
-	<div
-		class="mini-timer"
-		role="button"
-		tabindex="0"
-		aria-label="Open Focus Screen"
-		transition:fly={{ y: 30, duration: 400, opacity: 0 }}
-		class:break={$globalTimer.phase === 'break'}
-		on:click={() => goto('/focus')}
-		on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goto('/focus'); } }}
-	>
-		<div class="mini-time">{formatClock($globalTimer.tab === 'stopwatch' ? $globalTimer.elapsed : $globalTimer.remaining)}</div>
-		<div class="mini-phase">{$globalTimer.tab === 'stopwatch' ? 'SW' : $globalTimer.phase === 'break' ? 'BREAK' : 'FOCUS'}</div>
-		<button class="mini-pause" aria-label="Pause" on:click|stopPropagation={$globalTimer.toggle}>
-			<NavIcon name="pause" size={14} />
+	{#if $globalTimer.running && $page.url.pathname !== '/focus' && !dynamicIslandShowingTime && !chatOpen}
+		<div
+			class="mini-timer"
+			role="button"
+			tabindex="0"
+			aria-label="Open Focus Screen"
+			transition:fly={{ y: 30, duration: 400, opacity: 0 }}
+			class:break={$globalTimer.phase === 'break'}
+			on:click={() => goto('/focus')}
+			on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goto('/focus'); } }}
+		>
+			<div class="mini-time">{formatClock($globalTimer.tab === 'stopwatch' ? $globalTimer.elapsed : $globalTimer.remaining)}</div>
+			<div class="mini-phase">{$globalTimer.tab === 'stopwatch' ? 'SW' : $globalTimer.phase === 'break' ? 'BREAK' : 'FOCUS'}</div>
+			<button class="mini-pause" aria-label="Pause" on:click|stopPropagation={$globalTimer.toggle}>
+				<NavIcon name="pause" size={14} />
+			</button>
+		</div>
+	{/if}
+
+	<!-- Trigger Row: Contextual Chip + Standalone AI Orb -->
+	<div class="dock-row">
+		{#if contextualAction && !chatOpen}
+			<button
+				type="button"
+				class="contextual-chip glass"
+				on:click={contextualAction.handler}
+				title={contextualAction.label}
+				transition:fade={{ duration: 150 }}
+			>
+				<NavIcon name={contextualAction.icon} size={14} />
+				<span class="chip-text">{contextualAction.label}</span>
+			</button>
+		{/if}
+
+		<!-- Standalone AI Orb Button -->
+		<button
+			type="button"
+			bind:this={orbButtonEl}
+			class="orb {orbState}"
+			class:spinning={isSpinning}
+			class:active={chatOpen}
+			aria-label="AI Mentor Assistant"
+			title={chatOpen ? 'Close AI Mentor' : 'AI Mentor Assistant'}
+			aria-expanded={chatOpen}
+			on:click|stopPropagation={handleOrbClick}
+		>
+			<div class="core"></div>
+			<div class="ring r1"></div>
+			<div class="ring r2"></div>
+			<div class="ring r3"></div>
+			<div class="ring r4"></div>
 		</button>
 	</div>
-{/if}
-
-	<button
-		type="button"
-		bind:this={orbButtonEl}
-		class="orb {orbState}"
-		class:spinning={isSpinning}
-		aria-label="AI Mentor Assistant"
-		on:click|stopPropagation={handleOrbClick}
-	>
-		<div class="core"></div>
-		<div class="ring r1"></div>
-		<div class="ring r2"></div>
-		<div class="ring r3"></div>
-		<div class="ring r4"></div>
-	</button>
 </div>
 
 <style>
@@ -1199,25 +1284,78 @@ Ensure any generated flashcards test high-yield definitions, core derivations, e
 		position: fixed; 
 		bottom: 24px; 
 		right: 24px; 
-		z-index: 95; 
+		z-index: 995; 
 		display: flex; 
 		flex-direction: column; 
 		align-items: flex-end; 
 		gap: 12px; 
 		pointer-events: none; 
-		transition: bottom 0.3s;
+		transition: bottom 0.3s cubic-bezier(0.16, 1, 0.3, 1), transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
 	}
 
 	.mentor-wrapper.open {
 		z-index: 100005 !important;
 	}
 
-	:global(body[data-sheet-open='true']) .mentor-wrapper {
+	:global(.app-shell.zen-mode) .mentor-wrapper {
+		display: none !important;
+	}
+
+	:global(body[data-sheet-open='true']) .chat-panel,
+	:global(body[data-sheet-open='true']) .mentor-bubble {
 		display: none !important;
 	}
 	
 	.chat-backdrop {
 		display: none;
+	}
+
+	/* Trigger Dock Row & Contextual Pill */
+	.dock-row {
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
+		pointer-events: auto;
+		position: relative;
+	}
+
+	.contextual-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 40px;
+		padding: 0 14px;
+		border-radius: 999px;
+		font-size: 0.82rem;
+		font-weight: 650;
+		color: var(--text-primary);
+		background: var(--surface-popup, rgba(18, 16, 32, 0.88));
+		border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
+		box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+		backdrop-filter: blur(24px) saturate(180%);
+		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		cursor: pointer;
+		pointer-events: auto;
+		transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+		white-space: nowrap;
+	}
+	.contextual-chip:hover {
+		transform: translateY(-2px);
+		border-color: var(--accent);
+		box-shadow: 0 12px 28px -4px color-mix(in srgb, var(--accent) 30%, transparent);
+	}
+	.contextual-chip:active {
+		transform: translateY(0) scale(0.97);
+	}
+
+	:root[data-theme='light'] .contextual-chip,
+	:root[data-theme='notion'] .contextual-chip,
+	:root[data-theme='duolingo'] .contextual-chip,
+	:root[data-theme='anki'] .contextual-chip,
+	:root[data-theme='master'] .contextual-chip {
+		background: rgba(255, 255, 255, 0.92);
+		border: 1px solid color-mix(in srgb, var(--border-subtle) 85%, rgba(0, 0, 0, 0.08));
+		box-shadow: 0 10px 24px -6px rgba(44, 37, 92, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95);
 	}
 
 	@media (max-width: 768px) {
@@ -1233,10 +1371,15 @@ Ensure any generated flashcards test high-yield definitions, core derivations, e
 		}
 
 		.mentor-wrapper {
-			/* Push above the mobile bottom nav */
-			bottom: calc(max(env(safe-area-inset-bottom), 16px) + 78px);
+			/* Push cleanly above the mobile bottom nav */
+			bottom: calc(82px + max(env(safe-area-inset-bottom), 12px));
 			right: 16px;
 			z-index: 100005 !important;
+		}
+
+		.orb {
+			width: 40px;
+			height: 40px;
 		}
 
 		.chat-panel {
@@ -1257,10 +1400,56 @@ Ensure any generated flashcards test high-yield definitions, core derivations, e
 		}
 
 		.mentor-bubble {
-			max-width: min(calc(100vw - 32px), 320px);
-			background: var(--surface-popup, rgba(18, 16, 32, 0.98)) !important;
-			backdrop-filter: blur(24px) saturate(190%) !important;
-			-webkit-backdrop-filter: blur(24px) saturate(190%) !important;
+			display: none;
+		}
+	}
+
+	@media (max-width: 640px) {
+		.chat-backdrop {
+			z-index: 100009 !important;
+		}
+
+		.chat-panel {
+			position: fixed !important;
+			top: 0 !important;
+			left: 0 !important;
+			right: 0 !important;
+			bottom: 0 !important;
+			width: 100vw !important;
+			max-width: 100vw !important;
+			height: 100dvh !important;
+			max-height: 100dvh !important;
+			border-radius: 0 !important;
+			border: none !important;
+			transform: none !important;
+			z-index: 100010 !important;
+		}
+
+		.chat-header {
+			padding-top: calc(env(safe-area-inset-top) + 10px) !important;
+			padding-left: max(env(safe-area-inset-left), 14px) !important;
+			padding-right: max(env(safe-area-inset-right), 14px) !important;
+		}
+
+		.chat-body {
+			padding: 14px max(env(safe-area-inset-right), 14px) 8px max(env(safe-area-inset-left), 14px);
+		}
+
+		.chat-input-area {
+			padding: 10px max(env(safe-area-inset-right), 12px) max(env(safe-area-inset-bottom), 12px) max(env(safe-area-inset-left), 12px) !important;
+		}
+
+		.mentor-bubble {
+			max-width: calc(100vw - 32px);
+		}
+	}
+
+	@media (max-width: 420px) {
+		.contextual-chip :global(.chip-text) {
+			display: none;
+		}
+		.contextual-chip {
+			padding: 0 10px;
 		}
 	}
 	
@@ -2005,13 +2194,13 @@ Ensure any generated flashcards test high-yield definitions, core derivations, e
 	.mentor-bubble { background: var(--surface-popup, var(--surface-panel-ai, var(--surface-panel, rgba(18, 16, 32, 0.96)))); backdrop-filter: var(--glass-filter, blur(20px) saturate(180%)); -webkit-backdrop-filter: var(--glass-filter, blur(20px) saturate(180%)); border: 1px solid var(--surface-popup-border, var(--border-subtle)); padding: 0.75rem 1rem; border-radius: 12px; border-bottom-right-radius: 2px; color: var(--text-primary); font-size: 0.85rem; font-weight: 600; max-width: 360px; box-shadow: 0 8px 24px rgba(0,0,0,0.25); pointer-events: auto; line-height: 1.5; }
 	:root[data-clear-glass="true"] .mentor-bubble { background: var(--surface-popup, rgba(18, 16, 32, 0.96)) !important; border: 1px solid var(--border-subtle) !important; }
 
-.orb { position: relative; width: 44px; height: 44px; border: 0; background: transparent; cursor: pointer; pointer-events: auto; padding: 0; outline: none; border-radius: 50%; transition: transform 0.6s cubic-bezier(0.2, 0.8, 0.25, 1); display: grid; place-items: center; }
+.orb { position: relative; width: 44px; height: 44px; border: 0; background: transparent; cursor: pointer; pointer-events: auto; padding: 0; outline: none; border-radius: 50%; transition: transform 0.6s cubic-bezier(0.2, 0.8, 0.25, 1); display: grid; place-items: center; filter: drop-shadow(0 2px 10px color-mix(in srgb, var(--accent) 40%, transparent)); }
 	
 	.orb:hover { scale: 1.25; }
 	.orb:not(.thinking):hover .core { box-shadow: 0 0 30px var(--accent), inset 0 0 15px var(--accent) !important; background: var(--accent) !important; }
 	.orb:not(.thinking):hover .ring { opacity: 1 !important; filter: drop-shadow(0 0 6px var(--accent)); }
 	
-	.orb .core { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 30%, transparent); border: 1px solid var(--accent); box-shadow: 0 0 15px var(--accent), inset 0 0 8px var(--accent); transition: all 0.6s ease; z-index: 3; }
+	.orb .core { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 50%, transparent); border: 1px solid var(--accent); box-shadow: 0 0 16px var(--accent), inset 0 0 8px var(--accent); transition: all 0.6s ease; z-index: 3; }
 	
 	.orb .ring { 
 		position: absolute; 
@@ -2022,6 +2211,14 @@ Ensure any generated flashcards test high-yield definitions, core derivations, e
 		z-index: 2; 
 		transition: opacity 0.6s ease-out, border-color 0.6s ease, box-shadow 0.6s ease; 
 		mix-blend-mode: screen; 
+	}
+
+	:global(:root[data-theme='light']) .orb .ring,
+	:global(:root[data-theme='notion']) .orb .ring,
+	:global(:root[data-theme='duolingo']) .orb .ring,
+	:global(:root[data-theme='anki']) .orb .ring,
+	:global(:root[data-theme='master']) .orb .ring {
+		mix-blend-mode: normal;
 	}
 	
 	.orb .r1 { transform: rotate(var(--r1-rot, 0deg)); animation: morph1 5s ease-in-out infinite, idle-spin-r1 7s linear infinite; border: 2px solid transparent; border-top-color: var(--accent); border-bottom-color: var(--accent); box-shadow: 0 0 8px var(--accent), inset 0 0 8px var(--accent); }

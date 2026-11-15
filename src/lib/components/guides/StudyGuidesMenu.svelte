@@ -118,10 +118,10 @@
 						<span class="rail-mark" aria-hidden="true">B</span>
 						<div>
 							<b>Study Guides</b>
-							<small>{guideCount} playbooks · Free</small>
+							<small>{guideCount} guides · Free</small>
 						</div>
 					</div>
-					<p class="rail-copy">Practical JEE playbooks on revision, mocks, focus and energy.</p>
+					<p class="rail-copy">Practical JEE guides on revision, mocks, focus and energy.</p>
 
 					<a class="start" href={`/guides/${featuredGuide.slug}`} on:click={close}>
 						<small>Start here</small>

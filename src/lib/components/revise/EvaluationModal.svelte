@@ -9,7 +9,7 @@
 	import { subjectColor, subjectName } from '$lib/state/subjects';
 	import { createChapterRecallData } from '$lib/state/defaults';
 	import { renderMarkdownSync } from '$lib/services/markdown';
-	import type { ChapterRecallData, ConfidenceRating, ModalityTag } from '$lib/types/tracker';
+	import type { ChapterRecallData, ConfidenceRating, FsrsGrade, ModalityTag } from '$lib/types/tracker';
 
 	const dispatch = createEventDispatcher<{ close: void }>();
 
@@ -54,11 +54,11 @@
 		{ id: 'derivations', label: 'Derivations', icon: '✏️' }
 	];
 
-	const RATINGS: { id: ConfidenceRating; label: string; desc: string; score: number; color: string }[] = [
-		{ id: 'again', label: '1 · Again', desc: 'Forgot completely (Score: 60%, τ halved)', score: 60, color: 'var(--danger)' },
-		{ id: 'hard', label: '3 · Hard', desc: 'Recalled with effort (Score: 75%, τ ×0.8)', score: 75, color: 'var(--warning)' },
-		{ id: 'good', label: '4 · Good', desc: 'Recalled smoothly (Score: 85%, τ ×1.2)', score: 85, color: 'var(--success)' },
-		{ id: 'easy', label: '5 · Easy', desc: 'Instant mastery (Score: 95%, τ ×2.0)', score: 95, color: 'var(--accent)' }
+	const RATINGS: { id: ConfidenceRating; grade: FsrsGrade; label: string; desc: string; score: number; color: string }[] = [
+		{ id: 'again', grade: 1, label: '1 · Again', desc: 'Forgot completely — stability collapses', score: 60, color: 'var(--danger)' },
+		{ id: 'hard', grade: 2, label: '2 · Hard', desc: 'Recalled with serious effort', score: 75, color: 'var(--warning)' },
+		{ id: 'good', grade: 3, label: '3 · Good', desc: 'Recalled smoothly — steady stability gain', score: 85, color: 'var(--success)' },
+		{ id: 'easy', grade: 4, label: '4 · Easy', desc: 'Instant mastery — largest interval jump', score: 95, color: 'var(--accent)' }
 	];
 
 	function stopCountdown() {
@@ -116,7 +116,8 @@
 	function submit() {
 		const key = chapterKey || resolvedChapter?.chapterKey;
 		if (!key) return;
-		recordChapterRevision(key, confidence, selectedModalities, timeSpentMinutes);
+		const grade = RATINGS.find((r) => r.id === confidence)?.grade ?? 3;
+		recordChapterRevision(key, confidence, selectedModalities, timeSpentMinutes, grade);
 		recordFocus({
 			startedEpochMinutes: Math.floor(Date.now() / 60000) - timeSpentMinutes,
 			durationMinutes: timeSpentMinutes,
@@ -427,7 +428,7 @@
 		justify-content: space-between;
 		padding: 0.55rem 0.75rem;
 		border-bottom: 1px solid var(--border-subtle);
-		background: color-mix(in srgb, var(--surface) 60%, transparent);
+		background: color-mix(in srgb, var(--surface-panel) 60%, transparent);
 	}
 
 	.scratchpad-title {
@@ -481,7 +482,7 @@
 	}
 
 	.scratchpad-textarea::placeholder {
-		color: var(--text-muted);
+		color: var(--text-secondary);
 	}
 
 	.scratchpad-preview {
@@ -500,7 +501,7 @@
 		padding: 0.4rem 0.75rem;
 		border-top: 1px solid var(--border-subtle);
 		font-size: 0.68rem;
-		color: var(--text-muted);
+		color: var(--text-secondary);
 	}
 
 	.actions.center { justify-content: center; width: 100%; border: none; padding-top: 0; margin-top: 0; }

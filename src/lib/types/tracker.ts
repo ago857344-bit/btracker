@@ -198,6 +198,9 @@ export type ModalityTag = 'theory-skim' | 'formula-sheet' | 'error-log' | 'timed
 
 export type ConfidenceRating = 'again' | 'hard' | 'good' | 'easy';
 
+/** FSRS-4.5 review grade: 1 Again · 2 Hard · 3 Good · 4 Easy. */
+export type FsrsGrade = 1 | 2 | 3 | 4;
+
 export interface DecayMetrics {
 	/** Initial memory score (r0) - set after each revision based on confidence rating */
 	r0: number;
@@ -209,6 +212,16 @@ export interface DecayMetrics {
 	lastRevisionAt: number | null;
 	/** Historical memory scores for sparkline visualization */
 	history: Array<{ date: DayKey; score: number }>;
+	/** FSRS-4.5 memory stability in days (time until retrievability falls to 90%). */
+	stability?: number;
+	/** FSRS-4.5 item difficulty (1 = easy, 10 = hard). */
+	difficulty?: number;
+	/** Last FSRS grade applied. */
+	lastGrade?: FsrsGrade;
+	/** Day the next review is due under the target-retention policy. */
+	nextDueDate?: DayKey;
+	/** Whole days from the last review until nextDueDate. */
+	nextReviewInDays?: number;
 }
 
 export interface SubtopicProgress {
@@ -286,6 +299,8 @@ export interface RevisionItem {
 	weight: number; last: number | null; remindDate?: DayKey; remindDone?: boolean;
 	remindEvery?: 'week' | 'month'; note?: string;
 	method?: 'steady' | 'fast' | 'smart'; step?: number; sub?: string; ch?: string; ef?: number;
+	/** FSRS-4.5 state mirrored from the chapter decay curve. */
+	stability?: number; difficulty?: number; grade?: FsrsGrade; intervalDays?: number;
 	/** Explicitly added by user */
 	userAdded?: boolean;
 }
@@ -347,6 +362,8 @@ export interface UiPreferences {
 	studyFlowMode?: StudyFlowMode;
 	pinnedNav?: string[];
 	pipIslandOpen?: boolean;
+	dismissedHints?: string[];
+	featureVisits?: Record<string, number>;
 }
 
 
@@ -497,7 +514,7 @@ export interface MockTest {
 	id: string; date: number; name: string; category?: "Btest" | "Alt" | "CET";
 	score: number; totalMarks: number;
 	correct: number; incorrect: number; unattempted: number;
-	subjects: Record<string, { score: number, correct: number, incorrect: number }>;
+	subjects: Record<string, { score: number, correct: number, incorrect: number, unattempted?: number }>;
 	updated?: number;
 }
 

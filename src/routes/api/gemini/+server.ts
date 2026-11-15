@@ -4,12 +4,73 @@ import type { RequestHandler } from './$types';
 
 export const config = { maxDuration: 60 };
 
+/** Shared provider defaults so every fallback behaves the same. */
+const PROVIDER_TIMEOUT_MS = 40_000;
+const REQUEST_BUDGET_MS = 50_000;
+const DEFAULT_TEMPERATURE = 0.7;
+const DEFAULT_MAX_TOKENS = 4096;
+
+function remainingMs(deadline: number): number {
+	return Math.max(1_000, Math.min(PROVIDER_TIMEOUT_MS, deadline - Date.now()));
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		return await fetch(url, { ...init, signal: controller.signal });
+	} finally {
+		clearTimeout(timeout);
+	}
+}
+
 // ── Rate Limiter & Security Limits ───────────────────────────────────────────
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT_MAX = 30; // 30 requests per minute
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const MAX_PAYLOAD_BYTES = 5 * 1024 * 1024; // 5MB
+const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024; // 4MB, under Vercel's ~4.5MB function body limit
 let lastRateLimitSweep = Date.now();
+
+async function readJsonPayload(
+	request: Request
+): Promise<{ ok: true; body: any } | { ok: false; status: number; error: string }> {
+	const contentLength = request.headers.get('content-length');
+	if (contentLength && parseInt(contentLength, 10) > MAX_PAYLOAD_BYTES) {
+		return { ok: false, status: 413, error: 'Payload too large (max 4MB limit exceeded).' };
+	}
+	if (!request.body) return { ok: false, status: 400, error: 'Malformed JSON payload.' };
+
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (!value) continue;
+			total += value.byteLength;
+			if (total > MAX_PAYLOAD_BYTES) {
+				await reader.cancel().catch(() => {});
+				return { ok: false, status: 413, error: 'Payload too large (max 4MB limit exceeded).' };
+			}
+			chunks.push(value);
+		}
+	} catch {
+		return { ok: false, status: 400, error: 'Malformed JSON payload.' };
+	}
+
+	try {
+		const combined = new Uint8Array(total);
+		let offset = 0;
+		for (const chunk of chunks) {
+			combined.set(chunk, offset);
+			offset += chunk.byteLength;
+		}
+		return { ok: true, body: JSON.parse(new TextDecoder().decode(combined)) };
+	} catch {
+		return { ok: false, status: 400, error: 'Malformed JSON payload.' };
+	}
+}
 
 function checkRateLimit(ip: string): boolean {
 	const now = Date.now();
@@ -43,13 +104,11 @@ async function getAvailableGroqModels(groqKey: string): Promise<string[] | null>
 	}
 
 	try {
-		const controller = new AbortController();
-		const timeout = setTimeout(() => controller.abort(), 3000);
-		const modelsRes = await fetch('https://api.groq.com/openai/v1/models', {
-			headers: { Authorization: `Bearer ${groqKey}` },
-			signal: controller.signal
-		});
-		clearTimeout(timeout);
+		const modelsRes = await fetchWithTimeout(
+			'https://api.groq.com/openai/v1/models',
+			{ headers: { Authorization: `Bearer ${groqKey}` } },
+			3000
+		);
 		if (modelsRes.ok) {
 			const modelsData = await modelsRes.json();
 			const ids: string[] = (modelsData.data ?? []).map((m: any) => m.id as string);
@@ -229,8 +288,9 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		// 1. IP Rate Limiting Guard
 		let clientIp = 'unknown';
 		try {
-			clientIp = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || getClientAddress();
-		} catch {
+			clientIp = getClientAddress();
+		} catch {}
+		if (!clientIp) {
 			clientIp = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
 		}
 
@@ -238,18 +298,13 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 			return json({ error: 'Rate limit exceeded (30 requests/minute). Please slow down.' }, { status: 429 });
 		}
 
-		// 2. Payload size guard
-		const contentLength = request.headers.get('content-length');
-		if (contentLength && parseInt(contentLength, 10) > MAX_PAYLOAD_BYTES) {
-			return json({ error: 'Payload too large (max 5MB limit exceeded).' }, { status: 413 });
+		// 2. Payload size guard (also streams the body so a missing Content-Length cannot bypass it)
+		const parsed = await readJsonPayload(request);
+		if (!parsed.ok) {
+			return json({ error: parsed.error }, { status: parsed.status });
 		}
-
-		let body: any;
-		try {
-			body = await request.json();
-		} catch {
-			return json({ error: 'Malformed JSON payload.' }, { status: 400 });
-		}
+		const body: any = parsed.body;
+		const deadline = Date.now() + REQUEST_BUDGET_MS;
 
 		const { history, systemInstruction, jsonMode, stream } = body || {};
 		const safeHistory = Array.isArray(history) ? history : [];
@@ -260,7 +315,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		const openrouterKey = env.OPENROUTER_API_KEY;
 
 		if (!groqKey && !geminiKey && !openaiKey && !openrouterKey) {
-			return json({ error: 'GROQ_API_KEY is not configured on the server. Please set GROQ_API_KEY in your environment variables.' }, { status: 500 });
+			return json({ error: 'No AI provider is configured on the server. Set GROQ_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY in your environment variables.' }, { status: 500 });
 		}
 
 		const hasVision = safeHistory.some((turn: any) =>
@@ -298,26 +353,26 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 
 			for (const model of groqCandidateModels.slice(0, 3)) {
 				try {
-					const controller = new AbortController();
-					const timeout = setTimeout(() => controller.abort(), 35_000);
 					const body: any = {
 						model,
 						messages,
-						temperature: 0.7,
+						temperature: DEFAULT_TEMPERATURE,
 						stream: isStreaming
 					};
 					if (jsonMode) body.response_format = { type: 'json_object' };
 
-					const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-						method: 'POST',
-						headers: {
-							'Content-Type': 'application/json',
-							Authorization: `Bearer ${groqKey}`
+					const groqRes = await fetchWithTimeout(
+						'https://api.groq.com/openai/v1/chat/completions',
+						{
+							method: 'POST',
+							headers: {
+								'Content-Type': 'application/json',
+								Authorization: `Bearer ${groqKey}`
+							},
+							body: JSON.stringify(body)
 						},
-						body: JSON.stringify(body),
-						signal: controller.signal
-					});
-					clearTimeout(timeout);
+						remainingMs(deadline)
+					);
 
 					if (groqRes.ok) {
 						if (isStreaming) {
@@ -345,26 +400,27 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		if (openaiKey) {
 			try {
 				const openaiMessages = toOpenAIMessages(safeHistory, systemInstruction, jsonMode);
-				const controller = new AbortController();
-				const timeout = setTimeout(() => controller.abort(), 35_000);
 				const openaiBody: any = {
 					model: hasVision ? 'gpt-4o' : 'gpt-4o-mini',
 					messages: openaiMessages,
-					max_tokens: 4096,
+					temperature: DEFAULT_TEMPERATURE,
+					max_tokens: DEFAULT_MAX_TOKENS,
 					stream: isStreaming
 				};
 				if (jsonMode) openaiBody.response_format = { type: 'json_object' };
 
-				const res = await fetch('https://api.openai.com/v1/chat/completions', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-						Authorization: `Bearer ${openaiKey}`
+				const res = await fetchWithTimeout(
+					'https://api.openai.com/v1/chat/completions',
+					{
+						method: 'POST',
+						headers: {
+							'Content-Type': 'application/json',
+							Authorization: `Bearer ${openaiKey}`
+						},
+						body: JSON.stringify(openaiBody)
 					},
-					body: JSON.stringify(openaiBody),
-					signal: controller.signal
-				});
-				clearTimeout(timeout);
+					remainingMs(deadline)
+				);
 
 				if (res.ok) {
 					if (isStreaming) {
@@ -383,30 +439,31 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		if (openrouterKey) {
 			try {
 				const openrouterMessages = toOpenAIMessages(safeHistory, systemInstruction, jsonMode);
-				const controller = new AbortController();
-				const timeout = setTimeout(() => controller.abort(), 45_000);
 				const primaryModel = hasVision ? 'meta-llama/llama-3.2-11b-vision-instruct:free' : 'meta-llama/llama-3.3-70b-instruct:free';
 				const openrouterBody: any = {
 					model: primaryModel,
 					models: [primaryModel],
 					messages: openrouterMessages,
-					max_tokens: 4096,
+					temperature: DEFAULT_TEMPERATURE,
+					max_tokens: DEFAULT_MAX_TOKENS,
 					stream: isStreaming
 				};
 				if (jsonMode) openrouterBody.response_format = { type: 'json_object' };
 
-				const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-						Authorization: `Bearer ${openrouterKey}`,
-						'HTTP-Referer': 'https://btracker.app',
-						'X-Title': 'BTracker'
+				const res = await fetchWithTimeout(
+					'https://openrouter.ai/api/v1/chat/completions',
+					{
+						method: 'POST',
+						headers: {
+							'Content-Type': 'application/json',
+							Authorization: `Bearer ${openrouterKey}`,
+							'HTTP-Referer': 'https://btracker.app',
+							'X-Title': 'BTracker'
+						},
+						body: JSON.stringify(openrouterBody)
 					},
-					body: JSON.stringify(openrouterBody),
-					signal: controller.signal
-				});
-				clearTimeout(timeout);
+					remainingMs(deadline)
+				);
 
 				if (res.ok) {
 					if (isStreaming) {
@@ -431,9 +488,12 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 					parts: Array.isArray(turn?.parts) ? turn.parts : []
 				}))
 				.filter((turn: any) => turn.parts.length > 0);
-			const geminiBody: any = { contents: normalizedContents };
+			const geminiBody: any = {
+				contents: normalizedContents,
+				generationConfig: { temperature: DEFAULT_TEMPERATURE }
+			};
 			if (systemInstruction) geminiBody.systemInstruction = { parts: [{ text: systemInstruction }] };
-			if (jsonMode) geminiBody.generationConfig = { responseMimeType: 'application/json' };
+			if (jsonMode) geminiBody.generationConfig.responseMimeType = 'application/json';
 
 			const GEMINI_MODELS = [
 				'gemini-2.5-flash',
@@ -445,19 +505,19 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 			let geminiRes: Response | null = null;
 			for (const model of GEMINI_MODELS) {
 				try {
-					const controller = new AbortController();
-					const timeout = setTimeout(() => controller.abort(), 35_000);
 					const endpoint = isStreaming
 						? `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${geminiKey}`
 						: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
 
-					geminiRes = await fetch(endpoint, {
-						method: 'POST',
-						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify(geminiBody),
-						signal: controller.signal
-					});
-					clearTimeout(timeout);
+					geminiRes = await fetchWithTimeout(
+						endpoint,
+						{
+							method: 'POST',
+							headers: { 'Content-Type': 'application/json' },
+							body: JSON.stringify(geminiBody)
+						},
+						remainingMs(deadline)
+					);
 				} catch {
 					geminiRes = null;
 				}

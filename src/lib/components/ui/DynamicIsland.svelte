@@ -10,6 +10,7 @@
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import { pipIslandOpen, openPipIsland } from '$lib/stores/pip';
 	import { openNativePip } from '$lib/services/pip';
+	import { haptic } from '$lib/utils/feedback';
 
 	let expanded = false;
 	let cutoutStyle: 'auto' | 'island' | 'notch' | 'dot' | 'dock' | 'pip' = 'auto';
@@ -33,25 +34,15 @@
 	$: xp = $tracker?.gamification?.xp || 0;
 	$: levelData = getLevelData(xp);
 
-	function triggerHaptic(pattern: number | number[] = 10) {
-		if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-			try {
-				navigator.vibrate(pattern);
-			} catch {
-				// ignore
-			}
-		}
-	}
-
 	function toggleExpand(e?: MouseEvent) {
 		if (e) e.stopPropagation();
 		expanded = !expanded;
-		triggerHaptic(expanded ? [10, 18, 8] : 8);
+		haptic(expanded ? [10, 18, 8] : 8);
 	}
 
 	function setCutoutStyle(style: 'auto' | 'island' | 'notch' | 'dot' | 'dock' | 'pip', e?: MouseEvent) {
 		if (e) e.stopPropagation();
-		triggerHaptic(12);
+		haptic(12);
 		updateTracker((draft) => {
 			if (!draft.ui) {
 				draft.ui = { accent: '#6d5dfc', widgets: [], reducedMotion: false, cutoutStyle: style };
@@ -75,7 +66,7 @@
 	}
 
 	function startQuickBlock(minutes: number = 25) {
-		triggerHaptic(14);
+		haptic(14);
 		const targetSub = $globalTimer.subject || 'P';
 		$globalTimer.start(targetSub, minutes * 60, $globalTimer.chapter || '');
 		expanded = false;
@@ -174,7 +165,7 @@
 								class="quick-pip-btn"
 								title="Switch to Floating Mini PiP Island"
 								on:click|stopPropagation={() => {
-									triggerHaptic(12);
+									haptic(12);
 									setCutoutStyle('pip');
 									openPipIsland();
 								}}

@@ -1,5 +1,5 @@
 import { dayKeyOf, sessionDayKey, startOfWeek, todayKey, weekRangeLabel } from './dates';
-import { getEloRank, getLevelData, tierEloOf } from './gamification';
+import { getEloRank, getLevelData, SEASON_START_ELO, tierEloOf } from './gamification';
 import { SUBJECTS } from './subjects';
 import type { TrackerState } from '$lib/types/tracker';
 
@@ -12,7 +12,7 @@ export const currentWeekStartKey = () => dayKeyOf(startOfWeek());
  * itself the following Monday.
  */
 export function rolloverWeekSnapshot(state: TrackerState) {
-	const g = (state.gamification ??= { xp: 0, level: 1, elo: { P: 300, C: 300, M: 300 } });
+	const g = (state.gamification ??= { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } });
 	const start = currentWeekStartKey();
 	if (g.week?.start === start) return;
 	g.week = { start, xp: g.xp, elo: { ...g.elo } };
@@ -122,7 +122,7 @@ export function buildWeekReport(state: TrackerState): WeekReport {
 	const tests = (state.mocks || []).filter((mock) => inRange(dayKeyOf(new Date(mock.date)), startKey, until)).length;
 	const mistakes = (state.mistakes || []).filter((entry) => inRange(dayKeyOf(new Date(entry.date)), startKey, until)).length;
 
-	const elo = g?.elo ?? { P: 300, C: 300, M: 300 };
+	const elo = g?.elo ?? { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO };
 	const avgElo = Math.round(tierEloOf(g));
 	const lvl = getLevelData(xp);
 
@@ -191,7 +191,7 @@ export function buildWeekReport(state: TrackerState): WeekReport {
 		flairTitle: null,
 		frameColors: null,
 		subjects: SUBJECTS.map((sub) => {
-			const current = Math.round(elo[sub.code as 'P' | 'C' | 'M'] ?? 300);
+			const current = Math.round(elo[sub.code as 'P' | 'C' | 'M'] ?? SEASON_START_ELO);
 			const rank = getEloRank(current);
 			return {
 				code: sub.code, name: sub.name, color: sub.color,

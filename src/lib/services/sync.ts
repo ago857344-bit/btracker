@@ -1,12 +1,21 @@
-import { get } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { pullState, pushState } from '$lib/services/cloud';
 import { normalizeState } from '$lib/services/hydrate';
 import { supabaseConfigured } from '$lib/services/supabase';
 import { authReady, initAuth, syncStatus, teardownAuth } from '$lib/stores/auth';
-import { replaceTracker, setCloudSink, tracker } from '$lib/stores/tracker';
-import { createInitialTrackerState } from '$lib/state/defaults';
-import { saveTrackerState } from '$lib/services/persistence';
+import { replaceTracker, setCloudSink, tracker, triggerToast } from '$lib/stores/tracker';
+import { createInitialTrackerState, DEFAULT_DECAY_DAYS } from '$lib/state/defaults';
+import {
+	saveTrackerState,
+	drainOfflineOutbox,
+	enqueueOfflineMutation,
+	getOutboxCount,
+	setOfflineOutboxExecutor
+} from '$lib/services/persistence';
 import { currentWeekStartKey } from '$lib/state/weekly';
+import { TOMBSTONE_TTL_MS } from '$lib/state/dates';
+import { SEASON_START_ELO } from '$lib/state/gamification';
+import { isBloatedWallpaper, stripBloatedWallpaper } from '$lib/utils/storage';
 import type {
 	TrackerState, TodoItem, HomeworkItem, ReflectionEntry, TaskRoutine, TrackerGoal,
 	ChapterRecallData, RevisionItem, StudyBlock, FocusSession, Flashcard, DumpFileMeta,
@@ -16,36 +25,33 @@ import type {
 let activeUserId: string | null = null;
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
 let started = false;
-let lastSyncedSavedAt: string | null = null;
 
-export function isBloatedWallpaper(val: unknown): boolean {
-	if (typeof val !== 'string') return false;
-	if (val.startsWith('data:video/')) return true;
-	if (val.startsWith('data:') && val.length > 500_000) return true;
-	return false;
+/** Number of mutations waiting in the durable offline outbox. */
+export const pendingSyncCount = writable(0);
+
+const NETWORK_FAILURE_RE = /failed to fetch|networkerror|network request failed|fetch failed|load failed|econnrefused|econnreset|etimedout|timed? ?out/i;
+
+function isNetworkFailure(error: unknown): boolean {
+	if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+	const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? '');
+	return NETWORK_FAILURE_RE.test(message);
 }
 
-export function sanitizeWallpaperBloat(state: TrackerState): TrackerState {
-	if (!state.ui) return state;
-	const wp = state.ui.wallpaper;
-	const hist = state.ui.wallpaperHistory;
-	const isWpBloated = wp ? isBloatedWallpaper(wp) : false;
-	const hasBloatedHist = hist ? hist.some(isBloatedWallpaper) : false;
-
-	if (!isWpBloated && !hasBloatedHist) return state;
-
-	return {
-		...state,
-		ui: {
-			...state.ui,
-			wallpaper: isWpBloated ? null : wp,
-			wallpaperHistory: hist ? hist.filter((h) => !isBloatedWallpaper(h)) : []
-		}
-	};
+async function refreshPendingSyncCount(): Promise<number> {
+	const count = await getOutboxCount();
+	pendingSyncCount.set(count);
+	return count;
 }
 
-/**
- * Pulls the cloud row, unions it with the local snapshot, then pushes the
+/** Persists a failed remote write and surfaces the non-intrusive offline toast. */
+async function queueOfflinePush(userId: string, state: TrackerState): Promise<void> {
+	await enqueueOfflineMutation('pushState', { userId, state });
+	await refreshPendingSyncCount();
+	syncStatus.set('offline');
+	triggerToast('Saved offline. Will sync when back online.');
+}
+
+/** Pulls the cloud row, unions it with the local snapshot, then pushes the
  * result. A stale tab therefore can never shrink a newer cloud document.
  */
 async function pushMerged(userId: string, local: TrackerState): Promise<TrackerState> {
@@ -64,7 +70,7 @@ async function pushMerged(userId: string, local: TrackerState): Promise<TrackerS
 	} catch (e) {
 		console.warn('Pre-push merge failed, pushing local snapshot:', e);
 	}
-	await pushState(userId, sanitizeWallpaperBloat(outgoing));
+	await pushState(userId, stripBloatedWallpaper(outgoing));
 	return outgoing;
 }
 
@@ -78,14 +84,16 @@ function schedulePush(state: TrackerState, alreadyMerged = false) {
 		syncStatus.set('pushing');
 		try {
 			if (alreadyMerged) {
-				await pushState(userId, sanitizeWallpaperBloat(state));
-				lastSyncedSavedAt = state.savedAt ?? new Date().toISOString();
+				await pushState(userId, stripBloatedWallpaper(state));
 			} else {
 				const pushed = await pushMerged(userId, state);
-				lastSyncedSavedAt = pushed.savedAt ?? new Date().toISOString();
 			}
 			syncStatus.set('synced');
 		} catch (e) {
+			if (isNetworkFailure(e)) {
+				await queueOfflinePush(userId, state);
+				return;
+			}
 			console.error("Cloud push failed:", e);
 			syncStatus.set('error');
 		}
@@ -377,7 +385,7 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 		...(base.deletedIds || {}),
 		...(remote.deletedIds || {})
 	};
-	const ninetyDaysAgo = Date.now() - 90 * 24 * 60 * 60 * 1000;
+	const ninetyDaysAgo = Date.now() - TOMBSTONE_TTL_MS;
 	for (const id of Object.keys(mergedDeletedIds)) {
 		if (mergedDeletedIds[id] < ninetyDaysAgo) {
 			delete mergedDeletedIds[id];
@@ -679,9 +687,9 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 		xp: Math.max(baseG?.xp || 0, remG?.xp || 0),
 		level: Math.max(baseG?.level || 1, remG?.level || 1),
 		elo: {
-			P: prefElo?.P ?? fallbackElo?.P ?? 300,
-			C: prefElo?.C ?? fallbackElo?.C ?? 300,
-			M: prefElo?.M ?? fallbackElo?.M ?? 300
+			P: prefElo?.P ?? fallbackElo?.P ?? SEASON_START_ELO,
+			C: prefElo?.C ?? fallbackElo?.C ?? SEASON_START_ELO,
+			M: prefElo?.M ?? fallbackElo?.M ?? SEASON_START_ELO
 		},
 		v3_elo: true,
 		prestige: mergedPrestige,
@@ -969,7 +977,7 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 		timetable: mergedTimetable,
 		studyDump: mergedStudyDump,
 		rev: {
-			decayDays: prefSource.rev?.decayDays ?? 30,
+			decayDays: prefSource.rev?.decayDays ?? DEFAULT_DECAY_DAYS,
 			items: mergedRevItems,
 			chapters: mergedChapters,
 			dailyHeatmap: mergedHeatmap,
@@ -1077,7 +1085,12 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 }
 
 async function onSignIn(userId: string) {
-	const lastUserId = typeof window !== 'undefined' ? localStorage.getItem('btracker_last_auth_user_id') : null;
+	let lastUserId: string | null = null;
+	if (typeof window !== 'undefined') {
+		try {
+			lastUserId = localStorage.getItem('btracker_last_auth_user_id');
+		} catch {}
+	}
 	const isSwitchingUser = Boolean(lastUserId && lastUserId !== userId);
 	if (typeof window !== 'undefined') {
 		try {
@@ -1094,7 +1107,6 @@ async function onSignIn(userId: string) {
 			// A different user logged in on this client! DO NOT merge previous user's local state into new user's cloud account.
 			const nextState = cloud ? normalizeState(cloud) : createInitialTrackerState();
 			replaceTracker(nextState, true);
-			lastSyncedSavedAt = nextState.savedAt ?? new Date().toISOString();
 			syncStatus.set('synced');
 			return;
 		}
@@ -1103,16 +1115,18 @@ async function onSignIn(userId: string) {
 			const merged = mergeTrackerStates(local, cloud);
 			replaceTracker(merged, true);
 			if (hasMeaningfulStateDiff(cloud, merged)) {
-				await pushState(userId, sanitizeWallpaperBloat(merged));
+				await pushState(userId, stripBloatedWallpaper(merged));
 			}
-			lastSyncedSavedAt = merged.savedAt;
 			syncStatus.set('synced');
 		} else {
-			if (local.savedAt) await pushState(userId, sanitizeWallpaperBloat(local));
-			lastSyncedSavedAt = local.savedAt ?? new Date().toISOString();
+			if (local.savedAt) await pushState(userId, stripBloatedWallpaper(local));
 			syncStatus.set('synced');
 		}
 	} catch (e) {
+		if (isNetworkFailure(e)) {
+			await queueOfflinePush(userId, get(tracker));
+			return;
+		}
 		console.error("Cloud pull failed:", e);
 		syncStatus.set('error');
 	}
@@ -1144,10 +1158,13 @@ export async function pullAndSync() {
 			// The merged payload already contains the cloud copy — skip a second pull.
 			schedulePush(merged, true);
 		} else {
-			lastSyncedSavedAt = merged.savedAt ?? new Date().toISOString();
 			syncStatus.set('synced');
 		}
 	} catch (e) {
+		if (isNetworkFailure(e)) {
+			syncStatus.set('offline');
+			return;
+		}
 		console.error("Auto pull & sync failed:", e);
 	}
 }
@@ -1181,18 +1198,29 @@ export async function flushPush(): Promise<void> {
 	const state = get(tracker);
 	try {
 		const pushed = await pushMerged(activeUserId, state);
-		lastSyncedSavedAt = pushed.savedAt ?? new Date().toISOString();
 		syncStatus.set('synced');
 	} catch (e) {
+		if (isNetworkFailure(e)) {
+			await queueOfflinePush(activeUserId, state);
+			return;
+		}
 		console.error("Flush push to cloud failed:", e);
 	}
 }
 
 async function handleOnline() {
+	if (!activeUserId) return;
+	try {
+		await drainOfflineOutbox();
+		await refreshPendingSyncCount();
+	} catch (e) {
+		console.warn('Offline outbox drain failed:', e);
+	}
 	if (pushTimer) {
 		await flushPush();
+	} else {
+		void pullAndSync();
 	}
-	void pullAndSync();
 }
 
 function handleBeforeUnload() {
@@ -1212,6 +1240,16 @@ export function startSync() {
 	}
 	started = true;
 	setCloudSink(schedulePush);
+	setOfflineOutboxExecutor(async (_action, payload) => {
+		const targetUser = typeof payload?.userId === 'string' ? payload.userId : activeUserId;
+		if (!activeUserId || targetUser !== activeUserId) {
+			throw new Error('Queued mutation belongs to a different signed-in user');
+		}
+		// Replay the latest local snapshot through the merge path so a queued
+		// write can never overwrite newer records that landed in the cloud.
+		await pushMerged(activeUserId, get(tracker));
+	});
+	void refreshPendingSyncCount();
 	initAuth(onSignIn, onSignOut);
 	if (typeof window !== 'undefined') {
 		window.addEventListener('visibilitychange', handleVisibilityChange);
@@ -1226,6 +1264,7 @@ export function stopSync() {
 	if (!started) return;
 	started = false;
 	setCloudSink(null);
+	setOfflineOutboxExecutor(null);
 	clearTimeout(pushTimer);
 	activeUserId = null;
 	if (typeof window !== 'undefined') {

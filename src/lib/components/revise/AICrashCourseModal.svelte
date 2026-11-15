@@ -8,6 +8,7 @@
 	import { subjectName } from '$lib/state/subjects';
 	import { buildAcademicConstraintPrompt } from '$lib/services/aiContext';
 	import { createChapterRecallData, createRevision } from '$lib/state/defaults';
+	import { SEASON_START_ELO } from '$lib/state/gamification';
 	import { createEventDispatcher } from 'svelte';
 
 	const dispatch = createEventDispatcher<{ close: void }>();
@@ -52,7 +53,7 @@
 		try {
 			const sCode = key.split(/[-:]/)[0] || 'P';
 			const sName = subjectName(sCode) || 'Physics';
-			const elo = $tracker.gamification?.elo?.[sCode as 'P'|'C'|'M'] || 300;
+			const elo = $tracker.gamification?.elo?.[sCode as 'P'|'C'|'M'] || SEASON_START_ELO;
 			const chName = key.split(/[-:]/).slice(1).join('-').trim() || key;
 			const constraint = buildAcademicConstraintPrompt($tracker);
 			
@@ -188,7 +189,7 @@
 	}
 
 	.btn.secondary {
-		background: color-mix(in srgb, var(--surface) 80%, transparent);
+		background: color-mix(in srgb, var(--surface-panel) 80%, transparent);
 		color: var(--text-primary);
 		border: 1px solid var(--border-subtle);
 	}

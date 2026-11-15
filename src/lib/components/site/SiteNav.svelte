@@ -1,13 +1,26 @@
 <script lang="ts">
 	import BrandLogo from '$lib/components/BrandLogo.svelte';
 	import { page } from '$app/stores';
+	import { browser } from '$app/environment';
+	import { onMount } from 'svelte';
+	import { getLandingTheme, type LandingTheme } from '$lib/utils/landingTheme';
 
 	export let onGetStarted: () => void = () => {};
 
 	let mobileOpen = false;
+	let landingTheme: LandingTheme = 'light';
 
-	const links = [
-		{ label: 'Method', href: '/welcome#method' },
+	onMount(() => {
+		landingTheme = getLandingTheme();
+	});
+
+	$: if (browser && $page?.url) {
+		landingTheme = getLandingTheme();
+	}
+
+	$: landingBase = landingTheme === 'dark' ? '/landing' : '/welcome';
+	$: links = [
+		{ label: 'Method', href: `${landingBase}#method` },
 		{ label: 'System', href: '/system' },
 		{ label: 'Stages', href: '/stages' },
 		{ label: 'Playbooks', href: '/playbooks' },
@@ -37,7 +50,7 @@
 
 <header class="nav">
 	<div class="pill">
-		<BrandLogo href="/welcome" size="sm" label="BTracker — home" />
+		<BrandLogo href={landingBase} size="sm" label="BTracker — home" />
 
 		<nav class="links" aria-label="Main navigation">
 			{#each links as link}
@@ -54,8 +67,8 @@
 
 		<div class="seg" role="group" aria-label="Product view">
 			<span class="seg-pill" class:mock={isMock} aria-hidden="true"></span>
-			<a class:on={!isMock} href="/welcome" data-sveltekit-preload-data="hover">Study Tracker</a>
-			<a class:on={isMock} href="/welcome?mode=mock" data-sveltekit-preload-data="hover">Mock Engine</a>
+			<a class:on={!isMock} href={landingBase} data-sveltekit-preload-data="hover">Study Tracker</a>
+			<a class:on={isMock} href="{landingBase}?mode=mock" data-sveltekit-preload-data="hover">Mock Engine</a>
 		</div>
 
 		<div class="actions">
@@ -81,11 +94,11 @@
 	</div>
 
 	{#if mobileOpen}
-		<nav class="m-sheet" id="site-mobile-menu" aria-label="Mobile navigation">
-			<div class="m-seg" role="group" aria-label="Product view">
-				<span class="m-seg-pill" class:mock={isMock} aria-hidden="true"></span>
-				<a class:on={!isMock} href="/welcome" on:click={() => (mobileOpen = false)}>Study Tracker</a>
-				<a class:on={isMock} href="/welcome?mode=mock" on:click={() => (mobileOpen = false)}>Mock Engine</a>
+		<nav class="site-m-sheet" id="site-mobile-menu" aria-label="Mobile navigation">
+			<div class="site-m-seg" role="group" aria-label="Product view">
+				<span class="site-m-seg-pill" class:mock={isMock} aria-hidden="true"></span>
+				<a class:on={!isMock} href={landingBase} on:click={() => (mobileOpen = false)}>Study Tracker</a>
+				<a class:on={isMock} href="{landingBase}?mode=mock" on:click={() => (mobileOpen = false)}>Mock Engine</a>
 			</div>
 			{#each links as link}
 				<a
@@ -95,14 +108,14 @@
 					on:click={() => (mobileOpen = false)}
 				>
 					<span>{link.label}</span>
-					<span class="m-sheet-arrow" aria-hidden="true">→</span>
+					<span class="site-m-arrow" aria-hidden="true">→</span>
 				</a>
 			{/each}
-			<div class="m-sheet-actions">
-				<a class="m-sheet-login" href="/login" on:click={() => (mobileOpen = false)}>Log in</a>
+			<div class="site-m-actions">
+				<a class="site-m-login" href="/login" on:click={() => (mobileOpen = false)}>Log in</a>
 				<button
 					type="button"
-					class="m-sheet-cta"
+					class="site-m-cta"
 					on:click={() => {
 						mobileOpen = false;
 						onGetStarted();
@@ -123,8 +136,8 @@
 		z-index: 200;
 		padding: 10px 16px;
 		border-radius: 999px;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-cta);
+		color: var(--color-on-cta);
 		font-size: 12px;
 		font-weight: 600;
 		transition: top 0.16s ease;
@@ -153,7 +166,7 @@
 		gap: 22px;
 		max-width: calc(100vw - 28px);
 		padding: 8px 10px 8px 14px;
-		background: rgba(251, 248, 243, 0.95);
+		background: color-mix(in srgb, var(--color-cream) 95%, transparent);
 		backdrop-filter: blur(18px) saturate(160%);
 		-webkit-backdrop-filter: blur(18px) saturate(160%);
 		-webkit-transform: translateZ(0);
@@ -163,8 +176,8 @@
 		border: 1px solid var(--color-line);
 		border-radius: 999px;
 		box-shadow:
-			0 1px 2px rgba(20, 20, 19, 0.04),
-			0 10px 30px -18px rgba(20, 20, 19, 0.3);
+			0 1px 2px rgba(var(--shadow-rgb), 0.04),
+			0 10px 30px -18px rgba(var(--shadow-rgb), 0.3);
 	}
 	.pill :global(.brand-logo) {
 		--brand-ink: var(--color-ink);
@@ -196,7 +209,7 @@
 	}
 	.links a:hover {
 		color: var(--color-ink);
-		background: rgba(20, 20, 19, 0.05);
+		background: var(--color-hover);
 	}
 	.links a.on {
 		color: var(--color-forest);
@@ -224,7 +237,7 @@
 		border-radius: 999px;
 		background: var(--color-cream);
 		border: 1px solid var(--color-line);
-		box-shadow: 0 1px 3px rgba(20, 20, 19, 0.08);
+		box-shadow: 0 1px 3px rgba(var(--shadow-rgb), 0.08);
 		transition: transform 0.3s cubic-bezier(0.32, 0.72, 0, 1);
 	}
 	.seg-pill.mock {
@@ -271,9 +284,9 @@
 		min-height: 38px;
 		padding: 0 16px;
 		border-radius: 999px;
-		background: var(--color-forest);
-		color: var(--color-cream);
-		border: 1px solid var(--color-forest);
+		background: var(--color-cta);
+		color: var(--color-on-cta);
+		border: 1px solid var(--color-cta);
 		font-family: inherit;
 		font-size: 12.5px;
 		font-weight: 650;
@@ -283,7 +296,7 @@
 			transform 0.18s ease;
 	}
 	.actions .nav-cta:hover:not(:disabled) {
-		background: var(--color-forest-2);
+		background: var(--color-cta-hover);
 		transform: translateY(-1px);
 		box-shadow: none !important;
 	}
@@ -301,7 +314,7 @@
 		cursor: pointer;
 	}
 
-	.m-sheet {
+	.site-m-sheet {
 		pointer-events: auto;
 		width: min(420px, calc(100vw - 28px));
 		margin-top: 8px;
@@ -309,9 +322,9 @@
 		background: var(--color-cream);
 		border: 1px solid var(--color-line);
 		border-radius: 24px;
-		box-shadow: 0 24px 60px -24px rgba(20, 20, 19, 0.4);
+		box-shadow: 0 24px 60px -24px rgba(var(--shadow-rgb), 0.4);
 	}
-	.m-sheet > a {
+	.site-m-sheet > a {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -321,16 +334,16 @@
 		font-weight: 550;
 		color: var(--color-muted);
 	}
-	.m-sheet > a:hover,
-	.m-sheet > a.on {
+	.site-m-sheet > a:hover,
+	.site-m-sheet > a.on {
 		color: var(--color-ink);
-		background: rgba(20, 20, 19, 0.045);
+		background: var(--color-hover);
 	}
-	.m-sheet > a.on {
+	.site-m-sheet > a.on {
 		background: var(--color-mint);
 		color: var(--color-forest);
 	}
-	.m-seg {
+	.site-m-seg {
 		position: relative;
 		display: grid;
 		grid-template-columns: 1fr 1fr;
@@ -340,7 +353,7 @@
 		background: var(--color-cream-2);
 		border: 1px solid var(--color-line);
 	}
-	.m-seg-pill {
+	.site-m-seg-pill {
 		position: absolute;
 		top: 3px;
 		left: 3px;
@@ -349,13 +362,13 @@
 		border-radius: 999px;
 		background: var(--color-cream);
 		border: 1px solid var(--color-line);
-		box-shadow: 0 1px 3px rgba(20, 20, 19, 0.08);
+		box-shadow: 0 1px 3px rgba(var(--shadow-rgb), 0.08);
 		transition: transform 0.3s cubic-bezier(0.32, 0.72, 0, 1);
 	}
-	.m-seg-pill.mock {
+	.site-m-seg-pill.mock {
 		transform: translateX(100%);
 	}
-	.m-seg a {
+	.site-m-seg a {
 		position: relative;
 		z-index: 1;
 		display: grid;
@@ -366,14 +379,14 @@
 		font-weight: 600;
 		color: var(--color-muted);
 	}
-	.m-seg a.on {
+	.site-m-seg a.on {
 		color: var(--color-ink);
 	}
-	.m-sheet-arrow {
+	.site-m-arrow {
 		font-size: 13px;
 		opacity: 0.5;
 	}
-	.m-sheet-actions {
+	.site-m-actions {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		gap: 8px;
@@ -381,8 +394,8 @@
 		padding-top: 12px;
 		border-top: 1px solid var(--color-line);
 	}
-	.m-sheet-login,
-	.m-sheet-cta {
+	.site-m-login,
+	.site-m-cta {
 		display: grid;
 		place-items: center;
 		min-height: 42px;
@@ -390,19 +403,19 @@
 		font-size: 13px;
 		font-weight: 650;
 	}
-	.m-sheet-login {
+	.site-m-login {
 		border: 1px solid var(--color-line);
 		color: var(--color-ink);
 	}
-	.m-sheet-cta {
-		background: var(--color-forest);
-		color: var(--color-cream);
-		border: 1px solid var(--color-forest);
+	.site-m-cta {
+		background: var(--color-cta);
+		color: var(--color-on-cta);
+		border: 1px solid var(--color-cta);
 		font-family: inherit;
 		cursor: pointer;
 	}
-	.m-sheet-actions .m-sheet-cta:hover:not(:disabled) {
-		background: var(--color-forest-2);
+	.site-m-actions .site-m-cta:hover:not(:disabled) {
+		background: var(--color-cta-hover);
 		box-shadow: none !important;
 	}
 
@@ -430,7 +443,7 @@
 		.pill {
 			width: 100%;
 			justify-content: space-between;
-			background: #fbf8f3 !important;
+			background: var(--color-cream) !important;
 			backdrop-filter: none !important;
 			-webkit-backdrop-filter: none !important;
 			-webkit-transform: translateZ(0);
@@ -438,9 +451,9 @@
 			-webkit-font-smoothing: antialiased;
 			-moz-osx-font-smoothing: grayscale;
 			border: 1px solid var(--color-line) !important;
-			box-shadow: 0 4px 18px -4px rgba(20, 20, 19, 0.14), 0 1px 2px rgba(20, 20, 19, 0.04) !important;
+			box-shadow: 0 4px 18px -4px rgba(var(--shadow-rgb), 0.14), 0 1px 2px rgba(var(--shadow-rgb), 0.04) !important;
 		}
-		.m-sheet {
+		.site-m-sheet {
 			width: min(420px, calc(100vw - 24px));
 		}
 	}

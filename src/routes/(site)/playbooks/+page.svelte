@@ -286,8 +286,8 @@
 		color: var(--color-forest);
 	}
 	.filters button.on {
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 	}
 	.filter-note {
 		margin: 14px 0 20px;
@@ -326,7 +326,7 @@
 	.pb-card:hover {
 		transform: translateY(-3px);
 		border-color: color-mix(in srgb, var(--color-forest) 28%, transparent);
-		box-shadow: 0 18px 40px -26px rgba(15, 46, 32, 0.55);
+		box-shadow: 0 18px 40px -26px rgba(var(--shadow-forest-rgb), 0.55);
 	}
 	.pb-card-top {
 		display: flex;
@@ -402,30 +402,30 @@
 		margin-top: clamp(46px, 7vw, 86px);
 		padding: clamp(34px, 5vw, 58px);
 		border-radius: 30px;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 	}
 	.closing-inner {
 		max-width: 660px;
 	}
 	.closing :global(.site-mono) {
-		color: color-mix(in srgb, var(--color-cream) 55%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 55%, transparent);
 	}
 	.closing h2 {
 		margin: 14px 0 16px;
 		font-size: clamp(2rem, 4.2vw, 3.3rem);
-		color: var(--color-cream);
+		color: var(--color-on-forest);
 		line-height: 0.98;
 	}
 	.closing h2 em {
-		color: var(--color-mint);
+		color: var(--color-accent-soft);
 	}
 	.closing p {
 		margin: 0;
 		max-width: 50ch;
 		font-size: 13.5px;
 		line-height: 1.65;
-		color: color-mix(in srgb, var(--color-cream) 72%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 72%, transparent);
 	}
 	.closing-actions {
 		display: flex;
@@ -446,19 +446,19 @@
 		transition: transform 0.18s ease, background 0.18s ease, color 0.18s ease;
 	}
 	.btn-solid {
-		background: var(--color-cream);
-		color: var(--color-forest);
+		background: var(--color-solid);
+		color: var(--color-on-solid);
 	}
 	.btn-solid:hover {
 		transform: translateY(-1px);
-		background: #ffffff;
+		background: var(--color-solid-hi);
 	}
 	.btn-ghost {
-		border: 1px solid color-mix(in srgb, var(--color-cream) 30%, transparent);
-		color: var(--color-cream);
+		border: 1px solid color-mix(in srgb, var(--color-on-forest) 30%, transparent);
+		color: var(--color-on-forest);
 	}
 	.btn-ghost:hover {
-		border-color: color-mix(in srgb, var(--color-cream) 60%, transparent);
+		border-color: color-mix(in srgb, var(--color-on-forest) 60%, transparent);
 		transform: translateY(-1px);
 	}
 

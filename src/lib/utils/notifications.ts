@@ -1,11 +1,31 @@
 import { browser } from '$app/environment';
 import type { CustomReminder } from '$lib/types/tracker';
 
+function isTauri(): boolean {
+	return browser && '__TAURI_INTERNALS__' in window;
+}
+
+async function nativePermission(): Promise<NotificationPermission> {
+	try {
+		const { isPermissionGranted, requestPermission } = await import('@tauri-apps/plugin-notification');
+		if (await isPermissionGranted()) return 'granted';
+		return await requestPermission();
+	} catch {
+		return 'denied';
+	}
+}
+
 /**
  * Request permission from the user for desktop/mobile notifications.
  */
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
-	if (!browser || !('Notification' in window)) {
+	if (!browser) {
+		return 'denied';
+	}
+	if (isTauri()) {
+		return nativePermission();
+	}
+	if (!('Notification' in window)) {
 		return 'denied';
 	}
 	try {
@@ -27,7 +47,21 @@ export function hasNotificationPermission(): boolean {
  * Send an immediate browser notification via Service Worker (mobile PWA) or Notification API (desktop).
  */
 export async function notifyUser(title: string, options?: NotificationOptions): Promise<void> {
-	if (!browser || !('Notification' in window)) return;
+	if (!browser) return;
+
+	if (isTauri()) {
+		try {
+			if ((await nativePermission()) === 'granted') {
+				const { sendNotification } = await import('@tauri-apps/plugin-notification');
+				sendNotification({ title, body: options?.body });
+				return;
+			}
+		} catch (e) {
+			console.warn('Native notification failed:', e);
+		}
+	}
+
+	if (!('Notification' in window)) return;
 	if (Notification.permission !== 'granted') return;
 
 	const defaultOptions: NotificationOptions & { vibrate?: number[] } = {
@@ -51,11 +85,9 @@ export async function notifyUser(title: string, options?: NotificationOptions): 
 	}
 }
 
-const notifiedReminderIds = new Set<string>();
+const notifiedReminderKeys = new Set<string>();
 
-/**
- * Periodic evaluator for custom and snoozed reminders that have become due.
- */
+/** Periodic evaluator for custom and snoozed reminders that have become due. */
 export function checkDueReminders(
 	reminders: CustomReminder[] | undefined,
 	onTrigger?: (reminder: CustomReminder) => void
@@ -65,7 +97,9 @@ export function checkDueReminders(
 
 	for (const reminder of reminders) {
 		if (reminder.dismissed) continue;
-		if (notifiedReminderIds.has(reminder.id)) continue;
+		// Rescheduling a reminder changes `when`, so key on both to allow the new occurrence to fire.
+		const notificationKey = `${reminder.id}:${reminder.when}`;
+		if (notifiedReminderKeys.has(notificationKey)) continue;
 
 		let dueEpoch = 0;
 		if (typeof reminder?.when === 'string' && reminder.when.includes('T')) {
@@ -76,7 +110,7 @@ export function checkDueReminders(
 		}
 
 		if (!isNaN(dueEpoch) && now >= dueEpoch && now - dueEpoch < 24 * 60 * 60 * 1000) {
-			notifiedReminderIds.add(reminder.id);
+			notifiedReminderKeys.add(notificationKey);
 			notifyUser(`⏰ Reminder: ${reminder.title}`, {
 				body: reminder.blurb || 'Scheduled BTracker reminder is due now.',
 				tag: `reminder-${reminder.id}`

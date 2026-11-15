@@ -1,18 +1,19 @@
 import { loadTrackerState } from '$lib/services/persistence';
 import { createInitialTrackerState, DEFAULT_WIDGETS } from '$lib/state/defaults';
-import { getLevelData, recordPeaks } from '$lib/state/gamification';
+import { getLevelData, recordPeaks, SEASON_START_ELO } from '$lib/state/gamification';
 import { rolloverWeekSnapshot } from '$lib/state/weekly';
-import { dayKeyOf, todayKey } from '$lib/state/dates';
+import { dayKeyOf, todayKey, TOMBSTONE_TTL_MS } from '$lib/state/dates';
 import { hydration, replaceTracker } from '$lib/stores/tracker';
 import { isChapterStudied } from '$lib/state/decay';
-import { isMobileDevice } from '$lib/state/themes';
 import type { TrackerState } from '$lib/types/tracker';
 
 /**
  * Merge a raw persisted state onto fresh defaults so older saves (missing newer
  * top-level slices) stay readable. Used for both local hydration and cloud pulls.
  */
-export function normalizeState(saved: Partial<TrackerState>): TrackerState {
+export function normalizeState(savedInput: Partial<TrackerState>): TrackerState {
+	// Callers pass the live store (or cloud) object; normalize without mutating their references.
+	const saved = structuredClone(savedInput) as Partial<TrackerState>;
 	const base = createInitialTrackerState();
 	let retroXp = saved.gamification?.xp ?? base.gamification!.xp;
 	let retroElo = saved.gamification?.elo ? { ...base.gamification!.elo, ...saved.gamification.elo } : { ...base.gamification!.elo };
@@ -68,7 +69,7 @@ export function normalizeState(saved: Partial<TrackerState>): TrackerState {
 		
 		// Force recalculate true Elo from scratch to wipe the previous inflation bug
 		for (const code of ['P', 'C', 'M']) {
-			retroElo[code as 'P' | 'C' | 'M'] = 300 + ((trueSolved[code as 'P' | 'C' | 'M'] || 0) * 0.3);
+			retroElo[code as 'P' | 'C' | 'M'] = SEASON_START_ELO + ((trueSolved[code as 'P' | 'C' | 'M'] || 0) * 0.3);
 		}
 		if (saved.mocks && Array.isArray(saved.mocks)) {
 			for (const test of saved.mocks) {
@@ -116,7 +117,16 @@ export function normalizeState(saved: Partial<TrackerState>): TrackerState {
 		cleanCosmetics.wallpaper = normalizeVideoWallpaperPath(cleanCosmetics.wallpaper) as any;
 	}
 
-	const delIdMap = saved.deletedIds || base.deletedIds || {};
+	const delIdMap = { ...(saved.deletedIds || base.deletedIds || {}) };
+	const tombstoneCutoff = Date.now() - TOMBSTONE_TTL_MS;
+	for (const id of Object.keys(delIdMap)) {
+		if (delIdMap[id] < tombstoneCutoff) delete delIdMap[id];
+	}
+
+	const cleanDeletedTodos = { ...(base.deletedTodos || {}), ...(saved.deletedTodos || {}) };
+	for (const id of Object.keys(cleanDeletedTodos)) {
+		if (cleanDeletedTodos[id] < tombstoneCutoff) delete cleanDeletedTodos[id];
+	}
 
 	const merged: TrackerState = {
 		...base,
@@ -168,7 +178,7 @@ export function normalizeState(saved: Partial<TrackerState>): TrackerState {
 			...base.ui,
 			...saved.ui,
 			wallpaper: cleanWallpaper,
-			devMode: false,
+			devMode: saved.ui?.devMode ?? false,
 			cosmetics: cleanCosmetics,
 			widgets: Array.isArray(saved.ui?.widgets) ? [...saved.ui.widgets] : [...base.ui.widgets]
 		},
@@ -181,19 +191,12 @@ export function normalizeState(saved: Partial<TrackerState>): TrackerState {
 			prestige: saved.gamification?.prestige,
 			peak: needsWipe ? undefined : saved.gamification?.peak
 		},
-		streakFreezes: saved.streakFreezes || base.streakFreezes || { available: 2, usedDates: [] },
-		deletedTodos: (() => {
-			const raw = { ...(base.deletedTodos || {}), ...(saved.deletedTodos || {}) };
-			const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
-			for (const id of Object.keys(raw)) {
-				if (raw[id] < cutoff) delete raw[id];
-			}
-			return raw;
-		})(),
+		streakFreezes: saved.streakFreezes || base.streakFreezes,
+		deletedIds: delIdMap,
+		deletedTodos: cleanDeletedTodos,
 		todos: (() => {
 			const raw = saved.todos || base.todos || [];
-			const delMap = saved.deletedTodos || base.deletedTodos || {};
-			return raw.filter((t) => !delMap[t.id]);
+			return raw.filter((t) => !cleanDeletedTodos[t.id]);
 		})(),
 		mistakes: (() => {
 			const raw = saved.mistakes || base.mistakes || [];
@@ -223,6 +226,7 @@ export function normalizeState(saved: Partial<TrackerState>): TrackerState {
 					if (legacy) {
 						const parsed = JSON.parse(legacy);
 						if (Array.isArray(parsed) && parsed.length) list = parsed;
+						localStorage.removeItem('btracker_starred_formulas');
 					}
 				} catch {}
 			}
@@ -235,6 +239,8 @@ export function normalizeState(saved: Partial<TrackerState>): TrackerState {
 				try {
 					const legacy = localStorage.getItem('btracker_test_day_notes') || localStorage.getItem('btracker_exam_morning_notes');
 					if (legacy) notes = legacy;
+					localStorage.removeItem('btracker_test_day_notes');
+					localStorage.removeItem('btracker_exam_morning_notes');
 				} catch {}
 			}
 			return typeof notes === 'string' ? notes : '';
@@ -247,6 +253,7 @@ export function normalizeState(saved: Partial<TrackerState>): TrackerState {
 					if (legacy) {
 						const parsed = JSON.parse(legacy);
 						if (Array.isArray(parsed) && parsed.length) list = parsed;
+						localStorage.removeItem('btracker_custom_reminders');
 					}
 				} catch {}
 			}
@@ -259,8 +266,10 @@ export function normalizeState(saved: Partial<TrackerState>): TrackerState {
 			(saved.d && Object.keys(saved.d).length > 0)
 		))
 	};
-	if (isMobileDevice() && (!merged.onboarded || !saved.ui?.dashboardLayout)) {
-		merged.ui.dashboardLayout = 'compact';
+	const VALID_LAYOUTS = new Set(['default', 'minimalist', 'focus', 'compact']);
+	const savedLayout = saved.ui?.dashboardLayout;
+	if (!savedLayout || !VALID_LAYOUTS.has(savedLayout)) {
+		merged.ui.dashboardLayout = 'default';
 	}
 	const known = new Set(merged.ui.widgets.map((w) => w.id));
 	for (const widget of DEFAULT_WIDGETS) if (!known.has(widget.id)) merged.ui.widgets.push({ ...widget });

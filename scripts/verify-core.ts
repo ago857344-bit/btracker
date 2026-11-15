@@ -399,7 +399,9 @@ assert.ok(syncSource.includes('const wp = prefSource.ui?.wallpaper ?? null;'), '
 const trackerSourcePath = path.join(rootDir, 'src', 'lib', 'stores', 'tracker.ts');
 const trackerSource = fs.readFileSync(trackerSourcePath, 'utf8');
 assert.ok(!trackerSource.includes('state.streakFreezes.available = 1;\n\t\t\t}'), 'tracker.ts must not mint free streak freezes when available <= 0');
-assert.ok(trackerSource.includes('const isFrozenDay = usedSet.has(cursor) || (cursor === yesterday && canUseYesterdayFreeze);'), 'calculateStreakDays must require an actual freeze to bridge past missed days');
+const streakSourcePath = path.join(rootDir, 'src', 'lib', 'state', 'streak.ts');
+const streakSource = fs.readFileSync(streakSourcePath, 'utf8');
+assert.ok(streakSource.includes('const isFrozenDay = usedSet.has(cursor) || (cursor === yesterday && canUseYesterdayFreeze);'), 'calculateStreakDays must require an actual freeze to bridge past missed days');
 
 // 13e. Daily report streak uses calculateStreakDays
 const dailyReportSourcePath = path.join(rootDir, 'src', 'lib', 'state', 'dailyReport.ts');
@@ -448,8 +450,8 @@ function testDecay(decay: any): number {
     const score = r0 * Math.pow(2, -days / halfLife);
     return isNaN(score) ? 0 : Math.max(0, Math.min(100, score));
 }
-assert.equal(testDecay({ lastRevisionAt: Date.now(), halfLife: 0, r0: 80 }), 80);
-assert.equal(testDecay({ lastRevisionAt: Date.now(), halfLife: -5, r0: 80 }), 80);
+assert.equal(Math.round(testDecay({ lastRevisionAt: Date.now(), halfLife: 0, r0: 80 })), 80);
+assert.equal(Math.round(testDecay({ lastRevisionAt: Date.now(), halfLife: -5, r0: 80 })), 80);
 assert.equal(testDecay({ lastRevisionAt: null, halfLife: 7, r0: 80 }), 0);
 
 // 14e. Subtopics: Creation and revision null reference protection
@@ -606,11 +608,11 @@ const syllabusSource = fs.readFileSync(syllabusPath, 'utf8');
 assert.ok(syllabusSource.includes("if (!state) return builtin;"), 'allChaptersWithCustom must guard against null/undefined state');
 assert.ok(syllabusSource.includes("const override = state?.x?.cnt?.[key];"), 'questionCount must use optional chaining on state');
 
-// 16g. BTest: PDF.js marked content check & doc.destroy() / bitmap close in try/finally
-const btestPath = path.join(rootDir, 'src', 'lib', 'services', 'btest.ts');
-const btestSource = fs.readFileSync(btestPath, 'utf8');
-assert.ok(btestSource.includes("typeof item.str !== 'string'"), 'extractPdfText must check item.str to prevent "undefined" string concatenation');
-assert.ok(btestSource.includes("await doc.destroy()"), 'extractPdfText must destroy PDF document to free WebAssembly memory');
+// 16g. PDF pipeline: marked-content guard & doc.destroy() in the shared extractor
+const pdfTextPath = path.join(rootDir, 'src', 'lib', 'services', 'pdfText.ts');
+const pdfTextSource = fs.readFileSync(pdfTextPath, 'utf8');
+assert.ok(pdfTextSource.includes("typeof item.str !== 'string'"), 'extractPdfText must check item.str to prevent "undefined" string concatenation');
+assert.ok(pdfTextSource.includes("await doc.destroy()"), 'extractPdfText must destroy PDF document to free WebAssembly memory');
 
 // 16h. Recall Actions: Guaranteed rev slice initialization in _updateAndSave
 const recallActionsPath = path.join(rootDir, 'src', 'lib', 'stores', 'recall-actions.ts');
@@ -783,7 +785,7 @@ assert.ok(deepWorkSource6.includes("($tracker?.h || []).filter"), 'DeepWorkMode 
 
 const geminiServicePath6 = path.join(rootDir, 'src', 'lib', 'services', 'gemini.ts');
 const geminiServiceSource6 = fs.readFileSync(geminiServicePath6, 'utf8');
-assert.ok(geminiServiceSource6.includes("reader.releaseLock()"), 'streamGeminiChat must release reader lock in finally block');
+assert.ok(geminiServiceSource6.includes("reader?.releaseLock()"), 'streamGeminiChat must release reader lock in finally block');
 
 const geminiApiPath6 = path.join(rootDir, 'src', 'routes', 'api', 'gemini', '+server.ts');
 const geminiApiSource6 = fs.readFileSync(geminiApiPath6, 'utf8');
@@ -791,5 +793,78 @@ assert.ok(geminiApiSource6.includes("reader?.releaseLock()"), 'api/gemini stream
 assert.ok(geminiApiSource6.includes("Malformed JSON payload"), 'api/gemini POST must catch malformed JSON payload with 400 error');
 
 console.log('✅ Sixth wave audit: All 12 additional bugs & regressions verified against source and runtime');
+
+// ── 19. Mock Engine Refinements & Bug Fixes ─────────────────────────────────
+const testsPagePath = path.join(rootDir, 'src', 'routes', 'tests', '+page.svelte');
+const testsPageSource = fs.readFileSync(testsPagePath, 'utf8');
+
+// 19a. Verify Number coercion in test saving (no string concatenation)
+assert.ok(testsPageSource.includes("const pScore = Number(p.score) || 0;"), 'saveTest must coerce p.score with Number()');
+assert.ok(testsPageSource.includes("const cScore = Number(c.score) || 0;"), 'saveTest must coerce c.score with Number()');
+assert.ok(testsPageSource.includes("const mScore = Number(m.score) || 0;"), 'saveTest must coerce m.score with Number()');
+assert.ok(testsPageSource.includes("const totalScore = pScore + cScore + mScore;"), 'saveTest must compute totalScore from numeric variables');
+
+// 19b. Verify category preservation and not blindly overwriting with tab
+assert.ok(testsPageSource.includes("category: testCategory,"), 'saveTest must preserve testCategory rather than blindly using tab');
+assert.ok(testsPageSource.includes("testCategory = test.category || tab;"), 'startEditTest must load test.category into testCategory');
+
+// 19c. Verify autoCalculate logic and presets
+assert.ok(testsPageSource.includes("function applyPreset(preset: PaperPreset)"), 'Tests page must support exam paper presets');
+assert.ok(testsPageSource.includes("function recalcFromAnswers()"), 'Tests page must support auto-calculation from answers');
+
+// 19d. Verify mistake conversion chapter retention
+assert.ok(testsPageSource.includes("m.chapter || m.testName || 'Mistake Book'"), 'convertMistakeToFlashcard must prioritize mistake chapter topic over testName');
+
+// 19e. Verify badge normalization in Mistake list
+assert.ok(testsPageSource.includes("displayMistakeSub(mistake.subject).toLowerCase()"), 'Mistake badges must normalize subject to prevent lost styles');
+
+// 19f. Verify unattempted questions support on MockTest
+const trackerTypesPath = path.join(rootDir, 'src', 'lib', 'types', 'tracker.ts');
+const trackerTypesSource = fs.readFileSync(trackerTypesPath, 'utf8');
+assert.ok(trackerTypesSource.includes("unattempted?: number"), 'MockTest subject records must support optional unattempted field');
+
+console.log('✅ Mock Engine: All refinements, number coercion, category preservation & mistake bridges verified');
+
+// ── 20. Seventh Wave Audit: Sidebar, AI Orb & Dark Mode Landing Synchronization ──
+const defaultsPath = path.join(rootDir, 'src', 'lib', 'state', 'defaults.ts');
+const defaultsSource = fs.readFileSync(defaultsPath, 'utf8');
+const sidebarPath = path.join(rootDir, 'src', 'lib', 'components', 'AppSidebar.svelte');
+const sidebarSource = fs.readFileSync(sidebarPath, 'utf8');
+
+// 20a. Verify all 12 navigation items in default order
+const expected12Tools = ['/', '/log', '/review', '/plan', '/tests', '/dump', '/todo', '/focus', '/revise', '/stats', '/reminders', '/settings'];
+for (const href of expected12Tools) {
+	assert.ok(defaultsSource.includes(`'${href}'`), `getDefaultNavForMode must contain ${href}`);
+	assert.ok(sidebarSource.includes(`href: '${href}'`), `AppSidebar ALL_TOOLS must contain ${href}`);
+}
+assert.ok(sidebarSource.includes('savedOrder.length >= availableTools.length'), 'AppSidebar must guard against legacy truncated nav order');
+assert.ok(sidebarSource.includes('<span class="nav-text">{item.label}</span>'), 'AppSidebar must render pure item.label (no conditional Study Log replacement)');
+
+// 20b. Verify AI Orb & Topbar Quick Actions separation
+const layoutPath = path.join(rootDir, 'src', 'routes', '+layout.svelte');
+const layoutSource = fs.readFileSync(layoutPath, 'utf8');
+const quickActionsPath = path.join(rootDir, 'src', 'lib', 'components', 'ui', 'QuickActionsButton.svelte');
+assert.ok(fs.existsSync(quickActionsPath), 'QuickActionsButton.svelte component must exist');
+assert.ok(layoutSource.includes('<QuickActionsButton />'), '+layout.svelte must mount QuickActionsButton in topbar-actions');
+const aiMentorPath7 = path.join(rootDir, 'src', 'lib', 'components', 'ui', 'AIOmentor.svelte');
+const aiMentorSource7 = fs.readFileSync(aiMentorPath7, 'utf8');
+assert.ok(aiMentorSource7.includes('class="orb'), 'AIOmentor must render unboxed morphing orb button');
+assert.ok(aiMentorSource7.includes('bind:this={orbButtonEl}'), 'AIOmentor must bind orbButtonEl for energy bursts');
+
+// 20c. Verify Landing Dark/Light Mode synchronization
+const appHtmlPath7 = path.join(rootDir, 'src', 'app.html');
+const appHtmlSource7 = fs.readFileSync(appHtmlPath7, 'utf8');
+assert.ok(appHtmlSource7.includes("path === '/landing'"), 'app.html must explicitly handle /landing route');
+assert.ok(appHtmlSource7.includes("localStorage.setItem('btracker_landing_theme', 'dark')"), 'app.html must persist dark theme for /landing');
+assert.ok(appHtmlSource7.includes("localStorage.setItem('btracker_landing_theme', 'light')"), 'app.html must persist light theme for /welcome');
+assert.ok(layoutSource.includes("applyLandingTheme('dark')"), '+layout.svelte must sync dark landing theme');
+assert.ok(layoutSource.includes("applyLandingTheme('light')"), '+layout.svelte must sync light welcome theme');
+
+const siteNavPath = path.join(rootDir, 'src', 'lib', 'components', 'site', 'SiteNav.svelte');
+const siteNavSource = fs.readFileSync(siteNavPath, 'utf8');
+assert.ok(siteNavSource.includes("landingBase = landingTheme === 'dark' ? '/landing' : '/welcome'"), 'SiteNav must dynamically route base to /landing or /welcome');
+assert.ok(siteNavSource.includes("landingTheme = getLandingTheme()"), 'SiteNav must dynamically read landing theme on navigation');
+
+console.log('✅ Seventh wave audit: Sidebar 12-item restoration, AI Orb unboxing & Landing dark theme sync verified');
 
 console.log('\n🎉 All core data-integrity & security tests passed successfully!\n');

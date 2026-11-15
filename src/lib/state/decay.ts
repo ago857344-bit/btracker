@@ -1,5 +1,5 @@
-import type { DecayMetrics, ConfidenceRating, ChapterPriority } from '$lib/types/tracker';
-import { dayKeyOf } from './dates';
+import type { DecayMetrics, ConfidenceRating, ChapterPriority, FsrsGrade } from '$lib/types/tracker';
+import { addDaysKey, dayKeyOf } from './dates';
 
 /**
  * Constants for memory decay calculations
@@ -29,6 +29,128 @@ export const DECAY_CONSTANTS = {
 	}
 } as const;
 
+/* ------------------------------------------------------------------ *
+ * FSRS-4.5 — Free Spaced Repetition Scheduler
+ * Retrievability: R(t, S) = (1 + factor · t / S)^(-decay)
+ * Stability grows on success and collapses on an Again rating.
+ * ------------------------------------------------------------------ */
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** Default FSRS-4.5 parameters (w0 … w16). */
+export const FSRS_WEIGHTS: readonly number[] = [
+	0.4072, 1.1829, 3.1262, 15.4722, 7.2102,
+	0.5316, 1.0651, 0.0234, 1.616, 0.1544,
+	1.0824, 1.9813, 0.0953, 0.2975, 2.2042,
+	0.2407, 2.9466
+];
+
+export const FSRS_PARAMS = {
+	factor: 19 / 81,
+	decay: -0.5,
+	targetRetention: 0.85,
+	minStability: 0.1,
+	maxStability: 36500,
+	minDifficulty: 1,
+	maxDifficulty: 10
+} as const;
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+export function gradeFromConfidence(confidence: ConfidenceRating): FsrsGrade {
+	return confidence === 'again' ? 1 : confidence === 'hard' ? 2 : confidence === 'easy' ? 4 : 3;
+}
+
+export function confidenceFromGrade(grade: FsrsGrade): ConfidenceRating {
+	return grade === 1 ? 'again' : grade === 2 ? 'hard' : grade === 4 ? 'easy' : 'good';
+}
+
+/** R(t, S) — probability of recall after t days with stability S. */
+export function calculateFsrsRetrievability(elapsedDays: number, stability: number): number {
+	if (!Number.isFinite(stability) || stability <= 0) return 0;
+	const time = Math.max(0, elapsedDays);
+	const res = Math.pow(1 + FSRS_PARAMS.factor * (time / stability), FSRS_PARAMS.decay);
+	return Number.isFinite(res) ? clamp(res, 0, 1) : 0;
+}
+
+/** First-exposure stability S0 for a 1–4 grade. */
+export function initialStabilityForGrade(grade: FsrsGrade): number {
+	return FSRS_WEIGHTS[grade - 1] ?? FSRS_WEIGHTS[2];
+}
+
+/** First-exposure difficulty D0 for a 1–4 grade. */
+export function initialDifficultyForGrade(grade: FsrsGrade): number {
+	return clamp(
+		FSRS_WEIGHTS[4] - Math.exp(FSRS_WEIGHTS[5] * (grade - 1)) + 1,
+		FSRS_PARAMS.minDifficulty,
+		FSRS_PARAMS.maxDifficulty
+	);
+}
+
+/** S' after a successful recall (Hard / Good / Easy). */
+export function nextStabilityOnSuccess(
+	stability: number,
+	difficulty: number,
+	retrievability: number,
+	_grade: FsrsGrade = 3
+): number {
+	const s = Math.max(FSRS_PARAMS.minStability, stability);
+	const growth =
+		Math.exp(FSRS_WEIGHTS[8]) *
+		(11 - difficulty) *
+		Math.pow(s, -FSRS_WEIGHTS[9]) *
+		(Math.exp((1 - retrievability) * FSRS_WEIGHTS[10]) - 1);
+	return clamp(s * (1 + growth), FSRS_PARAMS.minStability, FSRS_PARAMS.maxStability);
+}
+
+/** S' after a lapse (Again). */
+export function nextStabilityOnFailure(
+	stability: number,
+	difficulty: number,
+	retrievability: number
+): number {
+	const s = Math.max(FSRS_PARAMS.minStability, stability);
+	const d = clamp(difficulty, FSRS_PARAMS.minDifficulty, FSRS_PARAMS.maxDifficulty);
+	const next =
+		FSRS_WEIGHTS[11] *
+		Math.pow(d, -FSRS_WEIGHTS[12]) *
+		(Math.pow(s + 1, FSRS_WEIGHTS[13]) - 1) *
+		Math.exp((1 - retrievability) * FSRS_WEIGHTS[14]);
+	return clamp(next, FSRS_PARAMS.minStability, FSRS_PARAMS.maxStability);
+}
+
+/** D' — difficulty drifts down for Easy grades and up for Again. */
+export function nextDifficulty(difficulty: number, grade: FsrsGrade): number {
+	const d = clamp(difficulty, FSRS_PARAMS.minDifficulty, FSRS_PARAMS.maxDifficulty);
+	return clamp(d - FSRS_WEIGHTS[6] * (grade - 3), FSRS_PARAMS.minDifficulty, FSRS_PARAMS.maxDifficulty);
+}
+
+/** Converts the legacy exponential half-life into an equivalent FSRS stability. */
+export function stabilityFromHalfLife(halfLife: number): number {
+	const hl = Math.max(0.1, halfLife || DECAY_CONSTANTS.DEFAULT_HALF_LIFE);
+	const ratio = (Math.pow(2, 1 / Math.abs(FSRS_PARAMS.decay)) - 1) / FSRS_PARAMS.factor;
+	return Math.max(FSRS_PARAMS.minStability, hl / ratio);
+}
+
+/** Converts FSRS stability back into the half-life used by the 0–100 score UI. */
+export function halfLifeFromStability(stability: number): number {
+	const s = Math.max(FSRS_PARAMS.minStability, stability);
+	const ratio = (Math.pow(2, 1 / Math.abs(FSRS_PARAMS.decay)) - 1) / FSRS_PARAMS.factor;
+	return s * ratio;
+}
+
+/** Days until retrievability decays to the target threshold (default 85%). */
+export function intervalDaysForRetention(
+	stability: number,
+	targetRetention: number = FSRS_PARAMS.targetRetention
+): number {
+	const s = Math.max(FSRS_PARAMS.minStability, stability);
+	const target = clamp(targetRetention, 0.1, 0.99);
+	const days = (s / FSRS_PARAMS.factor) * (Math.pow(target, 1 / FSRS_PARAMS.decay) - 1);
+	if (!Number.isFinite(days)) return 1;
+	return clamp(Math.round(days), 1, 3650);
+}
+
 /**
  * Calculate current decayed memory score using exponential decay formula:
  * r(t) = r0 * 2^(-t/τ)
@@ -52,39 +174,74 @@ export function calculateCurrentScore(decay: DecayMetrics): number {
 }
 
 /**
- * Update decay metrics after a revision based on confidence rating
+ * Update decay metrics after a revision based on confidence rating and an
+ * optional FSRS grade (1 Again · 2 Hard · 3 Good · 4 Easy, defaulting to Good).
  *
  * @param currentDecay - Current decay metrics
- * @param confidence - Self-evaluation rating
- * @returns Updated decay metrics
+ * @param confidence - Self-evaluation rating (kept for the 0–100 score UI)
+ * @param grade - FSRS rating; derived from `confidence` when omitted
+ * @returns Updated decay metrics, including FSRS stability and the next due date
  */
 export function updateDecayAfterRevision(
 	currentDecay: DecayMetrics,
-	confidence: ConfidenceRating
+	confidence: ConfidenceRating,
+	grade: FsrsGrade = gradeFromConfidence(confidence)
 ): DecayMetrics {
 	const now = Date.now();
 	const today = dayKeyOf(new Date(now));
 
-	// Get multipliers based on confidence
-	const halfLifeMultiplier = DECAY_CONSTANTS.HALF_LIFE_MULTIPLIERS[confidence];
 	const initialScore = DECAY_CONSTANTS.INITIAL_SCORE_MULTIPLIERS[confidence];
+	const legacyHalfLife = currentDecay?.halfLife || DECAY_CONSTANTS.DEFAULT_HALF_LIFE;
+	const hasFsrsState = Boolean(currentDecay?.stability && currentDecay.stability > 0);
 
-	// Calculate new half-life (τ)
-	const newHalfLife = Math.max(1, (currentDecay?.halfLife || DECAY_CONSTANTS.DEFAULT_HALF_LIFE) * halfLifeMultiplier);
+	let stability: number;
+	let difficulty: number;
+
+	if (!hasFsrsState) {
+		// First FSRS review: seed from the grade, but never shrink below the
+		// stability implied by the legacy half-life the chapter already earned.
+		stability = Math.max(initialStabilityForGrade(grade), stabilityFromHalfLife(legacyHalfLife));
+		difficulty = initialDifficultyForGrade(grade);
+	} else {
+		const currentStability = currentDecay.stability as number;
+		const currentDifficulty = clamp(
+			currentDecay.difficulty ?? initialDifficultyForGrade(grade),
+			FSRS_PARAMS.minDifficulty,
+			FSRS_PARAMS.maxDifficulty
+		);
+		const elapsedDays = currentDecay.lastRevisionAt
+			? Math.max(0, (now - currentDecay.lastRevisionAt) / MS_PER_DAY)
+			: 0;
+		const retrievability = currentDecay.lastRevisionAt
+			? calculateFsrsRetrievability(elapsedDays, currentStability)
+			: 1;
+
+		stability = grade === 1
+			? nextStabilityOnFailure(currentStability, currentDifficulty, retrievability)
+			: nextStabilityOnSuccess(currentStability, currentDifficulty, retrievability, grade);
+		difficulty = nextDifficulty(currentDifficulty, grade);
+	}
+
+	const intervalDays = intervalDaysForRetention(stability);
 
 	// Update history for sparkline visualization
 	const newHistory = [...(currentDecay?.history || []), { date: today, score: currentDecay?.currentScore ?? initialScore }];
 	// Keep only last 30 data points for sparkline
-	if (newHistory.length > 30) {
+	while (newHistory.length > 30) {
 		newHistory.shift();
 	}
 
 	return {
 		r0: initialScore,
-		halfLife: newHalfLife,
+		halfLife: Math.max(1, halfLifeFromStability(stability)),
 		currentScore: initialScore, // Reset to initial score immediately after revision
 		lastRevisionAt: now,
-		history: newHistory
+		history: newHistory,
+		stability,
+		difficulty,
+		lastGrade: grade,
+		nextDueDate: addDaysKey(today, intervalDays),
+		nextReviewInDays: intervalDays
 	};
 }
 
@@ -132,7 +289,9 @@ export function calculateHealthStatus(score: number): 'fresh' | 'fading' | 'crit
  * @returns Priority score (higher = more urgent)
  */
 export function calculatePriorityScore(weightage: 1 | 2 | 3, currentScore: number): number {
-	return weightage * (DECAY_CONSTANTS.MAX_SCORE - currentScore);
+	const score = Number.isFinite(currentScore) ? clamp(currentScore, 0, DECAY_CONSTANTS.MAX_SCORE) : 0;
+	const w = clamp(weightage || 1, 1, 3) as 1 | 2 | 3;
+	return w * (DECAY_CONSTANTS.MAX_SCORE - score);
 }
 
 /**

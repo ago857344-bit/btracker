@@ -4,7 +4,7 @@ export interface FeynmanTurn {
 	role: 'user' | 'duck';
 	text: string;
 	html?: string;
-	mood?: 'curious' | 'thinking' | 'skeptical' | 'enlightened' | 'mastered';
+	mood?: 'curious' | 'skeptical' | 'enlightened';
 	timestamp: number;
 }
 
@@ -51,7 +51,7 @@ export async function askFeynmanDuck(
 	academicConstraintPrompt: string = ''
 ): Promise<{ text: string; mood: 'curious' | 'skeptical' | 'enlightened' }> {
 	const systemInstruction = buildDuckSystemPrompt(subject, chapter, concept, academicConstraintPrompt);
-	const rawReply = await askGeminiChat(history, systemInstruction, false, true);
+	const rawReply = await askGeminiChat(history, systemInstruction, false);
 
 	// Extract mood tag if present
 	const moodMatch = rawReply.match(/\[MOOD:\s*(curious|skeptical|enlightened)\]/i);
@@ -108,11 +108,11 @@ Do not use markdown fences. Output ONLY the JSON string.`;
 		const raw = await askGeminiChat(
 			[{ role: 'user', parts: [{ text: prompt }] }],
 			sys,
-			true,
 			true
 		);
-		const clean = raw.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-		const parsed = JSON.parse(clean);
+		const match = raw.match(/\{[\s\S]*\}/);
+		if (!match) throw new Error('No JSON object found in evaluator response');
+		const parsed = JSON.parse(match[0]);
 		return {
 			score: Number(parsed.score) || 3.5,
 			ratingLabel: String(parsed.ratingLabel || 'Solid Intuition'),
@@ -125,16 +125,7 @@ Do not use markdown fences. Output ONLY the JSON string.`;
 			}
 		};
 	} catch (e) {
-		return {
-			score: 4.0,
-			ratingLabel: 'Promising Understanding',
-			nailed: ['Engaged in active explanation', 'Covered the foundational idea'],
-			blindSpots: ['Pay extra attention to boundary conditions and unstated assumptions'],
-			goldenTakeaway: `${concept}: Always verify if formulas apply under the given physical constraints.`,
-			suggestedFlashcard: {
-				front: `Conceptual Trap: ${concept}`,
-				back: `Review first principles and edge cases for ${concept}.`
-			}
-		};
+		// Never fabricate a grade when the evaluator call fails; the modal surfaces this for a retry.
+		throw e instanceof Error ? e : new Error('Feynman evaluation failed.');
 	}
 }

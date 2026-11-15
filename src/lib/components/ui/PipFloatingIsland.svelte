@@ -210,7 +210,7 @@
 					{/if}
 				</div>
 
-				<div class="pip-info" on:click={toggleExpand} role="button" tabindex="0" on:keydown={(e) => e.key === 'Enter' && toggleExpand()}>
+				<div class="pip-info" on:click={toggleExpand} role="button" tabindex="0" on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleExpand(); } }}>
 					<span class="pip-clock">{$globalTimer.dialTime || '25:00'}</span>
 					{#if $globalTimer.subject}
 						<span class="pip-sub-badge" style="color: {subColor}; border-color: {subColor};">

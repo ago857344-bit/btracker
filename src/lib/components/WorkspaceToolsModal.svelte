@@ -5,6 +5,7 @@
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import { tracker, togglePinnedNavTool, resetPinnedNavToDefault, celebration } from '$lib/stores/tracker';
 	import { getDefaultNavForMode } from '$lib/state/defaults';
+	import { haptic } from '$lib/utils/feedback';
 
 	export let open = false;
 
@@ -127,9 +128,7 @@
 	function handleTogglePin(href: string, label: string) {
 		togglePinnedNavTool(href);
 		const willBePinned = !pinnedHrefs.has(href);
-		if (navigator.vibrate) {
-			try { navigator.vibrate(10); } catch {}
-		}
+		haptic(10);
 		celebration.set(willBePinned ? `📌 Pinned "${label}" to sidebar` : `Unpinned "${label}" from sidebar`);
 	}
 
@@ -190,7 +189,7 @@
 					{@const isPinned = pinnedHrefs.has(tool.href)}
 					{@const isCore = tool.href === '/'}
 					<div class="tool-card" class:pinned={isPinned}>
-						<div class="tool-info" on:click={() => handleNavigate(tool.href)} role="button" tabindex="0" on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && handleNavigate(tool.href)}>
+						<div class="tool-info" on:click={() => handleNavigate(tool.href)} role="button" tabindex="0" on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleNavigate(tool.href); } }}>
 							<span class="tool-icon-wrap" class:pinned-icon={isPinned}>
 								<NavIcon name={tool.icon} size={20} />
 							</span>

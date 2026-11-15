@@ -1,5 +1,6 @@
-import { derived, get } from 'svelte/store';
-import { tracker } from './tracker';
+import { derived, get, readable } from 'svelte/store';
+import { tracker } from '$lib/stores/tracker';
+import { createInitialTrackerState } from '$lib/state/defaults';
 import type { ChapterPriority, ChapterRecallData } from '$lib/types/tracker';
 import {
 	calculateChapterPriority,
@@ -12,15 +13,17 @@ import {
 import { getSubtopicsSorted, getStaleSubtopics } from '$lib/state/subtopics';
 import { todayKey, addDaysKey } from '$lib/state/dates';
 
+const safeTracker = tracker ?? readable(createInitialTrackerState());
+
 /**
  * Derived store: All chapter recall data
  */
-export const chaptersRecallData = derived(tracker, ($tracker) => $tracker?.rev?.chapters || {});
+export const chaptersRecallData = derived(safeTracker, ($tracker) => $tracker?.rev?.chapters || {});
 
 /**
  * Derived store: Chapters sorted by priority (highest priority first)
  */
-export const chaptersByPriority = derived(tracker, ($tracker) => {
+export const chaptersByPriority = derived(safeTracker, ($tracker) => {
 	const chapters = Object.values($tracker?.rev?.chapters || {});
 	const priorities = chapters
 		.filter((ch) => isChapterStudied($tracker, ch.chapterKey))
@@ -34,7 +37,7 @@ export const chaptersByPriority = derived(tracker, ($tracker) => {
  * Derived store: Chapters due today (score below fading threshold OR scheduled due date reached)
  * Excludes unstudied / phantom chapters.
  */
-export const chaptersDueToday = derived(tracker, ($tracker) => {
+export const chaptersDueToday = derived(safeTracker, ($tracker) => {
 	const today = todayKey();
 	const chapters = Object.values($tracker?.rev?.chapters || {});
 	return chapters
@@ -52,7 +55,7 @@ export const chaptersDueToday = derived(tracker, ($tracker) => {
  * Derived store: Chapters in critical state (score below critical threshold OR overdue scheduled date)
  * Excludes unstudied / phantom chapters.
  */
-export const criticalChapters = derived(tracker, ($tracker) => {
+export const criticalChapters = derived(safeTracker, ($tracker) => {
 	const today = todayKey();
 	const chapters = Object.values($tracker?.rev?.chapters || {});
 	return chapters
@@ -85,7 +88,7 @@ export interface RevisionReminderItem {
  * Accurately schedules upcoming reviews for chapters studied via Focus / Pomodoro,
  * and strictly omits unstudied chapters.
  */
-export const allRevisionReminders = derived(tracker, ($tracker) => {
+export const allRevisionReminders = derived(safeTracker, ($tracker) => {
 	const today = todayKey();
 	const weekEnd = addDaysKey(today, 6);
 	const itemsMap = new Map<string, RevisionReminderItem>();
@@ -182,7 +185,7 @@ export const allRevisionReminders = derived(tracker, ($tracker) => {
  * @returns Derived store with chapter data or undefined
  */
 export function getChapterRecallData(chapterKey: string) {
-	return derived(tracker, ($tracker) => $tracker?.rev?.chapters?.[chapterKey]);
+	return derived(safeTracker, ($tracker) => $tracker?.rev?.chapters?.[chapterKey]);
 }
 
 /**
@@ -192,7 +195,7 @@ export function getChapterRecallData(chapterKey: string) {
  * @returns Derived store with chapter priority or undefined
  */
 export function getChapterPriority(chapterKey: string) {
-	return derived(tracker, ($tracker) => {
+	return derived(safeTracker, ($tracker) => {
 		const chapter = $tracker?.rev?.chapters?.[chapterKey];
 		if (!chapter) return undefined;
 		return calculateChapterPriority(chapter.chapterKey, chapter.weightage, chapter.decay);
@@ -206,7 +209,7 @@ export function getChapterPriority(chapterKey: string) {
  * @returns Derived store with sorted subtopics
  */
 export function getChapterSubtopics(chapterKey: string) {
-	return derived(tracker, ($tracker) => {
+	return derived(safeTracker, ($tracker) => {
 		const chapter = $tracker?.rev?.chapters?.[chapterKey];
 		if (!chapter) return [];
 		return getSubtopicsSorted(chapter);
@@ -221,7 +224,7 @@ export function getChapterSubtopics(chapterKey: string) {
  * @returns Derived store with stale subtopics
  */
 export function getChapterStaleSubtopics(chapterKey: string, daysThreshold: number = 7) {
-	return derived(tracker, ($tracker) => {
+	return derived(safeTracker, ($tracker) => {
 		const chapter = $tracker?.rev?.chapters?.[chapterKey];
 		if (!chapter) return [];
 		return getStaleSubtopics(chapter, daysThreshold);
@@ -231,7 +234,7 @@ export function getChapterStaleSubtopics(chapterKey: string, daysThreshold: numb
 /**
  * Derived store: Daily heatmap data for the last 90 days
  */
-export const heatmapData = derived(tracker, ($tracker) => {
+export const heatmapData = derived(safeTracker, ($tracker) => {
 	const today = todayKey();
 	const heatmap: Record<string, { revisedCount: number; totalTimeMinutes: number }> = {};
 
@@ -246,7 +249,7 @@ export const heatmapData = derived(tracker, ($tracker) => {
 /**
  * Derived store: Today's revision statistics
  */
-export const todayRevisionStats = derived(tracker, ($tracker) => {
+export const todayRevisionStats = derived(safeTracker, ($tracker) => {
 	const today = todayKey();
 	const todayData = $tracker?.rev?.dailyHeatmap?.[today];
 
@@ -259,7 +262,7 @@ export const todayRevisionStats = derived(tracker, ($tracker) => {
 /**
  * Derived store: Active focus sessions (currently running)
  */
-export const activeFocusSessions = derived(tracker, ($tracker) => {
+export const activeFocusSessions = derived(safeTracker, ($tracker) => {
 	return ($tracker?.rev?.focusSessions || []).filter((session) => session.isRunning);
 });
 
@@ -270,7 +273,7 @@ export const activeFocusSessions = derived(tracker, ($tracker) => {
  * @returns Health status ('fresh', 'fading', 'critical')
  */
 export function getChapterHealth(chapterKey: string) {
-	return derived(tracker, ($tracker) => {
+	return derived(safeTracker, ($tracker) => {
 		const chapter = $tracker?.rev?.chapters?.[chapterKey];
 		if (!chapter) return 'critical';
 		const score = calculateCurrentScore(chapter.decay);
@@ -285,7 +288,7 @@ export function getChapterHealth(chapterKey: string) {
  * @returns Current decayed score (0-100)
  */
 export function getChapterScore(chapterKey: string) {
-	return derived(tracker, ($tracker) => {
+	return derived(safeTracker, ($tracker) => {
 		const chapter = $tracker?.rev?.chapters?.[chapterKey];
 		if (!chapter) return 0;
 		return calculateCurrentScore(chapter.decay);
@@ -299,7 +302,7 @@ export function getChapterScore(chapterKey: string) {
  * @returns Days until critical, or Infinity if never
  */
 export function getDaysUntilCritical(chapterKey: string) {
-	return derived(tracker, ($tracker) => {
+	return derived(safeTracker, ($tracker) => {
 		const chapter = $tracker?.rev?.chapters?.[chapterKey];
 		if (!chapter) return 0;
 		return daysUntilThreshold(chapter.decay);
@@ -313,7 +316,7 @@ export function getDaysUntilCritical(chapterKey: string) {
  * @returns Array of chapter recall data for the subject
  */
 export function getSubjectChapters(subjectCode: string) {
-	return derived(tracker, ($tracker) => {
+	return derived(safeTracker, ($tracker) => {
 		return Object.values($tracker?.rev?.chapters || {}).filter((ch) =>
 			ch.chapterKey.startsWith(`${subjectCode}-`)
 		);
@@ -323,14 +326,14 @@ export function getSubjectChapters(subjectCode: string) {
 /**
  * Get total number of chapters tracked
  */
-export const totalChaptersTracked = derived(tracker, ($tracker) => {
+export const totalChaptersTracked = derived(safeTracker, ($tracker) => {
 	return Object.keys($tracker?.rev?.chapters || {}).length;
 });
 
 /**
  * Get number of chapters in each health status
  */
-export const healthStatusCounts = derived(tracker, ($tracker) => {
+export const healthStatusCounts = derived(safeTracker, ($tracker) => {
 	const counts = { fresh: 0, fading: 0, critical: 0 };
 
 	Object.values($tracker?.rev?.chapters || {}).forEach((ch) => {
@@ -345,7 +348,7 @@ export const healthStatusCounts = derived(tracker, ($tracker) => {
 /**
  * Get average memory score across all chapters
  */
-export const averageMemoryScore = derived(tracker, ($tracker) => {
+export const averageMemoryScore = derived(safeTracker, ($tracker) => {
 	const chapters = Object.values($tracker?.rev?.chapters || {});
 	if (chapters.length === 0) return 0;
 
@@ -360,7 +363,7 @@ export const averageMemoryScore = derived(tracker, ($tracker) => {
  * @returns Chapter recall data or undefined
  */
 export function getChapterRecallDataSync(chapterKey: string): ChapterRecallData | undefined {
-	const $tracker = get(tracker);
+	const $tracker = get(safeTracker);
 	return $tracker?.rev?.chapters?.[chapterKey];
 }
 
@@ -370,6 +373,6 @@ export function getChapterRecallDataSync(chapterKey: string): ChapterRecallData 
  * @returns All chapter recall data
  */
 export function getAllChaptersRecallDataSync(): Record<string, ChapterRecallData> {
-	const $tracker = get(tracker);
+	const $tracker = get(safeTracker);
 	return $tracker?.rev?.chapters || {};
 }

@@ -750,7 +750,7 @@
 		gap: 0.25rem;
 		padding: 0.25rem 0.55rem;
 		border-radius: 7px;
-		background: color-mix(in srgb, var(--surface) 60%, transparent);
+		background: color-mix(in srgb, var(--surface-panel) 60%, transparent);
 		color: var(--text-primary);
 		border: 1px solid var(--border-subtle);
 		font-size: 0.64rem;

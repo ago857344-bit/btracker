@@ -37,6 +37,11 @@ export interface ActiveTimerSession {
 
 const STORAGE_KEY = 'btracker_active_timer_session';
 
+const isTauriRuntime = () => browser && '__TAURI_INTERNALS__' in window;
+// The floating HUD is a second webview mirroring the main window; it must never
+// tick, persist, or log on its own or it would fork the session.
+const isHudWindow = browser && new URLSearchParams(window.location.search).get('view') === 'compact-hud';
+
 function createDefaultSession(): ActiveTimerSession {
 	const focusLen = 25;
 	return {
@@ -66,7 +71,10 @@ function createDefaultSession(): ActiveTimerSession {
 }
 
 function computeDerived(s: ActiveTimerSession): ActiveTimerSession {
-	s.activeLen = s.tab === 'focus' ? s.focusLen : s.tab === 'short' ? s.shortLen : s.longLen;
+	const baseLen = s.tab === 'focus' ? s.focusLen : s.tab === 'short' ? s.shortLen : s.longLen;
+	// +5m can push a countdown past its configured length; keep activeLen in
+	// sync with the extended session so ring progress and resets stay accurate.
+	s.activeLen = s.tab === 'stopwatch' ? baseLen : Math.max(baseLen, Math.ceil(s.remaining / 60));
 	s.ringProgress = s.tab === 'stopwatch'
 		? (s.elapsed % 3600) / 3600
 		: s.activeLen * 60 > 0 ? Math.max(0, Math.min(1, 1 - s.remaining / (s.activeLen * 60))) : 0;
@@ -138,7 +146,7 @@ setRolloverBlockProbe(() => {
 });
 
 function saveSession(s: ActiveTimerSession) {
-	if (!browser) return;
+	if (!browser || isHudWindow) return;
 	try {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify({
 			running: s.running,
@@ -163,8 +171,39 @@ function saveSession(s: ActiveTimerSession) {
 
 let tickTimer: ReturnType<typeof setInterval> | undefined;
 
+type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+let invokeTauri: TauriInvoke | null = null;
+let lastTraySignature: string | null = null;
+
+function trayTitle(s: ActiveTimerSession): string {
+	const subject = s.subject ? ` · ${s.subject}` : '';
+	if (s.tab === 'stopwatch') {
+		return s.elapsed > 0 ? `⏱ ${s.dialTime}${subject}` : '';
+	}
+	// Idle at the top of a fresh interval — clear the menu bar text.
+	if (!s.running && s.remaining >= s.activeLen * 60) return '';
+	return `⏱ ${s.dialTime}${subject}`;
+}
+
+async function pushTrayStatus(s: ActiveTimerSession) {
+	if (!isTauriRuntime() || isHudWindow) return;
+	const title = trayTitle(s);
+	const signature = `${title}|${s.running}`;
+	if (signature === lastTraySignature) return;
+	lastTraySignature = signature;
+	try {
+		if (!invokeTauri) {
+			const core = await import('@tauri-apps/api/core');
+			invokeTauri = core.invoke as TauriInvoke;
+		}
+		await invokeTauri('update_tray_status', { title, isRunning: s.running });
+	} catch {
+		lastTraySignature = null;
+	}
+}
+
 function startTicking() {
-	if (!browser) return;
+	if (!browser || isHudWindow) return;
 	if (tickTimer) clearInterval(tickTimer);
 	tickTimer = setInterval(tick, 250);
 }
@@ -199,6 +238,7 @@ function logSession(minutes: number, activity: string, s: ActiveTimerSession) {
 }
 
 function onCountdownComplete() {
+	if (isHudWindow) return;
 	stopTicking();
 	timerSession.update((s) => {
 		s.running = false;
@@ -255,6 +295,7 @@ function onCountdownComplete() {
 }
 
 function tick() {
+	if (isHudWindow) return;
 	const nowMs = Date.now();
 	timerSession.update((s) => {
 		if (!s.running) return s;
@@ -285,12 +326,34 @@ function tick() {
 	});
 }
 
-// Check if restored session should be running
-if (browser) {
+function initTimer() {
+	// Check if restored session should be running
 	const initSession = get(timerSession);
 	if (initSession.running) {
 		startTicking();
 	}
+
+	if (typeof document !== 'undefined') {
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState === 'visible') {
+				// Background tabs throttle setInterval; tick immediately so expired
+				// countdowns resolve and chime as soon as the screen unlocks.
+				tick();
+			}
+		});
+	}
+}
+
+if (browser && !isHudWindow) {
+	initTimer();
+}
+
+// Every 1-second tick flows through this subscription, keeping the native tray
+// title in sync with the Pomodoro countdown.
+if (browser) {
+	timerSession.subscribe((s) => {
+		void pushTrayStatus(s);
+	});
 }
 
 /* ---------------- Exported Controller Functions ---------------- */
@@ -327,6 +390,25 @@ export function primaryTimerAction() {
 	});
 }
 
+export function startFocusSession(minutes = 25) {
+	stopTicking();
+	timerSession.update((s) => {
+		const length = Math.max(1, Math.min(240, Math.round(minutes)));
+		s.tab = 'focus';
+		s.phase = 'focus';
+		s.focusLen = length;
+		s.remaining = length * 60;
+		s.elapsed = 0;
+		s.sessionStartedEpochMin = Math.floor(Date.now() / 60000);
+		s.countdownEndsAt = Date.now() + length * 60 * 1000;
+		s.running = true;
+		startTicking();
+		computeDerived(s);
+		saveSession(s);
+		return s;
+	});
+}
+
 export function beginCountdown(seconds: number) {
 	timerSession.update((s) => {
 		s.remaining = seconds;
@@ -341,9 +423,19 @@ export function beginCountdown(seconds: number) {
 
 export function addFiveMinutes() {
 	timerSession.update((s) => {
-		if (s.tab === 'focus') {
-			s.remaining += 300;
-			if (s.countdownEndsAt) s.countdownEndsAt += 300000;
+		if (s.tab === 'stopwatch') {
+			// Fast-forward elapsed time while preserving the running anchor.
+			if (s.countUpStartedAt != null) s.countUpStartedAt -= 300000;
+			s.elapsed += 300;
+			computeDerived(s);
+			saveSession(s);
+			return s;
+		}
+
+		s.remaining += 300;
+		s.activeLen = Math.ceil(s.remaining / 60);
+		if (s.countdownEndsAt != null) {
+			s.countdownEndsAt += 300000;
 		}
 		computeDerived(s);
 		saveSession(s);

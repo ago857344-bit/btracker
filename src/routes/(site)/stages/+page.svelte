@@ -315,7 +315,7 @@
 		border: 1px solid var(--color-line);
 		border-radius: 20px;
 		background: var(--color-cream-2);
-		box-shadow: 0 12px 30px -28px rgba(15, 46, 32, 0.6);
+		box-shadow: 0 12px 30px -28px rgba(var(--shadow-forest-rgb), 0.6);
 	}
 	.stage-tabs button {
 		display: flex;
@@ -335,9 +335,9 @@
 		background: color-mix(in srgb, var(--color-cream) 65%, transparent);
 	}
 	.stage-tabs button.on {
-		background: var(--color-forest);
-		color: var(--color-cream);
-		box-shadow: 0 10px 20px -16px rgba(15, 46, 32, 0.9);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
+		box-shadow: 0 10px 20px -16px rgba(var(--shadow-forest-rgb), 0.9);
 	}
 	.tab-index {
 		font-family: var(--font-mono);
@@ -625,11 +625,11 @@
 	.rules {
 		padding: 20px;
 		border-radius: 16px;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 	}
 	.rules :global(.site-mono) {
-		color: color-mix(in srgb, var(--color-cream) 50%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 50%, transparent);
 	}
 	.rules ol {
 		display: flex;
@@ -645,14 +645,14 @@
 		gap: 9px;
 		font-size: 11.5px;
 		line-height: 1.55;
-		color: color-mix(in srgb, var(--color-cream) 80%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 80%, transparent);
 	}
 	.rules li span {
 		flex: none;
 		font-family: var(--font-mono);
 		font-size: 8px;
 		padding-top: 2px;
-		color: var(--color-mint);
+		color: var(--color-accent-soft);
 	}
 
 	.pitfalls {
@@ -703,30 +703,30 @@
 		margin-top: clamp(20px, 3vw, 36px);
 		padding: clamp(32px, 5vw, 56px);
 		border-radius: 30px;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 	}
 	.closing > div:first-child {
 		max-width: 620px;
 	}
 	.closing :global(.site-mono) {
-		color: color-mix(in srgb, var(--color-cream) 50%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 50%, transparent);
 	}
 	.closing h2 {
 		margin: 12px 0 14px;
 		font-size: clamp(2rem, 4.2vw, 3.4rem);
 		line-height: 0.98;
-		color: var(--color-cream);
+		color: var(--color-on-forest);
 	}
 	.closing h2 em {
-		color: var(--color-mint);
+		color: var(--color-accent-soft);
 	}
 	.closing p {
 		margin: 0;
 		max-width: 52ch;
 		font-size: 13.5px;
 		line-height: 1.65;
-		color: color-mix(in srgb, var(--color-cream) 72%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 72%, transparent);
 	}
 	.closing-actions {
 		display: flex;
@@ -746,19 +746,19 @@
 		transition: transform 0.18s ease, background 0.18s ease;
 	}
 	.btn-solid {
-		background: var(--color-cream);
-		color: var(--color-forest);
+		background: var(--color-solid);
+		color: var(--color-on-solid);
 	}
 	.btn-solid:hover {
-		background: #ffffff;
+		background: var(--color-solid-hi);
 		transform: translateY(-1px);
 	}
 	.btn-ghost {
-		border: 1px solid color-mix(in srgb, var(--color-cream) 30%, transparent);
-		color: var(--color-cream);
+		border: 1px solid color-mix(in srgb, var(--color-on-forest) 30%, transparent);
+		color: var(--color-on-forest);
 	}
 	.btn-ghost:hover {
-		border-color: color-mix(in srgb, var(--color-cream) 60%, transparent);
+		border-color: color-mix(in srgb, var(--color-on-forest) 60%, transparent);
 		transform: translateY(-1px);
 	}
 

@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import { currentUser, initials, signOut, syncStatus, hasSkippedLogin } from '$lib/stores/auth';
+	import { pendingSyncCount } from '$lib/services/sync';
 
 	export let showSignIn = true;
 
@@ -9,9 +10,9 @@
 	let root: HTMLDivElement;
 
 	const SYNC_LABEL: Record<string, string> = {
-		off: 'Local only', idle: 'Ready', pulling: 'Syncing…', pushing: 'Syncing…', synced: 'All synced', error: 'Sync error'
+		off: 'Local only', idle: 'Ready', pulling: 'Syncing…', pushing: 'Syncing…', synced: 'Synced ✓', offline: 'Offline', error: 'Sync error'
 	};
-	$: syncLabel = SYNC_LABEL[$syncStatus] ?? '';
+	$: syncLabel = $pendingSyncCount > 0 ? `Offline (${$pendingSyncCount} queued)` : SYNC_LABEL[$syncStatus] ?? '';
 
 	function onDocClick(event: MouseEvent) {
 		if (open && root && !root.contains(event.target as Node)) open = false;
@@ -46,7 +47,7 @@
 					<strong>{$currentUser.name}</strong>
 					<span>{$currentUser.email}</span>
 				</div>
-				<div class="sync" class:err={$syncStatus === 'error'}>
+				<div class="sync" class:err={$syncStatus === 'error'} class:offline={$pendingSyncCount > 0 || $syncStatus === 'offline'}>
 					<i></i>{syncLabel}
 				</div>
 				<a href="/settings" role="menuitem" on:click={() => (open = false)}><NavIcon name="settings" size={16} /> Settings</a>
@@ -136,6 +137,7 @@
 	.sync { display: flex; align-items: center; gap: .42rem; padding: .55rem .6rem; color: var(--text-secondary); font-size: .72rem; font-weight: 650; }
 	.sync i { width: 7px; height: 7px; border-radius: 99px; background: var(--success); }
 	.sync.err i { background: var(--danger); }
+	.sync.offline i { background: var(--warning); }
 	.menu a, .menu button { display: flex; align-items: center; gap: .55rem; width: 100%; padding: .55rem .6rem; border: 0; border-radius: 10px; background: transparent; color: var(--text-primary); font-size: .82rem; font-weight: 600; text-decoration: none; text-align: left; }
 	.menu a:hover, .menu button:hover { background: var(--surface-subtle); color: var(--accent); }
 	:global(.sidebar-bottom) .menu {

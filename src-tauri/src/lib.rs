@@ -2,8 +2,23 @@ mod domain;
 
 use chrono::Utc;
 use domain::{summarize_syllabus, DocumentEnvelope, SyllabusSeed, SyllabusSummary};
-use std::{fs, path::PathBuf, sync::Mutex};
-use tauri::{AppHandle, Manager, State};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, State,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+const TRAY_ID: &str = "btracker-tray";
+const MAIN_WINDOW: &str = "main";
+const HUD_WINDOW: &str = "mini-hud";
+const DEFAULT_TRAY_TOOLTIP: &str = "BTracker — JEE Prep";
 
 struct Repository(Mutex<()>);
 
@@ -16,18 +31,60 @@ fn state_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(directory.join("tracker-state.json"))
 }
 
+fn read_envelope(path: &Path) -> Result<DocumentEnvelope, String> {
+    let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    serde_json::from_str(&source).map_err(|error| format!("Saved tracker data is invalid: {error}"))
+}
+
+/// Reads the document, falling back to the in-flight temp file if a crash left
+/// the primary file unreadable after the new bytes were already fsynced.
+fn load_envelope(path: &Path) -> Result<DocumentEnvelope, String> {
+    match read_envelope(path) {
+        Ok(envelope) => Ok(envelope),
+        Err(primary_error) => {
+            let temporary = path.with_extension("json.tmp");
+            if temporary.exists() {
+                if let Ok(envelope) = read_envelope(&temporary) {
+                    let _ = fs::rename(&temporary, path);
+                    return Ok(envelope);
+                }
+            }
+            Err(primary_error)
+        }
+    }
+}
+
+/// Atomically replaces the state document: fsync the temp file, rename it over
+/// the target, then fsync the directory so the rename itself survives a crash.
+fn write_state_file(path: &Path, encoded: &[u8]) -> Result<(), String> {
+    let temporary = path.with_extension("json.tmp");
+    let mut file = fs::File::create(&temporary).map_err(|error| error.to_string())?;
+    if let Err(error) = file.write_all(encoded).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&temporary);
+        return Err(error.to_string());
+    }
+    drop(file);
+    fs::rename(&temporary, path).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    if let Some(directory) = path.parent() {
+        if let Ok(handle) = fs::File::open(directory) {
+            let _ = handle.sync_all();
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn load_state(
     app: AppHandle,
     _repository: State<'_, Repository>,
 ) -> Result<Option<serde_json::Value>, String> {
     let path = state_path(&app)?;
-    if !path.exists() {
+    if !path.exists() && !path.with_extension("json.tmp").exists() {
         return Ok(None);
     }
-    let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let envelope: DocumentEnvelope = serde_json::from_str(&source)
-        .map_err(|error| format!("Saved tracker data is invalid: {error}"))?;
+    let envelope = load_envelope(&path)?;
     Ok(Some(envelope.payload))
 }
 
@@ -55,9 +112,7 @@ fn save_state(
     };
     let encoded = serde_json::to_vec_pretty(&envelope).map_err(|error| error.to_string())?;
     let path = state_path(&app)?;
-    let temporary = path.with_extension("json.tmp");
-    fs::write(&temporary, encoded).map_err(|error| error.to_string())?;
-    fs::rename(temporary, path).map_err(|error| error.to_string())
+    write_state_file(&path, &encoded)
 }
 
 #[tauri::command]
@@ -103,7 +158,7 @@ fn check_distraction_and_refocus(
             Ok(out) => {
                 let combined = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 let parts: Vec<&str> = combined.split("|||").collect();
-                let app = parts.get(0).unwrap_or(&"").trim().to_string();
+                let app = parts.first().unwrap_or(&"").trim().to_string();
                 let title = parts.get(1).unwrap_or(&"").trim().to_string();
                 (app, title)
             }
@@ -198,16 +253,233 @@ fn check_distraction_and_refocus(
     }
 }
 
+fn focus_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn toggle_mini_hud(app: &AppHandle) {
+    let Some(hud) = app.get_webview_window(HUD_WINDOW) else {
+        return;
+    };
+    if hud.is_visible().unwrap_or(false) {
+        let _ = hud.hide();
+    } else {
+        let _ = hud.show();
+        let _ = hud.set_focus();
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open Dashboard", true, None::<&str>)?;
+    let start_focus = MenuItem::with_id(app, "start_focus", "Start 25m Focus", true, None::<&str>)?;
+    let toggle_timer = MenuItem::with_id(app, "toggle_timer", "Pause / Resume Timer", true, None::<&str>)?;
+    let quick_log = MenuItem::with_id(app, "quick_log", "Quick Log +10 Questions", true, None::<&str>)?;
+    let toggle_hud = MenuItem::with_id(app, "toggle_hud", "Toggle Floating HUD", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[&open, &start_focus, &toggle_timer, &quick_log, &toggle_hud, &separator, &quit],
+    )?;
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip(DEFAULT_TRAY_TOOLTIP)
+        .menu(&menu)
+        .show_menu_on_left_click(false);
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+
+    builder
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => focus_main_window(app),
+            "start_focus" => {
+                let _ = app.emit_to(MAIN_WINDOW, "tray-start-focus", ());
+            }
+            "toggle_timer" => {
+                let _ = app.emit_to(MAIN_WINDOW, "tray-toggle-timer", ());
+            }
+            "quick_log" => {
+                let _ = app.emit_to(MAIN_WINDOW, "tray-quick-log", ());
+            }
+            "toggle_hud" => toggle_mini_hud(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                focus_main_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+
+    Ok(())
+}
+
+fn register_global_hotkeys(app: &AppHandle) {
+    if let Err(error) = app.global_shortcut().on_shortcut(
+        "CommandOrControl+Shift+B",
+        |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                toggle_mini_hud(app);
+                let _ = app.emit_to(MAIN_WINDOW, "global-hotkey", "toggle-hud");
+            }
+        },
+    ) {
+        eprintln!("BTracker: could not register the HUD shortcut: {error}");
+    }
+
+    if let Err(error) = app.global_shortcut().on_shortcut(
+        "CommandOrControl+Shift+Space",
+        |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                let _ = app.emit_to(MAIN_WINDOW, "global-hotkey", "toggle-timer");
+            }
+        },
+    ) {
+        eprintln!("BTracker: could not register the timer shortcut: {error}");
+    }
+}
+
+#[tauri::command]
+fn update_tray_status(app: AppHandle, title: String, is_running: bool) -> Result<(), String> {
+    let tray = app
+        .tray_by_id(TRAY_ID)
+        .ok_or_else(|| "System tray is not available".to_string())?;
+
+    let label = title.trim();
+    if label.is_empty() {
+        tray.set_title(None::<&str>).map_err(|error| error.to_string())?;
+        tray.set_tooltip(Some(DEFAULT_TRAY_TOOLTIP))
+            .map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+
+    tray.set_title(Some(label)).map_err(|error| error.to_string())?;
+    let state = if is_running { "" } else { " · paused" };
+    tray.set_tooltip(Some(format!("BTracker — {label}{state}")))
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(Repository(Mutex::new(())))
         .invoke_handler(tauri::generate_handler![
             load_state,
             save_state,
             summarize_syllabus_command,
-            check_distraction_and_refocus
+            check_distraction_and_refocus,
+            update_tray_status
         ])
+        .setup(|app| {
+            build_tray(app.handle())?;
+            register_global_hotkeys(app.handle());
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running BTracker Next");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+    fn scratch_dir() -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let sequence = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let directory = std::env::temp_dir().join(format!(
+            "btracker-rust-test-{}-{nanos}-{sequence}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    fn encoded(version: u32, value: i64) -> Vec<u8> {
+        let envelope = DocumentEnvelope {
+            state_version: version,
+            saved_at: "2026-05-20T10:00:00Z".into(),
+            payload: serde_json::json!({ "value": value }),
+        };
+        serde_json::to_vec(&envelope).unwrap()
+    }
+
+    #[test]
+    fn atomically_writes_and_reads_a_document() {
+        let directory = scratch_dir();
+        let path = directory.join("tracker-state.json");
+
+        write_state_file(&path, &encoded(5, 42)).unwrap();
+
+        let envelope = load_envelope(&path).unwrap();
+        assert_eq!(envelope.state_version, 5);
+        assert_eq!(envelope.payload["value"], 42);
+        assert!(!directory.join("tracker-state.json.tmp").exists());
+
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn overwrites_the_previous_document() {
+        let directory = scratch_dir();
+        let path = directory.join("tracker-state.json");
+
+        write_state_file(&path, &encoded(4, 1)).unwrap();
+        write_state_file(&path, &encoded(5, 2)).unwrap();
+
+        let envelope = load_envelope(&path).unwrap();
+        assert_eq!(envelope.state_version, 5);
+        assert_eq!(envelope.payload["value"], 2);
+
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn recovers_the_temp_file_when_the_primary_is_corrupt() {
+        let directory = scratch_dir();
+        let path = directory.join("tracker-state.json");
+        fs::write(&path, b"{ truncated").unwrap();
+        fs::write(path.with_extension("json.tmp"), encoded(5, 77)).unwrap();
+
+        let envelope = load_envelope(&path).unwrap();
+
+        assert_eq!(envelope.payload["value"], 77);
+        assert!(!path.with_extension("json.tmp").exists());
+        assert!(read_envelope(&path).is_ok());
+
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn reports_corruption_when_neither_copy_is_valid() {
+        let directory = scratch_dir();
+        let path = directory.join("tracker-state.json");
+        fs::write(&path, b"not json").unwrap();
+        fs::write(path.with_extension("json.tmp"), b"also not json").unwrap();
+
+        let error = load_envelope(&path).unwrap_err();
+        assert!(error.contains("invalid"));
+
+        let _ = fs::remove_dir_all(directory);
+    }
 }

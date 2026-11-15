@@ -16,10 +16,10 @@
 	import { JEE_FORMULAS, type FormulaItem } from '$lib/data/formulas';
 	import type { MistakeLog } from '$lib/types/tracker';
 	import { uiClick, uiSuccess } from '$lib/utils/feedback';
+	import { ensureKatex, renderMath as renderKatex } from '$lib/utils/katex';
 
 	export let open = false;
 
-	let katexModule: any = null;
 	let renderTick = 0;
 	let copiedMarkdown = false;
 	let copyTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -31,45 +31,20 @@
 
 	$: starredIds = $tracker.starredFormulas || [];
 
-	async function ensureKatex() {
-		if (!katexModule) {
-			try {
-				const mod = await import('katex');
-				katexModule = mod.default || mod;
-				renderTick++;
-			} catch (err) {
-				console.warn('Katex dynamic import error:', err);
-			}
-		}
+	async function loadKatex() {
+		const mod = await ensureKatex();
+		if (mod) renderTick++;
 	}
 
 	$: if (open) {
-		ensureKatex();
+		loadKatex();
 		if ($tracker.examNotes && !$testDaySheetOptions.examNotes) {
 			testDaySheetOptions.update((opt) => ({ ...opt, examNotes: $tracker.examNotes || '' }));
 		}
 	}
 
-	function escapeHtml(str: string): string {
-		return str
-			.replace(/&/g, '&amp;')
-			.replace(/</g, '&lt;')
-			.replace(/>/g, '&gt;')
-			.replace(/"/g, '&quot;');
-	}
-
 	function renderMath(tex: string, _tick = 0): string {
-		if (katexModule) {
-			try {
-				return katexModule.renderToString(tex, {
-					displayMode: false,
-					throwOnError: false
-				});
-			} catch {
-				return `<code class="math-fallback">${escapeHtml(tex)}</code>`;
-			}
-		}
-		return `<code class="math-fallback">${escapeHtml(tex)}</code>`;
+		return renderKatex(tex, false);
 	}
 
 	function toggleStar(id: string) {
@@ -132,6 +107,14 @@
 		}
 	];
 
+	function normSheetSub(sub: string): 'Physics' | 'Chemistry' | 'Maths' {
+		const s = (sub || '').trim().toLowerCase();
+		if (s === 'p' || s.startsWith('phy')) return 'Physics';
+		if (s === 'c' || s.startsWith('chem')) return 'Chemistry';
+		if (s === 'm' || s.startsWith('math')) return 'Maths';
+		return 'Physics';
+	}
+
 	// Filter mistakes based on user options
 	$: allMistakes = ($tracker?.mistakes && $tracker.mistakes.length > 0) ? $tracker.mistakes : CURATED_EXAM_TRAPS;
 	$: isUsingCuratedMistakes = !($tracker?.mistakes && $tracker.mistakes.length > 0);
@@ -143,8 +126,7 @@
 		// Subject match
 		if ($testDaySheetOptions.subject !== 'ALL') {
 			const sub = (m?.subject || '').toLowerCase();
-			const target = $testDaySheetOptions.subject.toLowerCase();
-			if (!sub.includes(target) && !(target === 'physics' && sub === 'p') && !(target === 'chemistry' && sub === 'c') && !(target === 'maths' && sub === 'm')) {
+			if (normSheetSub(sub) !== $testDaySheetOptions.subject) {
 				return false;
 			}
 		}
@@ -162,7 +144,8 @@
 		// Subject match
 		if ($testDaySheetOptions.subject !== 'ALL') {
 			const subCode = $testDaySheetOptions.subject === 'Physics' ? 'P' : $testDaySheetOptions.subject === 'Chemistry' ? 'C' : 'M';
-			if (f.subject !== subCode) return false;
+			const fSubCode = (f.subject || '').trim().charAt(0).toUpperCase();
+			if (fSubCode !== subCode) return false;
 		}
 
 		// Source match
@@ -298,10 +281,8 @@
 		class="sheet-modal-backdrop no-print"
 		transition:fade={{ duration: 180 }}
 		on:click={handleClose}
-		on:keydown={(e) => e.key === 'Escape' && handleClose()}
-		role="button"
-		tabindex="-1"
-		aria-label="Close Sheet Generator"
+		on:keydown={() => {}}
+		role="presentation"
 	></div>
 
 	<!-- Modal Container -->

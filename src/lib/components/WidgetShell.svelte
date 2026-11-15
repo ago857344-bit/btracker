@@ -63,7 +63,7 @@
 		box-shadow: var(--shadow-card), var(--vision-bevel-inner, inset 0 1px 0 rgba(255, 255, 255, 0.08));
 		overflow: hidden;
 		transform: perspective(1000px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(var(--card-lift, 0px));
-		transition: box-shadow .25s ease, border-color .25s ease, transform .22s var(--ease-ios-spring);
+		transition: box-shadow .25s ease, border-color .25s ease, transform .22s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
 		container-type: inline-size;
 	}
 	@media (hover: hover) and (pointer: fine) {
@@ -106,10 +106,10 @@
 		background: color-mix(in srgb, var(--accent) 12%, transparent);
 		border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
 		box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 14%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-		transition: transform 0.2s var(--ease-ios-spring), box-shadow 0.2s ease;
+		transition: transform 0.2s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)), box-shadow 0.2s ease;
 	}
 	.widget:hover .widget-icon {
-		transform: scale(1.05);
+		transform: scale(1.06);
 		box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 25%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.4);
 	}
 	.widget-titles { min-width: 0; flex: 1; }
@@ -129,9 +129,10 @@
 		-webkit-backdrop-filter: blur(8px);
 		font-size: .95rem;
 		line-height: 1;
-		transition: all 0.16s ease;
+		transition: all 0.16s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
 	}
 	.tool:hover { color: var(--accent); border-color: var(--accent); transform: scale(1.08); }
+	.tool:active { transform: scale(0.92); }
 	.tool.danger:hover { color: var(--danger); border-color: var(--danger); }
 	.tool.flip :global(svg) { transform: rotate(90deg); }
 	.resize-glyph { font-size: .74rem; font-weight: 800; }

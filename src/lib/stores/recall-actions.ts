@@ -18,16 +18,17 @@ function _updateAndSave(updater: (state: TrackerState) => TrackerState | void) {
 import type { TrackerState, 
 	ChapterRecallData,
 	ConfidenceRating,
+	FsrsGrade,
 	ModalityTag,
 	StudyBlock,
 	FocusSession
 } from '$lib/types/tracker';
 import { createChapterRecallData, createRevision } from '$lib/state/defaults';
-import { updateDecayAfterRevision, daysUntilThreshold } from '$lib/state/decay';
+import { updateDecayAfterRevision, daysUntilThreshold, gradeFromConfidence, confidenceFromGrade } from '$lib/state/decay';
 import { recordSubtopicRevision, addSubtopicToChapter } from '$lib/state/subtopics';
 import { todayKey, dayKeyOf, addDaysKey } from '$lib/state/dates';
 import { intervalFor } from '$lib/state/subjects';
-import { applyEloResult } from '$lib/state/gamification';
+import { applyEloResult, defaultElo } from '$lib/state/gamification';
 
 /**
  * Actions for managing the Active Recall Hub state
@@ -128,23 +129,25 @@ export function updateChapterWeightage(chapterKey: string, weightage: 1 | 2 | 3)
  * @param confidence - Self-evaluation rating
  * @param modalities - Modalities used
  * @param timeSpentMinutes - Time spent in minutes
+ * @param grade - FSRS rating (1 Again · 2 Hard · 3 Good · 4 Easy)
  */
 export function recordChapterRevision(
 	chapterKey: string,
 	confidence: ConfidenceRating,
 	modalities: ModalityTag[],
-	timeSpentMinutes: number = 0
+	timeSpentMinutes: number = 0,
+	grade: FsrsGrade = gradeFromConfidence(confidence)
 ) {
 	_updateAndSave(($tracker) => {
 		const chapter = $tracker.rev.chapters[chapterKey] || createChapterRecallData(chapterKey, 2);
 		chapter.userAdded = true;
 
-		const newDecay = updateDecayAfterRevision(chapter.decay, confidence);
+		const newDecay = updateDecayAfterRevision(chapter.decay, confidence, grade);
 		const today = todayKey();
 
-		// Schedule next revision based on confidence and new half-life
-		const daysLeft = Math.max(1, Math.round(daysUntilThreshold(newDecay, 60)));
-		const nextDate = addDaysKey(today, daysLeft);
+		// Schedule next revision from the FSRS stability curve (85% retention).
+		const daysLeft = newDecay.nextReviewInDays ?? Math.max(1, Math.round(daysUntilThreshold(newDecay, 60)));
+		const nextDate = newDecay.nextDueDate ?? addDaysKey(today, daysLeft);
 
 		const updatedChapter: ChapterRecallData = {
 			...chapter,
@@ -172,6 +175,10 @@ export function recordChapterRevision(
 				ef: existingItem?.ef ?? 2.5,
 				remindDate: nextDate,
 				remindDone: false,
+				stability: newDecay.stability,
+				difficulty: newDecay.difficulty,
+				grade,
+				intervalDays: daysLeft,
 				userAdded: true
 			}
 		};
@@ -185,7 +192,7 @@ export function recordChapterRevision(
 		const accuracy = accMap[confidence] || 70;
 		const subCode = sub || 'P';
 		
-		const gamification = structuredClone($tracker.gamification || { xp: 0, level: 1, elo: { P: 300, C: 300, M: 300 } });
+		const gamification = structuredClone($tracker.gamification || { xp: 0, level: 1, elo: defaultElo() });
 		gamification.xp += xpGain;
 		applyEloResult(gamification, subCode, accuracy, 0);
 
@@ -209,6 +216,24 @@ export function recordChapterRevision(
 			}
 		};
 	});
+}
+
+/**
+ * Record an FSRS 4-point review result. Grades are the source of truth; the
+ * legacy confidence label is derived so the 0–100 score UI stays in sync.
+ */
+export function recordRevisionResult(
+	chapterKey: string,
+	grade: FsrsGrade,
+	options: { modalities?: ModalityTag[]; timeSpentMinutes?: number } = {}
+) {
+	recordChapterRevision(
+		chapterKey,
+		confidenceFromGrade(grade),
+		options.modalities ?? ['blank-page'],
+		options.timeSpentMinutes ?? 0,
+		grade
+	);
 }
 
 /**
@@ -469,8 +494,8 @@ export function completeFocusSession(
 			// Also update chapter-level decay
 			const newDecay = updateDecayAfterRevision(chapter.decay, confidence);
 			const today = todayKey();
-			const daysLeft = Math.max(1, Math.round(daysUntilThreshold(newDecay, 60)));
-			const nextDate = addDaysKey(today, daysLeft);
+			const daysLeft = newDecay.nextReviewInDays ?? Math.max(1, Math.round(daysUntilThreshold(newDecay, 60)));
+			const nextDate = newDecay.nextDueDate ?? addDaysKey(today, daysLeft);
 
 			const updatedChapter: ChapterRecallData = {
 				...chapter,
@@ -498,6 +523,10 @@ export function completeFocusSession(
 					ef: existingItem?.ef ?? 2.5,
 					remindDate: nextDate,
 					remindDone: false,
+					stability: newDecay.stability,
+					difficulty: newDecay.difficulty,
+					grade: gradeFromConfidence(confidence),
+					intervalDays: daysLeft,
 					userAdded: true
 				}
 			};
@@ -654,8 +683,8 @@ export function boostChapterFromPractice(chapterKey: string, durationMinutes: nu
 				? { ...chapter.decay, currentScore: 100, r0: 100, lastRevisionAt: Date.now() }
 				: updateDecayAfterRevision(chapter.decay, confidence);
 
-			const daysToAdd = Math.max(1, Math.min(14, Math.round((newDecay.halfLife || 7) * 0.5)));
-			const nextDate = addDaysKey(today, daysToAdd);
+			const daysToAdd = Math.max(1, Math.min(14, newDecay.nextReviewInDays ?? Math.round((newDecay.halfLife || 7) * 0.5)));
+			const nextDate = newDecay.nextDueDate ?? addDaysKey(today, daysToAdd);
 
 			updatedChapter = {
 				...chapter,
@@ -687,6 +716,10 @@ export function boostChapterFromPractice(chapterKey: string, durationMinutes: nu
 				ef: existingItem?.ef ?? 2.5,
 				remindDate,
 				remindDone: false,
+				stability: updatedChapter.decay.stability,
+				difficulty: updatedChapter.decay.difficulty,
+				grade: updatedChapter.decay.lastGrade,
+				intervalDays: nextInterval,
 				userAdded: true
 			}
 		};

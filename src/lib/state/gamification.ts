@@ -8,6 +8,7 @@ export const LEVEL_THRESHOLDS = [
 export const XP_PER_LEVEL_BEYOND = 10000;
 
 export const getLevelData = (xp: number) => {
+	const safeXp = Number.isFinite(xp) ? Math.max(0, xp) : 0;
 	const maxExplicitLevel = LEVEL_THRESHOLDS.length; // 20
 	const maxExplicitXp = LEVEL_THRESHOLDS[maxExplicitLevel - 1]; // 100,000
 
@@ -15,21 +16,21 @@ export const getLevelData = (xp: number) => {
 	let currentTierXp = 0;
 	let nextTierXp = LEVEL_THRESHOLDS[1] ?? 500;
 
-	if (xp >= maxExplicitXp) {
-		const extraLevels = Math.floor((xp - maxExplicitXp) / XP_PER_LEVEL_BEYOND);
+	if (safeXp >= maxExplicitXp) {
+		const extraLevels = Math.floor((safeXp - maxExplicitXp) / XP_PER_LEVEL_BEYOND);
 		level = maxExplicitLevel + extraLevels;
 		currentTierXp = maxExplicitXp + extraLevels * XP_PER_LEVEL_BEYOND;
 		nextTierXp = currentTierXp + XP_PER_LEVEL_BEYOND;
 	} else {
 		for (let i = 0; i < LEVEL_THRESHOLDS.length; i++) {
-			if (xp >= LEVEL_THRESHOLDS[i]) level = i + 1;
+			if (safeXp >= LEVEL_THRESHOLDS[i]) level = i + 1;
 			else break;
 		}
 		currentTierXp = LEVEL_THRESHOLDS[level - 1];
 		nextTierXp = LEVEL_THRESHOLDS[level] ?? currentTierXp + XP_PER_LEVEL_BEYOND;
 	}
 
-	const progress = Math.max(0, Math.min(100, ((xp - currentTierXp) / (nextTierXp - currentTierXp)) * 100));
+	const progress = Math.max(0, Math.min(100, ((safeXp - currentTierXp) / (nextTierXp - currentTierXp)) * 100));
 
 	let title = 'Aspirant';
 	if (level >= 15) title = 'JEE Conqueror';
@@ -49,6 +50,8 @@ export const getEloRank = (elo: number) => {
 };
 
 export const calculateEloChange = (currentElo: number, accuracy: number, weight = 1.0) => {
+	if (!Number.isFinite(currentElo) || !Number.isFinite(accuracy) || !Number.isFinite(weight)) return 0;
+
 	// Accuracy is 0 to 100.
 	// Expected accuracy scales aggressively with Elo. At Grandmaster (1600+), expected is 90%+.
 	const expected = Math.max(20, Math.min(96, (currentElo / 1800) * 100));
@@ -65,6 +68,13 @@ type Gamification = NonNullable<TrackerState['gamification']>;
 
 export const ASCEND_ELO = 1600;
 export const SEASON_START_ELO = 300;
+
+/** Fresh per-subject Elo record at the season baseline. */
+export const defaultElo = (): Record<'P' | 'C' | 'M', number> => ({
+	P: SEASON_START_ELO,
+	C: SEASON_START_ELO,
+	M: SEASON_START_ELO
+});
 
 const average = (ratings: Record<string, number> | undefined) => {
 	const values = Object.values(ratings ?? {});

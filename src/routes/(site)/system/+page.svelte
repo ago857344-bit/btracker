@@ -666,8 +666,8 @@
 		backdrop-filter: blur(16px) saturate(150%);
 		-webkit-backdrop-filter: blur(16px) saturate(150%);
 		box-shadow:
-			0 1px 2px rgba(20, 20, 19, 0.04),
-			0 12px 30px -22px rgba(20, 20, 19, 0.45);
+			0 1px 2px rgba(var(--shadow-rgb), 0.04),
+			0 12px 30px -22px rgba(var(--shadow-rgb), 0.45);
 	}
 	.sys-filter button {
 		display: inline-flex;
@@ -692,8 +692,8 @@
 		color: var(--color-forest);
 	}
 	.sys-filter button.on {
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 	}
 	.sys-filter button.on span {
 		opacity: 0.72;
@@ -863,7 +863,7 @@
 		border: 1px solid color-mix(in srgb, var(--color-forest) 14%, transparent);
 		border-radius: 24px;
 		background: color-mix(in srgb, var(--color-mint) 55%, var(--color-cream));
-		box-shadow: 0 24px 55px -46px rgba(15, 46, 32, 0.6);
+		box-shadow: 0 24px 55px -46px rgba(var(--shadow-forest-rgb), 0.6);
 	}
 	article[data-category='mock'] .sys-demo {
 		background: color-mix(in srgb, var(--color-peach) 52%, var(--color-cream));
@@ -897,7 +897,7 @@
 		height: 20px;
 		border-radius: 6px;
 		background: var(--color-ink);
-		color: #ffffff;
+		color: var(--color-on-ink);
 		font-family: var(--font-serif);
 		font-size: 12px;
 		line-height: 1;
@@ -1049,13 +1049,13 @@
 	}
 	.sys-marks {
 		padding: 4px 8px;
-		border: 1px solid color-mix(in srgb, #a33a2a 26%, transparent);
+		border: 1px solid color-mix(in srgb, var(--color-danger-line) 26%, transparent);
 		border-radius: 7px;
-		background: color-mix(in srgb, var(--color-peach) 60%, #ffffff);
+		background: color-mix(in srgb, var(--color-peach) 60%, var(--color-card));
 		font-family: var(--font-mono);
 		font-size: 10px;
 		font-weight: 600;
-		color: #8c3224;
+		color: var(--color-danger);
 	}
 	.sys-field-label {
 		margin: 4px 0 8px;
@@ -1085,9 +1085,9 @@
 		border-color: color-mix(in srgb, var(--color-forest) 42%, transparent);
 	}
 	.sys-mistake-tags button.on {
-		border-color: var(--color-forest);
-		background: var(--color-forest);
-		color: var(--color-cream);
+		border-color: var(--color-forest-solid);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 	}
 	.sys-repair {
 		min-height: 114px;
@@ -1194,9 +1194,9 @@
 	}
 	.sys-sprint-actions button:last-child,
 	.sys-sprint-actions button.on {
-		border-color: var(--color-forest);
-		background: var(--color-forest);
-		color: var(--color-cream);
+		border-color: var(--color-forest-solid);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 	}
 
 	.sys-focus-main {
@@ -1279,9 +1279,9 @@
 		opacity: 0.58;
 	}
 	.sys-focus-modes button.on {
-		border-color: var(--color-forest);
-		background: var(--color-forest);
-		color: var(--color-cream);
+		border-color: var(--color-forest-solid);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 	}
 	.sys-focus-targets {
 		display: flex;
@@ -1350,8 +1350,8 @@
 		margin-top: clamp(48px, 7vw, 92px);
 		padding: clamp(26px, 5vw, 56px);
 		border-radius: 32px;
-		background: var(--color-forest);
-		color: var(--color-cream);
+		background: var(--color-forest-solid);
+		color: var(--color-on-forest);
 		overflow: hidden;
 	}
 	.sys-audit::before {
@@ -1362,7 +1362,7 @@
 		width: 460px;
 		height: 460px;
 		border-radius: 50%;
-		background: radial-gradient(circle, rgba(223, 240, 228, 0.14), transparent 68%);
+		background: radial-gradient(circle, var(--color-glow), transparent 68%);
 		pointer-events: none;
 	}
 	.sys-audit-copy {
@@ -1371,24 +1371,24 @@
 		padding-top: 4px;
 	}
 	.sys-audit-copy .site-mono {
-		color: color-mix(in srgb, var(--color-cream) 52%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 52%, transparent);
 	}
 	.sys-audit-copy h2 {
 		margin: 16px 0 16px;
 		font-size: clamp(2.1rem, 4vw, 3.4rem);
 		line-height: 0.96;
-		color: var(--color-cream);
+		color: var(--color-on-forest);
 	}
 	.sys-audit-copy h2 em {
 		font-style: italic;
-		color: var(--color-mint);
+		color: var(--color-accent-soft);
 	}
 	.sys-audit-copy > p:not(.site-mono) {
 		margin: 0;
 		max-width: 42ch;
 		font-size: 13px;
 		line-height: 1.68;
-		color: color-mix(in srgb, var(--color-cream) 68%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 68%, transparent);
 	}
 	.sys-audit-points {
 		display: flex;
@@ -1396,7 +1396,7 @@
 		gap: 10px;
 		margin: 24px 0 0;
 		padding: 20px 0 0;
-		border-top: 1px solid color-mix(in srgb, var(--color-cream) 16%, transparent);
+		border-top: 1px solid color-mix(in srgb, var(--color-on-forest) 16%, transparent);
 		list-style: none;
 	}
 	.sys-audit-points li {
@@ -1405,13 +1405,13 @@
 		gap: 10px;
 		font-size: 11.5px;
 		line-height: 1.5;
-		color: color-mix(in srgb, var(--color-cream) 62%, transparent);
+		color: color-mix(in srgb, var(--color-on-forest) 62%, transparent);
 	}
 	.sys-audit-points span {
 		font-family: var(--font-mono);
 		font-size: 8px;
 		letter-spacing: 0.08em;
-		color: color-mix(in srgb, var(--color-mint) 75%, transparent);
+		color: color-mix(in srgb, var(--color-accent-soft) 75%, transparent);
 	}
 
 	.sys-audit-card {
@@ -1488,7 +1488,7 @@
 		padding: 11px 13px;
 		border: 1px solid var(--color-line);
 		border-radius: 10px;
-		background: color-mix(in srgb, var(--color-cream-2) 55%, #ffffff);
+		background: color-mix(in srgb, var(--color-cream-2) 55%, var(--color-card));
 		font-size: 11.5px;
 		font-weight: 500;
 		color: var(--color-ink);
@@ -1627,10 +1627,10 @@
 		margin-top: 17px;
 		padding: 0 16px;
 		border-radius: 999px;
-		background: var(--color-forest);
+		background: var(--color-forest-solid);
 		font-size: 12px;
 		font-weight: 650;
-		color: var(--color-cream);
+		color: var(--color-on-forest);
 		text-align: center;
 		transition:
 			background 0.18s ease,

@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Default capability for the study tracker window.","local":true,"windows":["main"],"permissions":["core:default"]}}
+{"default":{"identifier":"default","description":"Default capability for the study tracker and floating HUD windows.","local":true,"windows":["main","mini-hud"],"permissions":["core:default","core:window:allow-start-dragging","notification:default","global-shortcut:default"]}}

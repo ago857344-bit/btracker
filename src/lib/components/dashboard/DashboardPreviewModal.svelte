@@ -58,15 +58,18 @@
 	}
 </script>
 
+<svelte:window on:keydown={handleKeydown} />
+
 {#if open}
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
 		class="preview-modal-backdrop"
 		role="dialog"
 		aria-modal="true"
+		aria-label="Dashboard layout preview"
 		tabindex="-1"
 		transition:fade={{ duration: 200 }}
 		on:click|self={close}
-		on:keydown={(e) => { if (e.key === 'Escape') close(); }}
 	>
 		<div class="preview-modal-card" transition:fly={{ y: 24, duration: 260 }}>
 			<!-- Modal Header -->

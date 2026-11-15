@@ -2,6 +2,9 @@ import type { StudySession } from '$lib/types/tracker';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
+/** Tombstones older than this are considered settled and safe to drop. */
+export const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
 /** Zero-padded `YYYY-MM-DD`, matching the DayKey comparisons used elsewhere. */
 export const dayKeyOf = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 export const todayKey = () => dayKeyOf(new Date());

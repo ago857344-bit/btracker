@@ -21,11 +21,19 @@
 	let backHtml = '';
 	let renderSeq = 0;
 
+	let currentCard: Flashcard | undefined;
+	$: currentCard = activeReviewList[currentCardIndex];
+
 	$: if (activeReviewList.length > 0 && currentCardIndex < activeReviewList.length) {
 		const seq = ++renderSeq;
-		const currentCard = activeReviewList[currentCardIndex];
-		renderMarkdown(currentCard.front).then(h => { if (seq === renderSeq) frontHtml = h; });
-		renderMarkdown(currentCard.back).then(h => { if (seq === renderSeq) backHtml = h; });
+		const card = activeReviewList[currentCardIndex];
+		if (!card) {
+			frontHtml = '';
+			backHtml = '';
+		} else {
+			renderMarkdown(card.front || '').then(h => { if (seq === renderSeq) frontHtml = h; });
+			renderMarkdown(card.back || '').then(h => { if (seq === renderSeq) backHtml = h; });
+		}
 	}
 
 	$: academicContext = getUserAcademicContext($tracker);
@@ -305,10 +313,6 @@ ${academicConstraints}`;
 	}
 </script>
 
-<svelte:head>
-	<title>Flashcards - BTracker</title>
-</svelte:head>
-
 <svelte:window on:keydown={handleReviewKeydown} />
 
 <main class="content-panel">
@@ -370,6 +374,13 @@ ${academicConstraints}`;
 					Total Deck Size: {$tracker.flashcards ? $tracker.flashcards.length : 0} cards
 				</div>
 			</div>
+		{:else if activeReviewList.length === 0 || !currentCard}
+			<div class="empty-state">
+				<Icon name="layers" size={48} />
+				<h2>No flashcards due for review</h2>
+				<p>Create a new card to start building your deck.</p>
+				<button class="start-btn" on:click={() => { reviewing = false; openCreateManualModal(); }}>Create Flashcard</button>
+			</div>
 		{:else}
 			<div class="review-area">
 				<div class="progress">
@@ -377,11 +388,11 @@ ${academicConstraints}`;
 				</div>
 
 				<div class="flashcard-stack-wrap">
-					<div class="flashcard glass" class:is-flipped={flipped} on:click={flipCard} role="button" tabindex="0" on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && flipCard()}>
+					<div class="flashcard glass" class:is-flipped={flipped} on:click={flipCard} role="button" tabindex="0" on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flipCard(); } }}>
 						<div class="card-inner">
 							<div class="card-front">
-								<div class="card-subject" data-sub={activeReviewList[currentCardIndex].subject}>
-									{subjectName(activeReviewList[currentCardIndex].subject)} • {activeReviewList[currentCardIndex].chapter}
+								<div class="card-subject" data-sub={currentCard.subject}>
+									{subjectName(currentCard.subject)} • {currentCard.chapter}
 								</div>
 								<div class="card-content">
 									{@html frontHtml}
@@ -408,17 +419,17 @@ ${academicConstraints}`;
 						<button class="score-btn hard" on:click={() => scoreCard(3)}>
 							<span class="key-badge">2</span>
 							<span>Hard</span>
-							<small>{Math.max(1, Math.round((activeReviewList[currentCardIndex].interval || 1) * 1.2))}d</small>
+							<small>{Math.max(1, Math.round((currentCard.interval || 1) * 1.2))}d</small>
 						</button>
 						<button class="score-btn good" on:click={() => scoreCard(4)}>
 							<span class="key-badge">3</span>
 							<span>Good</span>
-							<small>{activeReviewList[currentCardIndex].repetition === 0 ? 1 : (activeReviewList[currentCardIndex].repetition === 1 ? 6 : Math.round((activeReviewList[currentCardIndex].interval || 1) * (activeReviewList[currentCardIndex].efactor || 2.5)))}d</small>
+							<small>{currentCard.repetition === 0 ? 1 : (currentCard.repetition === 1 ? 6 : Math.round((currentCard.interval || 1) * (currentCard.efactor || 2.5)))}d</small>
 						</button>
 						<button class="score-btn easy" on:click={() => scoreCard(5)}>
 							<span class="key-badge">4</span>
 							<span>Easy</span>
-							<small>{activeReviewList[currentCardIndex].repetition === 0 ? 2 : (activeReviewList[currentCardIndex].repetition === 1 ? 7 : Math.round((activeReviewList[currentCardIndex].interval || 1) * (activeReviewList[currentCardIndex].efactor || 2.5) * 1.3))}d</small>
+							<small>{currentCard.repetition === 0 ? 2 : (currentCard.repetition === 1 ? 7 : Math.round((currentCard.interval || 1) * (currentCard.efactor || 2.5) * 1.3))}d</small>
 						</button>
 					{/if}
 				</div>
@@ -618,7 +629,7 @@ ${academicConstraints}`;
 	.stat-value { font-size: 4rem; font-weight: 900; line-height: 1; color: var(--text-primary); }
 	.stat-label { margin-top: .5rem; color: var(--text-secondary); font-size: 1rem; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; }
 
-	.start-btn { margin: 0 auto; padding: 1rem 3rem; border: 0; border-radius: 16px; background: var(--text-primary); color: var(--bg-main); font-size: 1.1rem; font-weight: 800; cursor: pointer; transition: transform .15s ease; }
+	.start-btn { margin: 0 auto; padding: 1rem 3rem; border: 0; border-radius: 16px; background: var(--text-primary); color: var(--surface-canvas); font-size: 1.1rem; font-weight: 800; cursor: pointer; transition: transform .15s ease; }
 	.start-btn:hover { transform: translateY(-2px); }
 
 	.empty-state { padding: 4rem 1rem; color: var(--text-secondary); text-align: center; }
@@ -659,14 +670,18 @@ ${academicConstraints}`;
 	.flashcard {
 		position: relative;
 		z-index: 1;
-		perspective: 1000px;
+		perspective: 1200px;
 		height: 100%;
 		cursor: pointer;
 		border-radius: 24px;
 		border: 1px solid var(--border-strong);
 		box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.35), var(--inner-glow);
+		transition: transform 0.22s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
 	}
-	.card-inner { position: relative; width: 100%; height: 100%; transition: transform 0.6s cubic-bezier(0.4, 0, 0.2, 1); transform-style: preserve-3d; }
+	.flashcard:active {
+		transform: scale(0.985);
+	}
+	.card-inner { position: relative; width: 100%; height: 100%; transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1); transform-style: preserve-3d; }
 	.flashcard.is-flipped .card-inner { transform: rotateX(180deg); }
 
 	.card-front, .card-back { position: absolute; inset: 0; width: 100%; height: 100%; -webkit-backface-visibility: hidden; backface-visibility: hidden; display: flex; flex-direction: column; padding: 2rem; border: 1px solid var(--border-subtle); border-radius: 24px; }
@@ -680,8 +695,9 @@ ${academicConstraints}`;
 	.card-content { flex: 1; display: grid; place-items: center; text-align: center; font-size: 1.2rem; font-weight: 600; line-height: 1.5; color: var(--text-primary); overflow-y: auto; }
 
 	.actions { display: flex; gap: 0.75rem; justify-content: center; margin-top: 1rem; flex-wrap: wrap; }
-	.flip-btn { flex: 1; max-width: 240px; padding: 0.85rem 1.2rem; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--surface-panel); color: var(--text-primary); font-size: 0.95rem; font-weight: 750; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; transition: all 0.2s ease; }
+	.flip-btn { flex: 1; max-width: 240px; padding: 0.85rem 1.2rem; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--surface-panel); color: var(--text-primary); font-size: 0.95rem; font-weight: 750; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; transition: all 0.2s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)); }
 	.flip-btn:hover { background: var(--surface-subtle); transform: translateY(-1px); border-color: var(--accent); }
+	.flip-btn:active { transform: scale(0.96); }
 	.kbd-hint { font-size: 0.65rem; padding: 2px 6px; border-radius: 5px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); color: var(--text-secondary); font-family: var(--font-mono, monospace); }
 
 	.key-badge {
@@ -712,8 +728,9 @@ ${academicConstraints}`;
 		flex-direction: column;
 		align-items: center;
 		gap: 0.15rem;
-		transition: transform 0.18s ease, box-shadow 0.2s ease;
+		transition: transform 0.18s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)), box-shadow 0.2s ease;
 	}
+	.score-btn:active { transform: scale(0.94); }
 	.score-btn small { font-size: .68rem; font-weight: 600; opacity: 0.85; font-family: var(--font-mono, monospace); }
 	.score-btn.again { background: var(--danger, #e0455a); box-shadow: 0 4px 16px color-mix(in srgb, var(--danger, #e0455a), transparent 60%); }
 	.score-btn.again:hover { transform: translateY(-2px); box-shadow: 0 8px 24px color-mix(in srgb, var(--danger, #e0455a), transparent 40%); }

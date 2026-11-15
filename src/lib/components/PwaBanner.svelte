@@ -57,6 +57,7 @@
 		window.addEventListener('offline', handleOffline);
 
 		// Auto-prompt detection: Show after 3.5s if not standalone and not opted out
+		let autoPromptTimer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			const isInstalledLocal = localStorage.getItem('btracker_pwa_installed') === 'true';
 			const isOptedOut = localStorage.getItem('btracker_pwa_opt_out') === 'true';
@@ -64,17 +65,17 @@
 			const cooldownPassed = Date.now() - lastPromptTime > 7 * 24 * 60 * 60 * 1000;
 
 			if (!device.isStandalone && !isInstalledLocal && !isOptedOut && cooldownPassed) {
-				const timer = setTimeout(() => {
+				autoPromptTimer = setTimeout(() => {
 					// Don't interrupt if the user is in the onboarding questionnaire
 					if (!$targetsModalOpen && !device.isStandalone) {
 						openPwaModal();
 					}
 				}, 3500);
-				return () => clearTimeout(timer);
 			}
 		} catch {}
 
 		return () => {
+			clearTimeout(autoPromptTimer);
 			window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
 			window.removeEventListener('appinstalled', handleAppInstalled);
 			window.removeEventListener('online', handleOnline);
@@ -390,7 +391,7 @@
 		top: 14px;
 		left: 50%;
 		transform: translateX(-50%);
-		z-index: 10001;
+		z-index: 9000;
 		display: inline-flex;
 		align-items: center;
 		gap: 0.5rem;

@@ -1,6 +1,5 @@
 import { writable } from 'svelte/store';
 import { browser } from '$app/environment';
-import { updateTracker } from '$lib/stores/tracker';
 
 export type SheetSubject = 'ALL' | 'Physics' | 'Chemistry' | 'Maths';
 export type SheetFormulaSource = 'starred' | 'highyield' | 'both';
@@ -42,6 +41,13 @@ function loadStoredNotes(): string {
 	}
 }
 
+type TrackerUpdater = (mutator: (st: any) => void) => void;
+let trackerUpdater: TrackerUpdater | null = null;
+
+export function setTestDaySheetTrackerUpdater(fn: TrackerUpdater | null): void {
+	trackerUpdater = fn;
+}
+
 export const testDaySheetOpen = writable<boolean>(false);
 export const testDaySheetOptions = writable<TestDaySheetOptions>({
 	...DEFAULT_OPTIONS,
@@ -61,13 +67,12 @@ export function closeTestDaySheet() {
 
 export function saveExamNotes(notes: string) {
 	testDaySheetOptions.update((opt) => ({ ...opt, examNotes: notes }));
-	updateTracker((st) => {
+	trackerUpdater?.((st) => {
 		st.examNotes = notes;
 	});
 	if (browser) {
 		try {
 			localStorage.setItem('btracker_test_day_notes', notes);
-			localStorage.setItem('btracker_exam_morning_notes', notes);
 		} catch {}
 	}
 }
