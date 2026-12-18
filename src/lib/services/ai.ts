@@ -117,6 +117,11 @@ Do not include Markdown fences like \`\`\`json. Return ONLY the raw JSON object.
 					}
 				}
 				if (Object.keys(validatedMap).length > 0) {
+					// The model sometimes omits tasks; give those a deterministic date too.
+					const fallback = distributeAcrossDays(tasks, days, elo);
+					for (const task of tasks) {
+						if (!(task.id in validatedMap)) validatedMap[task.id] = fallback[task.id] ?? days[0];
+					}
 					return validatedMap;
 				}
 			}
@@ -126,6 +131,15 @@ Do not include Markdown fences like \`\`\`json. Return ONLY the raw JSON object.
 	}
 
 	// Smart fallback: distribute tasks across days, prioritizing weaker subjects earlier
+	return distributeAcrossDays(tasks, days, elo);
+}
+
+/** Deterministic spreading used whenever the AI reply is unusable or incomplete. */
+function distributeAcrossDays(
+	tasks: { id: string; text: any; sub: any; ch?: any; subs?: any }[],
+	days: string[],
+	elo: { P: number; C: number; M: number }
+): Record<string, string> {
 	const fallbackMap: Record<string, string> = {};
 	const subjectElo: Record<string, number> = {
 		P: elo?.P ?? SEASON_START_ELO,

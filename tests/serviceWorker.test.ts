@@ -143,12 +143,12 @@ describe('service worker install', () => {
 
 		expect(event.failed).toEqual([]);
 		const cache = await currentCache(storage);
-		expect([...cache.entries.keys()]).toHaveLength(4 + 15);
+		expect([...cache.entries.keys()]).toHaveLength(4 + 16);
 
 		for (const asset of ['/_app/immutable/entry.js', '/_app/immutable/app.css', '/favicon.png', '/manifest.webmanifest']) {
 			expect(cache.entries.has(absolute(asset))).toBe(true);
 		}
-		for (const route of ['/', '/log', '/stats', '/settings']) {
+		for (const route of ['/', '/home', '/log', '/stats', '/settings']) {
 			expect(cache.entries.has(absolute(route))).toBe(true);
 		}
 

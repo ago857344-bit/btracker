@@ -19,7 +19,9 @@ function countTotalSolved(stat: TrackerState['stat']): number {
 	let sum = 0;
 	for (const day of Object.values(stat)) {
 		if (!day) continue;
-		sum += (day.p || 0) + (day.c || 0) + (day.m || 0);
+		for (const val of Object.values(day)) {
+			sum += Number(val) || 0;
+		}
 	}
 	return sum;
 }

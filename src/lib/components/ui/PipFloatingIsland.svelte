@@ -53,12 +53,17 @@
 		updateDefaultCornerPosition();
 		const handleResize = () => updateDefaultCornerPosition();
 		window.addEventListener('resize', handleResize, { passive: true });
-		return () => window.removeEventListener('resize', handleResize);
+		return () => {
+			window.removeEventListener('resize', handleResize);
+			window.removeEventListener('pointermove', handlePointerMove);
+			window.removeEventListener('pointerup', handlePointerUp);
+			window.removeEventListener('pointercancel', handlePointerUp);
+		};
 	});
 
 	$: if ($pipExpanded !== undefined) {
 		// Reclamp whenever expanded size changes
-		if (typeof window !== 'undefined' && posX > 0) {
+		if (typeof window !== 'undefined' && posX >= 0) {
 			const isMobile = window.innerWidth <= 768;
 			const width = $pipExpanded ? Math.min(310, window.innerWidth - 24) : 220;
 			const height = $pipExpanded ? 210 : 46;
@@ -118,7 +123,7 @@
 
 		// Snap to nearest corner if dragged near edges
 		if (typeof window !== 'undefined') {
-			const width = $pipExpanded ? 310 : 220;
+			const width = $pipExpanded ? Math.min(310, window.innerWidth - 24) : 220;
 			const height = $pipExpanded ? 210 : 46;
 			const midX = window.innerWidth / 2;
 			const midY = window.innerHeight / 2;

@@ -2,6 +2,7 @@
 	import { renderMarkdownSync } from '$lib/services/markdown';
 	import {
 		tracker,
+		hydration,
 		logBulkQuestions,
 		logMockTestScore,
 		addFlashcard,
@@ -542,6 +543,7 @@
 	}
 
 	let lastElo = defaultElo();
+	let eloHydratedBaseline = false;
 	
 	let initTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -573,16 +575,21 @@
 	});
 	
 	$: {
-		if ($tracker.gamification?.elo) {
+		if ($hydration === 'ready' && $tracker.gamification?.elo) {
 			const currentElo = ($tracker.gamification?.elo || lastElo);
-			for (const sub of ['P', 'C', 'M'] as const) {
-				const diff = currentElo[sub] - lastElo[sub];
-				if (diff <= -15) {
-					triggerMessage(`Ouch, big Elo drop in ${sub}. Should we launch a Crash Course?`, 'alert', 8000);
-					lastElo = { ...currentElo };
-				} else if (diff >= 15) {
-					triggerMessage(`Massive gain in ${sub}! You are crushing it.`, 'happy', 6000);
-					lastElo = { ...currentElo };
+			if (!eloHydratedBaseline) {
+				lastElo = { ...currentElo };
+				eloHydratedBaseline = true;
+			} else {
+				for (const sub of ['P', 'C', 'M'] as const) {
+					const diff = currentElo[sub] - lastElo[sub];
+					if (diff <= -15) {
+						triggerMessage(`Ouch, big Elo drop in ${sub}. Should we launch a Crash Course?`, 'alert', 8000);
+						lastElo = { ...currentElo };
+					} else if (diff >= 15) {
+						triggerMessage(`Massive gain in ${sub}! You are crushing it.`, 'happy', 6000);
+						lastElo = { ...currentElo };
+					}
 				}
 			}
 		}
@@ -709,18 +716,22 @@ Ensure any generated flashcards test high-yield definitions, core derivations, e
 			if (res.body) {
 				const reader = res.body.getReader();
 				const decoder = new TextDecoder();
-				while (true) {
-					const { done, value } = await reader.read();
-					if (done) break;
-					const chunk = decoder.decode(value, { stream: true });
-					if (chunk) {
-						text += chunk;
-						// Clean command tag fragments while streaming so raw commands don't flash
-						chatHistory[aiIndex].text = text.replace(/<cmd>[\s\S]*?<\/cmd>/g, '').replace(/<cmd>[\s\S]*$/g, '');
-						// In-place mutation is invisible to Svelte; reassign to flush the stream.
-						chatHistory = chatHistory;
-						scrollToBottom();
+				try {
+					while (true) {
+						const { done, value } = await reader.read();
+						if (done) break;
+						const chunk = decoder.decode(value, { stream: true });
+						if (chunk) {
+							text += chunk;
+							// Clean command tag fragments while streaming so raw commands don't flash
+							chatHistory[aiIndex].text = text.replace(/<cmd>[\s\S]*?<\/cmd>/g, '').replace(/<cmd>[\s\S]*$/g, '');
+							// In-place mutation is invisible to Svelte; reassign to flush the stream.
+							chatHistory = chatHistory;
+							scrollToBottom();
+						}
 					}
+				} finally {
+					try { reader.releaseLock(); } catch {}
 				}
 			} else {
 				const data = await res.json();
@@ -728,7 +739,13 @@ Ensure any generated flashcards test high-yield definitions, core derivations, e
 			}
 
 			if (text) {
-				
+				const normalizeCmdSubject = (rawSub: unknown): 'P' | 'C' | 'M' => {
+					const s = String(rawSub ?? '').trim().toLowerCase();
+					if (s === 'c' || s.startsWith('chem')) return 'C';
+					if (s === 'm' || s.startsWith('math')) return 'M';
+					return 'P';
+				};
+
 				// Parse and execute commands
 				const cmdRegex = /<cmd>([\s\S]*?)<\/cmd>/g;
 				let match;
@@ -740,9 +757,10 @@ Ensure any generated flashcards test high-yield definitions, core derivations, e
 						}
 						const cmd = JSON.parse(rawPayload);
 						if (cmd.action === 'startTimer') {
-							$globalTimer.start(cmd.subject, (cmd.minutes || 25) * 60, String(cmd.chapter || ''), cmd.mode || 'timer');
+							const mins = Number.isFinite(Number(cmd.minutes)) && Number(cmd.minutes) > 0 ? Number(cmd.minutes) : 25;
+							$globalTimer.start(normalizeCmdSubject(cmd.subject), mins * 60, String(cmd.chapter || ''), cmd.mode === 'stopwatch' ? 'stopwatch' : 'timer');
 						} else if (cmd.action === 'logQuestions') {
-							logBulkQuestions(cmd.subject, cmd.chapter || 1, cmd.count || 10, cmd.name || 'AI Logged');
+							logBulkQuestions(normalizeCmdSubject(cmd.subject), Number(cmd.chapter) || 1, Number(cmd.count) || 10, cmd.name || 'AI Logged');
 						} else if (cmd.action === 'logMockTest') {
 							logMockTestScore(cmd.score || 0, cmd.total || 300, cmd.subjectScores || { P: {c:0,w:0,s:0}, C: {c:0,w:0,s:0}, M: {c:0,w:0,s:0} });
 						} else if (cmd.action === 'addFlashcards' && Array.isArray(cmd.cards)) {

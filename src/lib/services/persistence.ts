@@ -106,8 +106,8 @@ function isLikelyNetworkError(error: unknown): boolean {
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export async function enqueueOfflineMutation(action: string, payload: any): Promise<void> {
-	if (!browser) return;
+export async function enqueueOfflineMutation(action: string, payload: any): Promise<boolean> {
+	if (!browser) return false;
 	try {
 		const db = await browserDb();
 		await new Promise<void>((resolve, reject) => {
@@ -116,8 +116,10 @@ export async function enqueueOfflineMutation(action: string, payload: any): Prom
 			tx.oncomplete = () => resolve();
 			tx.onerror = () => reject(tx.error);
 		});
+		return true;
 	} catch (error) {
 		console.warn('Offline mutation could not be queued:', error);
+		return false;
 	}
 }
 
@@ -301,6 +303,9 @@ export function pruneForStorage(state: TrackerState): { state: TrackerState; pru
 	for (const day of Object.keys(clone.stat || {})) {
 		if (day < yearCutoff) {
 			delete clone.stat[day];
+			// Leave a durable marker: the per-day history is now knowingly incomplete, so
+			// hydration must not reconcile its deficit into a single fresh bucket.
+			if (clone.meta) clone.meta.statPruned = true;
 			pruned = true;
 		}
 	}
@@ -579,11 +584,14 @@ export async function captureRecoverySnapshot(state: TrackerState, reason: strin
 
 	const inDb = await writeRecoveryToDb(clean, meta);
 
-	// A lightweight mirror keeps the snapshot discoverable without re-opening IDB.
-	try {
-		localStorage.setItem(RECOVERY_KEY, JSON.stringify({ ...meta, state: null }));
-	} catch {
-		// Metadata-only write can still hit quota; the IndexedDB copy is authoritative.
+	// A lightweight mirror keeps the snapshot discoverable without re-opening IDB,
+	// but only when the authoritative copy actually landed.
+	if (inDb) {
+		try {
+			localStorage.setItem(RECOVERY_KEY, JSON.stringify({ ...meta, state: null }));
+		} catch {
+			// Metadata-only write can still hit quota; the IndexedDB copy is authoritative.
+		}
 	}
 
 	return inDb;

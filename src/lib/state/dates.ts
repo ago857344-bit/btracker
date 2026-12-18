@@ -6,7 +6,10 @@ const pad = (n: number) => String(n).padStart(2, '0');
 export const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
 /** Zero-padded `YYYY-MM-DD`, matching the DayKey comparisons used elsewhere. */
-export const dayKeyOf = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+export const dayKeyOf = (date: Date) => {
+	if (!(date instanceof Date) || !Number.isFinite(date.getTime())) return '';
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+};
 export const todayKey = () => dayKeyOf(new Date());
 
 /** Inclusive list of the last `n` day keys, oldest first, ending today. */
@@ -30,7 +33,7 @@ export const startOfWeek = (now = new Date()) => {
 
 /** A StudySession stores its start as epoch *minutes*. */
 export const sessionDayKey = (session: StudySession) => {
-	if (!session || typeof session[0] !== 'number' || isNaN(session[0])) return '';
+	if (!session || typeof session[0] !== 'number' || !Number.isFinite(session[0])) return '';
 	return dayKeyOf(new Date(session[0] * 60000));
 };
 
@@ -41,7 +44,7 @@ export function focusMinutesOn(log: StudySession[], key: string) {
 }
 
 export const formatMinutes = (minutes: number) => {
-	const total = Math.max(0, Math.round(minutes));
+	const total = Number.isFinite(minutes) ? Math.max(0, Math.round(minutes)) : 0;
 	const h = Math.floor(total / 60);
 	const m = total % 60;
 	if (h && m) return `${h}h ${m}m`;
@@ -50,7 +53,7 @@ export const formatMinutes = (minutes: number) => {
 };
 
 export const formatClock = (totalSeconds: number) => {
-	const s = Math.max(0, Math.floor(totalSeconds));
+	const s = Number.isFinite(totalSeconds) ? Math.max(0, Math.floor(totalSeconds)) : 0;
 	const m = Math.floor(s / 60);
 	const r = s % 60;
 	return `${pad(m)}:${pad(r)}`;

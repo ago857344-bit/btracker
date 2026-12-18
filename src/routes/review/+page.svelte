@@ -7,6 +7,9 @@
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import type { Flashcard } from '$lib/types/tracker';
+	import { createSectionViewHelper } from '$lib/state/sections';
+
+	$: sec = createSectionViewHelper($tracker.ui, '/review');
 
 	interface ReviewQuestion {
 		id: string;
@@ -203,14 +206,17 @@
 			<h1 class="page-title">Review</h1>
 			<p class="page-subtitle">Questions you marked to retry or could not solve across physics, chemistry, and mathematics.</p>
 		</div>
+		{#if sec.has('review-kpis')}
 		<div class="page-header-actions summary" aria-label="Review summary">
 			<span class="kpi-pill"><b>{activeQuestions.length}</b> total</span>
 			<span class="kpi-pill retry"><b>{retryCount}</b> retry</span>
 			<span class="kpi-pill stuck"><b>{stuckCount}</b> stuck</span>
 		</div>
+		{/if}
 	</header>
 
-	<div class="segmented-control" role="tablist" aria-label="Review subject" style="margin-bottom: 1rem;">
+	{#if sec.has('review-tabs')}
+	<div class="segmented-control" role="tablist" aria-label="Review subject" style="order: {sec.orderOf('review-tabs')}; margin-bottom: 1rem;">
 		{#each subjects as subject}
 			<button
 				type="button"
@@ -224,7 +230,10 @@
 			</button>
 		{/each}
 	</div>
+	{/if}
 
+	{#if sec.has('review-queue')}
+	<div style:order={sec.orderOf('review-queue')}>
 	{#if activeQuestions.length}
 		<div class="question-list">
 			{#each activeQuestions as question (question.id)}
@@ -309,6 +318,8 @@
 			<h3 class="empty-state-title">{subjectName(activeSubject)} review queue is clear</h3>
 			<p class="empty-state-desc">Mark a question as <b>Retry</b> or <b>Stuck</b> from the Question Log to review it here.</p>
 		</div>
+	{/if}
+	</div>
 	{/if}
 </section>
 

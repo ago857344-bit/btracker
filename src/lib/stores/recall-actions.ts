@@ -160,6 +160,12 @@ export function recordChapterRevision(
 		const [sub, ...rest] = chapterKey.split(/[-:]/);
 		const chName = rest.join('-').trim();
 		const colonKey = `${sub}:${chName}`;
+		const hyphenKey = `${sub}-${chName}`;
+		if ($tracker.deletedIds) {
+			delete $tracker.deletedIds[chapterKey];
+			delete $tracker.deletedIds[colonKey];
+			delete $tracker.deletedIds[hyphenKey];
+		}
 		const existingItem = $tracker.rev.items[colonKey] || $tracker.rev.items[chapterKey];
 		const nextStep = existingItem ? (existingItem.step ?? 1) + 1 : 1;
 		
@@ -184,16 +190,17 @@ export function recordChapterRevision(
 		};
 
 		// Update daily heatmap
+		const safeMinutes = Number.isFinite(timeSpentMinutes) ? Math.max(0, Math.round(timeSpentMinutes)) : 0;
 		const todayData = $tracker.rev.dailyHeatmap[today] || { revisedCount: 0, totalTimeMinutes: 0 };
 
 		// Gamification Update
-		let xpGain = timeSpentMinutes > 0 ? timeSpentMinutes * 10 : 50; // baseline for quick revisions
+		let xpGain = safeMinutes > 0 ? safeMinutes * 10 : 50; // baseline for quick revisions
 		const accMap: Record<ConfidenceRating, number> = { 'again': 40, 'hard': 70, 'good': 85, 'easy': 100 };
 		const accuracy = accMap[confidence] || 70;
 		const subCode = sub || 'P';
 		
 		const gamification = structuredClone($tracker.gamification || { xp: 0, level: 1, elo: defaultElo() });
-		gamification.xp += xpGain;
+		gamification.xp = (Number.isFinite(gamification.xp) ? gamification.xp : 0) + xpGain;
 		applyEloResult(gamification, subCode, accuracy, 0);
 
 		return {
@@ -209,8 +216,8 @@ export function recordChapterRevision(
 				dailyHeatmap: {
 					...$tracker.rev.dailyHeatmap,
 					[today]: {
-						revisedCount: todayData.revisedCount + 1,
-						totalTimeMinutes: todayData.totalTimeMinutes + timeSpentMinutes
+						revisedCount: (Number(todayData.revisedCount) || 0) + 1,
+						totalTimeMinutes: (Number(todayData.totalTimeMinutes) || 0) + safeMinutes
 					}
 				}
 			}
@@ -261,6 +268,7 @@ export function recordSubtopicRevisionAction(
 		}
 
 		// Add subtopic if it doesn't exist
+		chapter.subtopics ??= {};
 		if (!chapter.subtopics[subtopicId]) {
 			chapter = addSubtopicToChapter(chapter, subtopicId, subtopicName);
 		}
@@ -269,6 +277,7 @@ export function recordSubtopicRevisionAction(
 		const updatedChapter = recordSubtopicRevision(chapter, subtopicId, modalities, confidence);
 
 		// Update daily heatmap
+		const safeMinutes = Number.isFinite(timeSpentMinutes) ? Math.max(0, Math.round(timeSpentMinutes)) : 0;
 		const today = todayKey();
 		const todayData = $tracker.rev.dailyHeatmap[today] || { revisedCount: 0, totalTimeMinutes: 0 };
 
@@ -283,8 +292,8 @@ export function recordSubtopicRevisionAction(
 				dailyHeatmap: {
 					...$tracker.rev.dailyHeatmap,
 					[today]: {
-						revisedCount: todayData.revisedCount + 1,
-						totalTimeMinutes: todayData.totalTimeMinutes + timeSpentMinutes
+						revisedCount: (Number(todayData.revisedCount) || 0) + 1,
+						totalTimeMinutes: (Number(todayData.totalTimeMinutes) || 0) + safeMinutes
 					}
 				}
 			}
@@ -358,7 +367,7 @@ export function scheduleRevisionSlot(
 		const chapter = $tracker.rev.chapters[chapterKey];
 		if (!chapter) return $tracker;
 
-		const slotId = `${chapterKey}-${Date.now()}`;
+		const slotId = `${chapterKey}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
 		return {
 			...$tracker,
@@ -419,7 +428,7 @@ export function createFocusSession(
 	subtopicIds: string[],
 	timerDuration: number
 ): string {
-	const sessionId = `focus-${Date.now()}`;
+	const sessionId = `focus-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 	const session: FocusSession = {
 		id: sessionId,
 		chapterKey,
@@ -481,7 +490,7 @@ export function completeFocusSession(
 		if (chapter) {
 			const updatedSubtopics = { ...(chapter.subtopics || {}) };
 			session.subtopicIds.forEach((subtopicId) => {
-				const subtopic = chapter.subtopics[subtopicId];
+				const subtopic = updatedSubtopics[subtopicId];
 				if (subtopic) {
 					updatedSubtopics[subtopicId] = {
 						...subtopic,
@@ -536,7 +545,9 @@ export function completeFocusSession(
 				revisedCount: 0,
 				totalTimeMinutes: 0
 			};
-			const timeSpentMinutes = Math.round(session.elapsedSeconds / 60);
+			const timeSpentMinutes = Number.isFinite(session.elapsedSeconds)
+				? Math.max(0, Math.round(session.elapsedSeconds / 60))
+				: 0;
 
 			return {
 				...$tracker,
@@ -550,8 +561,8 @@ export function completeFocusSession(
 					dailyHeatmap: {
 						...$tracker.rev.dailyHeatmap,
 						[today]: {
-							revisedCount: todayData.revisedCount + 1,
-							totalTimeMinutes: todayData.totalTimeMinutes + timeSpentMinutes
+							revisedCount: (Number(todayData.revisedCount) || 0) + 1,
+							totalTimeMinutes: (Number(todayData.totalTimeMinutes) || 0) + timeSpentMinutes
 						}
 					},
 					focusSessions: $tracker.rev.focusSessions.map((s) =>
@@ -563,7 +574,17 @@ export function completeFocusSession(
 			};
 		}
 
-		return $tracker;
+		return {
+			...$tracker,
+			rev: {
+				...$tracker.rev,
+				focusSessions: $tracker.rev.focusSessions.map((s) =>
+					s.id === sessionId
+						? { ...s, isRunning: false, phase: 'complete', confidenceRating: confidence, notes }
+						: s
+				)
+			}
+		};
 	});
 }
 
@@ -699,6 +720,12 @@ export function boostChapterFromPractice(chapterKey: string, durationMinutes: nu
 		const [sub, ...rest] = chapterKey.split(/[-:]/);
 		const chName = rest.join('-').trim();
 		const colonKey = `${sub}:${chName}`;
+		const hyphenKey = `${sub}-${chName}`;
+		if ($tracker.deletedIds) {
+			delete $tracker.deletedIds[chapterKey];
+			delete $tracker.deletedIds[colonKey];
+			delete $tracker.deletedIds[hyphenKey];
+		}
 		const existingItem = $tracker.rev.items[colonKey] || $tracker.rev.items[chapterKey];
 		const nextStep = existingItem ? (existingItem.step ?? 1) + 1 : 1;
 		const nextInterval = intervalFor(existingItem?.method ?? 'steady', nextStep, existingItem?.ef ?? 2.5);
@@ -725,12 +752,13 @@ export function boostChapterFromPractice(chapterKey: string, durationMinutes: nu
 		};
 
 		// Also update daily heatmap
+		const safeMinutes = Number.isFinite(durationMinutes) ? Math.max(0, Math.round(durationMinutes)) : 0;
 		const todayData = $tracker.rev.dailyHeatmap[today] || { revisedCount: 0, totalTimeMinutes: 0 };
 		const updatedHeatmap = {
 			...$tracker.rev.dailyHeatmap,
 			[today]: {
-				revisedCount: todayData.revisedCount + 1,
-				totalTimeMinutes: todayData.totalTimeMinutes + durationMinutes
+				revisedCount: (Number(todayData.revisedCount) || 0) + 1,
+				totalTimeMinutes: (Number(todayData.totalTimeMinutes) || 0) + safeMinutes
 			}
 		};
 

@@ -12,7 +12,10 @@
 	import { getLevelData, getEloRank, defaultElo } from '$lib/state/gamification';
 	import { SUBJECTS } from '$lib/state/subjects';
 	import { getWeaknessAnalysis, streamWeaknessAnalysis } from '$lib/services/ai';
-	import { renderMarkdown } from '$lib/services/markdown';
+	import { renderMarkdown, sanitizeHtml } from '$lib/services/markdown';
+	import { createSectionViewHelper } from '$lib/state/sections';
+
+	$: sec = createSectionViewHelper($tracker.ui, '/stats');
 
 	const RANK_COLORS: Record<string, string> = { ELITE: '#d99a2b', ADVANCED: '#8b7bff', INTERMEDIATE: '#2b8ba6', NOVICE: '#8b87a0' };
 
@@ -32,23 +35,31 @@
 			if (!raw) return;
 			const saved = JSON.parse(raw) as { html?: string; generatedAt?: number };
 			if (typeof saved.html === 'string' && saved.html) {
-				aiReportHtml = saved.html;
+				aiReportHtml = sanitizeHtml(saved.html);
 				aiReportGeneratedAt = Number(saved.generatedAt) || 0;
 			}
 		} catch {}
 	});
 
+	let streamRenderGen = 0;
+
 	async function handleGenerateAIReport() {
 		aiLoading = true;
 		aiError = '';
+		const gen = ++streamRenderGen;
 		let accumulated = '';
 		try {
 			await streamWeaknessAnalysis($tracker, async (chunk) => {
 				accumulated += chunk;
-				aiReportHtml = await renderMarkdown(accumulated);
+				const rendered = await renderMarkdown(accumulated);
+				if (gen === streamRenderGen) {
+					aiReportHtml = rendered;
+				}
 			});
 			if (accumulated.trim()) {
-				aiReportHtml = await renderMarkdown(accumulated);
+				const finalHtml = await renderMarkdown(accumulated);
+				streamRenderGen++;
+				aiReportHtml = finalHtml;
 				aiReportGeneratedAt = Date.now();
 				try {
 					localStorage.setItem(AI_REPORT_STORAGE_KEY, JSON.stringify({
@@ -169,7 +180,8 @@
 	</header>
 
 	<div class="accordion">
-		<section class="sec">
+		{#if sec.has('stats-ai')}
+		<section class="sec" style:order={sec.orderOf('stats-ai')}>
 			<button type="button" class="sec-head" aria-expanded={open.ai} on:click={() => toggle('ai')}>
 				<span class="dot" style="background: var(--accent)"></span> AI WEAKNESS ANALYZER
 				<NavIcon name="chevron-down" size={15} />
@@ -213,8 +225,10 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 
-		<section class="sec">
+		{#if sec.has('stats-rank')}
+		<section class="sec" style:order={sec.orderOf('stats-rank')}>
 			<button type="button" class="sec-head" aria-expanded={open.rank} on:click={() => toggle('rank')}>
 				<span class="dot" style="background: var(--accent)"></span> PLAYER RANK & ELO
 				<span class="sec-summary-pill">{getLevelData($tracker.gamification?.xp || 0).title} · Lv.{getLevelData($tracker.gamification?.xp || 0).level}</span>
@@ -267,8 +281,10 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 
-		<section class="sec">
+		{#if sec.has('stats-weekly')}
+		<section class="sec" style:order={sec.orderOf('stats-weekly')}>
 			<button type="button" class="sec-head" aria-expanded={open.weekly} on:click={() => toggle('weekly')}>
 				<span class="dot" style="background: var(--accent)"></span> SHAREABLE REPORT CARD (DAILY / WEEKLY)
 				<NavIcon name="chevron-down" size={15} />
@@ -279,8 +295,10 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 
-		<section class="sec">
+		{#if sec.has('stats-momentum')}
+		<section class="sec" style:order={sec.orderOf('stats-momentum')}>
 			<button type="button" class="sec-head" aria-expanded={open.momentum} on:click={() => toggle('momentum')}>
 				<span class="dot" style="background: {$momentum.color}"></span> MOMENTUM STATUS
 				<span class="sec-summary-pill">{$momentum.word}</span>
@@ -302,8 +320,10 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 
-		<section class="sec">
+		{#if sec.has('stats-quick')}
+		<section class="sec" style:order={sec.orderOf('stats-quick')}>
 			<button type="button" class="sec-head" aria-expanded={open.quick} on:click={() => toggle('quick')}>
 				<span class="dot acc"></span> QUICK STATS
 				<span class="sec-summary-pill">{$streakDays}d streak · {formatMinutes($intelligence.avgDaily)}/d</span>
@@ -331,8 +351,10 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 
-		<section class="sec">
+		{#if sec.has('stats-yearly')}
+		<section class="sec" style:order={sec.orderOf('stats-yearly')}>
 			<button type="button" class="sec-head" aria-expanded={open.yearly ?? true} on:click={() => toggle('yearly')}>
 				<span class="dot" style="background: var(--accent)"></span> 365-DAY STUDY MATRIX &amp; STREAK FREEZES <NavIcon name="chevron-down" size={15} />
 			</button>
@@ -342,8 +364,10 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 
-		<section class="sec">
+		{#if sec.has('stats-identity')}
+		<section class="sec" style:order={sec.orderOf('stats-identity')}>
 			<button type="button" class="sec-head" aria-expanded={open.identity} on:click={() => toggle('identity')}>
 				<span class="dot" style="background: {RANK_COLORS[$intelligence.rank] ?? 'var(--accent)'}"></span> IDENTITY &amp; MILESTONES <NavIcon name="chevron-down" size={15} />
 			</button>
@@ -359,8 +383,10 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 
-		<section class="sec">
+		{#if sec.has('stats-deep')}
+		<section class="sec" style:order={sec.orderOf('stats-deep')}>
 			<button type="button" class="sec-head" aria-expanded={open.deep} on:click={() => toggle('deep')}>
 				<span class="dot" style="background: #d99a2b"></span> DEEP WORK INSIGHTS
 				<span class="sec-summary-pill">{$peakProductivity.has ? $peakProductivity.label : 'No data'}</span>
@@ -387,8 +413,10 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 
-		<section class="sec">
+		{#if sec.has('stats-portfolio')}
+		<section class="sec" style:order={sec.orderOf('stats-portfolio')}>
 			<button type="button" class="sec-head" aria-expanded={open.portfolio} on:click={() => toggle('portfolio')}>
 				<span class="dot" style="background: #2b8ba6"></span> SUBJECT PORTFOLIO <NavIcon name="chevron-down" size={15} />
 			</button>
@@ -406,8 +434,10 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 
-		<section class="sec">
+		{#if sec.has('stats-academic')}
+		<section class="sec" style:order={sec.orderOf('stats-academic')}>
 			<button type="button" class="sec-head" aria-expanded={open.academic} on:click={() => toggle('academic')}>
 				<span class="dot" style="background: #2f9e6e"></span> ACADEMIC PERFORMANCE <NavIcon name="chevron-down" size={15} />
 			</button>
@@ -426,8 +456,10 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 
-		<section class="sec">
+		{#if sec.has('stats-dna')}
+		<section class="sec" style:order={sec.orderOf('stats-dna')}>
 			<button type="button" class="sec-head" aria-expanded={open.dna} on:click={() => toggle('dna')}>
 				<span class="dot" style="background: var(--accent)"></span> BEHAVIORAL DNA <NavIcon name="chevron-down" size={15} />
 			</button>
@@ -445,8 +477,10 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 
-		<section class="sec">
+		{#if sec.has('stats-velocity')}
+		<section class="sec" style:order={sec.orderOf('stats-velocity')}>
 			<button type="button" class="sec-head" aria-expanded={open.velocity} on:click={() => toggle('velocity')}>
 				<span class="dot" style="background: #e0455a"></span> WEEKLY VELOCITY
 				<span class="sec-summary-pill">{formatMinutes(thisWeek)} ({deltaPct >= 0 ? '+' : ''}{deltaPct}%)</span>
@@ -470,6 +504,7 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 	</div>
 
 </section>
@@ -565,7 +600,7 @@
 	.guide span { color: var(--text-secondary); font-size: .74rem; }
 
 	.grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .7rem; }
-	.cell { display: grid; gap: .25rem; padding: .85rem .95rem; border: 1px solid var(--border-subtle); border-radius: 13px; background: var(--surface-subtle); }
+	.cell { display: grid; gap: .25rem; min-width: 0; padding: .85rem .95rem; border: 1px solid var(--border-subtle); border-radius: 13px; background: var(--surface-subtle); }
 	.cell.hl { border-color: var(--accent); background: var(--accent-soft); }
 	.k { display: flex; align-items: center; gap: .35rem; color: var(--text-secondary); font-size: .58rem; font-weight: 800; letter-spacing: .1em; }
 	.cell b { font-size: 1.4rem; font-weight: 800; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
@@ -633,8 +668,9 @@
 	@media (max-width: 768px) {
 		.sec-head { min-height: 48px; padding: 0.85rem 1rem; font-size: 0.74rem; }
 		.sec-body { padding: 0 1rem 1rem; }
-		.grid4 { grid-template-columns: repeat(2, 1fr); gap: 0.5rem; }
-		.cell { padding: 0.75rem 0.65rem; }
+		.grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+		.cell { padding: 0.75rem 0.65rem; min-width: 0; }
+		.k { flex-wrap: wrap; }
 		.cell b { font-size: 1.15rem; }
 		.prow b { min-width: 60px; font-size: 0.76rem; }
 		.strip {

@@ -19,6 +19,9 @@ import { buildAcademicConstraintPrompt } from '$lib/services/aiContext';
 		removeChecklistColumn, reorderTodo, toggleChecklistCell, toggleChapterStarted, toggleTodo, tracker, updateTracker, addTodoSubtask, toggleTodoSubtask, deleteTodoSubtask, addTodoSubsteps, transferTodosToPlanner
 	} from '$lib/stores/tracker';
 	import type { TodoItem } from '$lib/types/tracker';
+	import { createSectionViewHelper } from '$lib/state/sections';
+
+	$: sec = createSectionViewHelper($tracker.ui, '/todo');
 
 	let isDesktop = false;
 	let clViewMode: 'cards' | 'table' = 'cards';
@@ -33,6 +36,11 @@ import { buildAcademicConstraintPrompt } from '$lib/services/aiContext';
 	});
 
 	let tab: 'tasks' | 'checklist' | 'btest' = 'tasks';
+	let lastTodoDefaultView: string | undefined;
+	$: if (sec.defaultView !== lastTodoDefaultView) {
+		lastTodoDefaultView = sec.defaultView;
+		tab = sec.defaultView === 'checklist' || sec.defaultView === 'btest' ? sec.defaultView : 'tasks';
+	}
 	let draft = '';
 	let dragId: string | null = null;
 	let expandedTodo: string | null = null;
@@ -328,14 +336,17 @@ async function runAiTriage() {
 	</header>
 
 	{#if tab === 'tasks'}
-		<form class="add" on:submit|preventDefault={submit}>
+		<div style="display: flex; flex-direction: column; gap: 0.9rem;">
+		{#if sec.has('todo-quick-add')}
+		<form class="add" style:order={sec.orderOf('todo-quick-add')} on:submit|preventDefault={submit}>
 			<NavIcon name="plus" size={17} />
 			<input type="text" placeholder="Add a task and press Enter…" bind:value={draft} aria-label="New task" />
 			<button type="submit" disabled={!draft.trim()}>Add</button>
 		</form>
+		{/if}
 
-		{#if todos.length > 0}
-			<div class="todo-progress-card glass" in:fade={{ duration: 180 }}>
+		{#if sec.has('todo-progress') && todos.length > 0}
+			<div class="todo-progress-card glass" style:order={sec.orderOf('todo-progress')} in:fade={{ duration: 180 }}>
 				<div class="progress-info-row">
 					<div class="progress-label-wrap">
 						<span class="progress-title">
@@ -379,8 +390,8 @@ async function runAiTriage() {
 				</div>
 			</div>
 		{/if}
-        
-		<div class="task-toolbar">
+        {#if sec.has('todo-toolbar')}
+		<div class="task-toolbar" style:order={sec.orderOf('todo-toolbar')}>
 			<div class="task-filters">
 				<button type="button" class="filter-pill" class:active={taskFilter === 'all'} on:click={() => (taskFilter = 'all')}>
 					All ({todos.length})
@@ -424,7 +435,10 @@ async function runAiTriage() {
 				</button>
 			</div>
         </div>
+        {/if}
 
+        {#if sec.has('todo-list')}
+		<div style:order={sec.orderOf('todo-list')}>
 		{#if todos.length}
 			{#if displayedTodos.length}
 				<ul class="list">
@@ -541,6 +555,9 @@ async function runAiTriage() {
 				<p class="empty-state-desc">Add one using the input above, or use syllabus extraction to plan tasks.</p>
 			</div>
 		{/if}
+		</div>
+		{/if}
+		</div>
 	{:else if tab === 'checklist'}
 		<div class="checklist">
 			<div class="pbars">

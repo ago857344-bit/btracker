@@ -79,6 +79,7 @@
 
 	async function initGrill() {
 		if (!mistake) return;
+		const reqKey = activeMistakeKey;
 		loading = true;
 		error = '';
 		draft = '';
@@ -101,20 +102,26 @@ Keep your responses concise and format math cleanly with KaTeX. DO NOT answer th
 			const prompt = "I'm ready. Grill me on this mistake.";
 			const initialHistory: ChatMessage[] = [{ role: 'user', parts: [{ text: prompt }] }];
 			const reply = await askGeminiChat(initialHistory, sysPrompt, false);
+			if (reqKey !== activeMistakeKey) return;
 			const rendered = await renderMarkdown(reply);
+			if (reqKey !== activeMistakeKey) return;
 			history = [...initialHistory, { role: 'model', parts: [{ text: reply }] }];
 			chatHtml = ['', rendered];
 		} catch (e: any) {
+			if (reqKey !== activeMistakeKey) return;
 			error = e.message;
 		} finally {
-			loading = false;
-			await tick();
-			scrollToBottom();
+			if (reqKey === activeMistakeKey) {
+				loading = false;
+				await tick();
+				scrollToBottom();
+			}
 		}
 	}
 
 	async function sendMessage() {
 		if (!draft.trim() || loading) return;
+		const reqKey = activeMistakeKey;
 		
 		const msg = draft.trim();
 		draft = '';
@@ -132,15 +139,23 @@ Keep your responses concise and format math cleanly with KaTeX. DO NOT answer th
 		
 		try {
 			const reply = await askGeminiChat(history, sysPrompt, false);
+			if (reqKey !== activeMistakeKey) return;
 			const rendered = await renderMarkdown(reply);
+			if (reqKey !== activeMistakeKey) return;
 			history = [...history, { role: 'model', parts: [{ text: reply }] }];
 			chatHtml = [...chatHtml, rendered];
 		} catch (e: any) {
+			if (reqKey !== activeMistakeKey) return;
+			history = history.slice(0, -1);
+			chatHtml = chatHtml.slice(0, -1);
+			if (!draft) draft = msg;
 			error = e.message;
 		} finally {
-			loading = false;
-			await tick();
-			scrollToBottom();
+			if (reqKey === activeMistakeKey) {
+				loading = false;
+				await tick();
+				scrollToBottom();
+			}
 		}
 	}
 

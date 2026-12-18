@@ -23,28 +23,26 @@ export async function askGeminiChat(
 	jsonMode: boolean = false
 ): Promise<string> {
 	const { signal, cancel } = abortAfterTimeout();
-	let res: Response;
 	try {
-		res = await fetch('/api/gemini', {
+		const res = await fetch('/api/gemini', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ history, systemInstruction, jsonMode }),
 			signal
 		});
+		const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+
+		if (!res.ok) {
+			throw new Error(data.error || `Failed to communicate with AI server (HTTP ${res.status}).`);
+		}
+
+		return data.text ?? '';
 	} catch (e) {
 		if (signal.aborted) throw timeoutError();
 		throw e;
 	} finally {
 		cancel();
 	}
-
-	const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-
-	if (!res.ok) {
-		throw new Error(data.error || `Failed to communicate with AI server (HTTP ${res.status}).`);
-	}
-
-	return data.text ?? '';
 }
 
 export async function streamGeminiChat(

@@ -69,6 +69,8 @@
 	@media (hover: hover) and (pointer: fine) {
 		.widget:not(.no-tilt) {
 			transform-style: preserve-3d;
+		}
+		.widget:not(.no-tilt):hover {
 			will-change: transform;
 		}
 	}
@@ -129,7 +131,7 @@
 		-webkit-backdrop-filter: blur(8px);
 		font-size: .95rem;
 		line-height: 1;
-		transition: all 0.16s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
+		transition: color 0.16s ease, border-color 0.16s ease, transform 0.16s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
 	}
 	.tool:hover { color: var(--accent); border-color: var(--accent); transform: scale(1.08); }
 	.tool:active { transform: scale(0.92); }

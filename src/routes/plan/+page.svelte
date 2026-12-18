@@ -16,8 +16,17 @@
 	import { getAIPlannerBalance } from '$lib/services/ai';
 	import { buildAcademicConstraintPrompt } from '$lib/services/aiContext';
 	import { defaultElo } from '$lib/state/gamification';
+	import { createSectionViewHelper } from '$lib/state/sections';
 
+	$: sec = createSectionViewHelper($tracker.ui, '/plan');
 	let tab: 'planner' | 'goals' = 'planner';
+	let lastPlanDefaultView: string | undefined;
+	$: if (sec.defaultView !== lastPlanDefaultView) {
+		lastPlanDefaultView = sec.defaultView;
+		if (!$page.url.searchParams.get('tab')) {
+			tab = sec.defaultView === 'goals' ? 'goals' : 'planner';
+		}
+	}
 	let view: 'week' | 'month' = 'week';
 	let cursor = new Date();
 	let selectedDay = todayKey();
@@ -185,10 +194,8 @@
 
 	$: {
 		const tabParam = $page.url.searchParams.get('tab');
-		if (tabParam === 'goals') {
-			tab = 'goals';
-		} else {
-			tab = 'planner';
+		if (tabParam === 'goals' || tabParam === 'planner') {
+			tab = tabParam;
 		}
 	}
 
@@ -237,6 +244,7 @@
 	</header>
 
 	{#if tab === 'planner'}
+		{#if sec.has('plan-toolbar')}
 		<div class="toolbar">
 			<span class="legend"><i class="missed-dot"></i> Amber = missed task</span>
 			<button type="button" class="tool" on:click={goToday}>Today</button>
@@ -250,7 +258,9 @@
 				<button type="button" class:active={view === 'month'} on:click={() => view = 'month'}>Month</button>
 			</div>
 		</div>
+		{/if}
 
+		{#if sec.has('plan-strip')}
 		{#if view === 'week'}
 			<div class="week-strip">
 				{#each weekDays as day, i (day)}
@@ -271,7 +281,7 @@
 						<small>{WEEKDAYS[i]}</small>
 						<span class="num">{parseKey(day).getDate()}</span>
 						{#if count}<em class="count">{count}</em>{/if}
-						{#if day === selectedDay}<span class="plan-day">Plan this day</span>{/if}
+						{#if day === selectedDay}<span class="plan-day"><span class="plan-day-full">Plan this day</span><span class="plan-day-short">Plan</span></span>{/if}
 					</button>
 				{/each}
 			</div>
@@ -300,10 +310,12 @@
 				{/each}
 			</div>
 		{/if}
+		{/if}
 
 		<div class="planner-grid">
-			<section class="day-detail">
-				<header>
+			{#if sec.has('plan-timetable') || sec.has('plan-tasks') || sec.has('plan-reflection')}
+			<section class="day-detail" style="display: flex; flex-direction: column; gap: 0.85rem;">
+				<header style="order: 0;">
 					<span class="month-badge">{selMonth}</span>
 					<div class="day-head">
 						<b>{sel.getDate()}</b>
@@ -316,8 +328,14 @@
 					</div>
 				</header>
 
-				<DailyPlannerTimetableWidget dayKey={selectedDay} />
+				{#if sec.has('plan-timetable')}
+				<div style:order={sec.orderOf('plan-timetable')}>
+					<DailyPlannerTimetableWidget dayKey={selectedDay} />
+				</div>
+				{/if}
 
+				{#if sec.has('plan-tasks')}
+				<div style:order={sec.orderOf('plan-tasks')}>
 				<div class="list-tools">
 					<span class="search"><NavIcon name="search" size={14} /><input type="text" placeholder="Search tasks..." bind:value={query} aria-label="Search tasks" /></span>
 					<span class="funnel">
@@ -409,13 +427,26 @@
 						<p class="empty-state-desc">Add a study block using the form on the right, or import your pending to-do tasks.</p>
 					</div>
 				{/if}
+				</div>
+				{/if}
 
-				<ReflectionJournal day={selectedDay} />
+				{#if sec.has('plan-reflection')}
+				<div style:order={sec.orderOf('plan-reflection')}>
+					<ReflectionJournal day={selectedDay} />
+				</div>
+				{/if}
 			</section>
+			{/if}
 
-			<aside class="form-col">
-				<TaskForm day={selectedDay} />
-				<section class="your-goals">
+			{#if sec.has('plan-composer') || sec.has('plan-upcoming')}
+			<aside class="form-col" style="display: flex; flex-direction: column; gap: 1rem;">
+				{#if sec.has('plan-composer')}
+				<div style:order={sec.orderOf('plan-composer')}>
+					<TaskForm day={selectedDay} />
+				</div>
+				{/if}
+				{#if sec.has('plan-upcoming')}
+				<section class="your-goals" style:order={sec.orderOf('plan-upcoming')}>
 					<p class="label">Upcoming this week</p>
 					{#each weekDays.filter((d) => d !== selectedDay && tasksOn(d).length).slice(0, 4) as day}
 						<button type="button" class="mini-day" on:click={() => selectDay(day)}>
@@ -427,7 +458,9 @@
 						<p class="mini-empty">No other days planned this week.</p>
 					{/each}
 				</section>
+				{/if}
 			</aside>
+			{/if}
 		</div>
 	{:else if tab === 'goals'}
 		<GoalsTracker />
@@ -529,8 +562,8 @@
 	.flip { display: grid; transform: rotate(180deg); }
 	.cursor-label { font-size: .86rem; letter-spacing: -.02em; font-weight: 650; }
 
-	.week-strip { display: grid; grid-template-columns: repeat(7, 1fr); gap: .5rem; }
-	.day-cell { position: relative; display: grid; gap: .3rem; justify-items: center; padding: .8rem .4rem; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--surface-panel); color: var(--text-primary); cursor: pointer; font-family: inherit; transition: border-color .18s var(--ease-ios-spring), transform .18s var(--ease-ios-spring), box-shadow .18s var(--ease-ios-spring); min-height: 90px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05); }
+	.week-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .5rem; }
+	.day-cell { position: relative; display: grid; gap: .3rem; justify-items: center; align-content: start; min-width: 0; overflow: hidden; padding: .8rem .4rem 1.8rem; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--surface-panel); color: var(--text-primary); cursor: pointer; font-family: inherit; transition: border-color .18s var(--ease-ios-spring), transform .18s var(--ease-ios-spring), box-shadow .18s var(--ease-ios-spring); min-height: 90px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05); }
 	.day-cell:hover { transform: translateY(-1px); }
 	.day-cell:active { transform: scale(0.97); }
 	.day-cell.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
@@ -539,11 +572,19 @@
 	.day-cell.today .num { color: var(--accent-contrast, white); background: var(--accent); box-shadow: 0 2px 8px color-mix(in srgb, var(--accent), transparent 50%); }
 	.day-cell.selected:not(.today) .num { border: 2px solid var(--accent); }
 	.count { padding: .12rem .5rem; border-radius: 99px; background: var(--surface-subtle); color: var(--text-secondary); font-size: .6rem; font-style: normal; font-weight: 700; }
-	.plan-day { position: absolute; bottom: .4rem; left: 50%; transform: translateX(-50%); padding: .12rem .5rem; border-radius: 99px; background: var(--accent); color: var(--accent-contrast, white); font-size: .54rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; white-space: nowrap; box-shadow: 0 2px 6px color-mix(in srgb, var(--accent), transparent 60%); }
+	.plan-day { position: absolute; bottom: .4rem; left: 50%; transform: translateX(-50%); max-width: calc(100% - 6px); overflow: hidden; text-overflow: ellipsis; padding: .12rem .5rem; border-radius: 99px; background: var(--accent); color: var(--accent-contrast, white); font-size: .54rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; white-space: nowrap; box-shadow: 0 2px 6px color-mix(in srgb, var(--accent), transparent 60%); }
+	.plan-day-short { display: none; }
 
-	.month-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: .35rem; }
+	@media (max-width: 1024px) {
+		.plan-day-full { display: none; }
+		.plan-day-short { display: inline; }
+		.day-cell { padding-bottom: .55rem; }
+		.plan-day { position: static; transform: none; max-width: 100%; padding: .1rem .4rem; }
+	}
+
+	.month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .35rem; }
 	.month-grid > small { color: var(--text-secondary); font-size: .6rem; font-weight: 800; letter-spacing: .08em; text-align: center; padding: .2rem 0; }
-	.month-cell { display: grid; gap: .25rem; justify-items: center; min-height: 58px; padding: .45rem .2rem; border: 1px solid transparent; border-radius: 11px; background: var(--surface-panel); color: var(--text-primary); cursor: pointer; font-family: inherit; }
+	.month-cell { display: grid; gap: .25rem; justify-items: center; min-width: 0; min-height: 58px; padding: .45rem .2rem; border: 1px solid transparent; border-radius: 11px; background: var(--surface-panel); color: var(--text-primary); cursor: pointer; font-family: inherit; }
 	.month-cell.outside { opacity: .35; }
 	.month-cell.selected { border-color: var(--accent); }
 	.month-cell.today .num { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 99px; color: var(--accent-contrast, white); background: var(--accent); }

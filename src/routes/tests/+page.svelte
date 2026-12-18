@@ -15,9 +15,18 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import GrillMeModal from '$lib/components/ui/GrillMeModal.svelte';
+	import { createSectionViewHelper } from '$lib/state/sections';
 
+	$: sec = createSectionViewHelper($tracker.ui, '/tests');
 	// VIEW MODE
 	let viewMode: 'mocks' | 'mistakes' = 'mocks';
+	let lastTestsDefaultView: string | undefined;
+	$: if (sec.defaultView !== lastTestsDefaultView) {
+		lastTestsDefaultView = sec.defaultView;
+		if (!$page.url.searchParams.get('view')) {
+			viewMode = sec.defaultView === 'mistakes' ? 'mistakes' : 'mocks';
+		}
+	}
 
 	$: if ($page.url.searchParams.get('view') === 'mistakes') {
 		viewMode = 'mistakes';
@@ -151,7 +160,8 @@
 		editingTestId = test.id;
 		testCategory = test.category || tab;
 		name = test.name;
-		dateStr = dayKeyOf(new Date(test.date));
+		const parsedTestDate = new Date(test.date);
+		dateStr = Number.isFinite(parsedTestDate.getTime()) ? dayKeyOf(parsedTestDate) : todayKey();
 		totalMarks = Number(test.totalMarks) || 300;
 		autoCalculate = false;
 		selectedPreset = totalMarks === 200 ? 'cet' : totalMarks === 180 ? 'jee-adv' : 'jee-main';
@@ -725,13 +735,17 @@
 	</header>
 
 	{#if viewMode === 'mocks'}
-		<div class="segmented-control category-tabs" style="margin-bottom: 0.5rem;">
+		<div class="sec-flow" style="display: flex; flex-direction: column; gap: 1.15rem;">
+		{#if sec.has('tests-categories')}
+		<div class="segmented-control category-tabs" style="margin-bottom: 0.5rem; order: {sec.orderOf('tests-categories')};">
 			<button class:active={tab === 'Btest'} on:click={() => tab = 'Btest'}>BTest Mocks</button>
 			<button class:active={tab === 'Alt'} on:click={() => tab = 'Alt'}>Alt Mocks</button>
 			<button class:active={tab === 'CET'} on:click={() => tab = 'CET'}>CET Mocks</button>
 		</div>
+		{/if}
 
-		<div class="analytics-grid">
+		{#if sec.has('tests-kpis')}
+		<div class="analytics-grid" style:order={sec.orderOf('tests-kpis')}>
 			<div class="stat-card glass">
 				<span class="stat-label">Total Tests Logged</span>
 				<div class="stat-row">
@@ -780,7 +794,10 @@
 				</div>
 			</div>
 		</div>
+		{/if}
 
+		{#if sec.has('tests-trend')}
+		<div style:order={sec.orderOf('tests-trend')}>
 		<!-- Single Test Baseline Card -->
 		{#if chronologicalTests.length === 1}
 			{@const st = chronologicalTests[0]}
@@ -940,8 +957,11 @@
 				</div>
 			</div>
 		{/if}
+		</div>
+		{/if}
 
-		<div class="tests-list">
+		{#if sec.has('tests-list')}
+		<div class="tests-list" style:order={sec.orderOf('tests-list')}>
 			<div class="tests-list-header">
 				<h2>Past {tab === 'CET' ? 'CET ' : tab} Tests</h2>
 				{#if filteredTests.length > 0}
@@ -1037,8 +1057,9 @@
 				</div>
 			{/if}
 		</div>
-			{#if latestTest && subjectBalance && penaltyImpact}
-				<section class="diagnostics-card glass">
+		{/if}
+			{#if sec.has('tests-diagnostics') && latestTest && subjectBalance && penaltyImpact}
+				<section class="diagnostics-card glass" style:order={sec.orderOf('tests-diagnostics')}>
 					<button
 						type="button"
 						class="diag-head"
@@ -1113,6 +1134,7 @@
 					{/if}
 				</section>
 			{/if}
+		</div>
 	{:else}
 		<div class="filters glass">
 			<div class="filter-group search-group">
@@ -1159,6 +1181,7 @@
 			</div>
 		</div>
 
+		{#if sec.has('tests-mistake-sheet')}
 		<!-- Test Day Paper Sheet Callout Banner -->
 		<div class="sheet-cta-banner glass">
 			<div class="cta-left">
@@ -1173,6 +1196,7 @@
 				<span>Generate Paper Sheet</span>
 			</button>
 		</div>
+		{/if}
 
 		<div class="grid">
 			{#if filteredMistakes.length === 0}

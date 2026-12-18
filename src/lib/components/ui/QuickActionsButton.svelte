@@ -13,6 +13,40 @@
 	} from '$lib/stores/tracker';
 
 	let menuOpen = false;
+	let triggerEl: HTMLButtonElement | null = null;
+	let menuTop = 0;
+	let menuRight = 16;
+
+	function portal(node: HTMLElement) {
+		document.body.appendChild(node);
+		return {
+			destroy() {
+				if (node.parentNode) {
+					node.parentNode.removeChild(node);
+				}
+			}
+		};
+	}
+
+	function updateMenuPosition() {
+		if (!triggerEl || typeof window === 'undefined') return;
+		const rect = triggerEl.getBoundingClientRect();
+		if (rect.width === 0 && rect.height === 0) {
+			menuOpen = false;
+			return;
+		}
+		menuTop = Math.round(rect.bottom + 10);
+		menuRight = Math.max(12, Math.round(window.innerWidth - rect.right));
+	}
+
+	function toggleMenu() {
+		if (!menuOpen) {
+			updateMenuPosition();
+			menuOpen = true;
+		} else {
+			menuOpen = false;
+		}
+	}
 
 	$: if (typeof document !== 'undefined') {
 		if (menuOpen) {
@@ -39,27 +73,38 @@
 	}
 </script>
 
-<svelte:window on:keydown={(e) => {
-	if (e.key === 'Escape' && menuOpen) {
-		menuOpen = false;
-	}
-}} />
+<svelte:window
+	on:keydown={(e) => {
+		if (e.key === 'Escape' && menuOpen) {
+			menuOpen = false;
+		}
+	}}
+	on:resize={() => {
+		if (menuOpen) updateMenuPosition();
+	}}
+	on:scroll={() => {
+		if (menuOpen) updateMenuPosition();
+	}}
+/>
 
 {#if menuOpen}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
+		use:portal
 		class="quick-actions-backdrop"
 		role="button"
 		tabindex="-1"
 		aria-label="Close menu"
 		on:click|stopPropagation|preventDefault={() => (menuOpen = false)}
+		on:outrostart={(e) => { e.currentTarget.style.pointerEvents = 'none'; }}
 		transition:fade={{ duration: 150 }}
 	></div>
 {/if}
 
 <div class="quick-actions-wrapper">
 	<button
+		bind:this={triggerEl}
 		type="button"
 		class="quick-actions-btn"
 		class:active={menuOpen}
@@ -67,7 +112,7 @@
 		title={menuOpen ? 'Close Quick Actions' : 'Quick Actions Hub (⚡)'}
 		aria-expanded={menuOpen}
 		aria-haspopup="menu"
-		on:click|stopPropagation={() => (menuOpen = !menuOpen)}
+		on:click|stopPropagation={toggleMenu}
 	>
 		<span class="btn-icon" class:rotate={menuOpen}>
 			<NavIcon name={menuOpen ? 'x' : 'bolt'} size={16} />
@@ -78,10 +123,13 @@
 		<!-- svelte-ignore a11y_click_events_have_key_events -->
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
+			use:portal
 			class="fab-menu"
 			role="menu"
 			tabindex="-1"
+			style="top: {menuTop}px; right: {menuRight}px;"
 			transition:fly={{ y: -8, duration: 180 }}
+			on:outrostart={(e) => { e.currentTarget.style.pointerEvents = 'none'; }}
 			on:click|stopPropagation
 		>
 			<div class="menu-head">
@@ -272,10 +320,10 @@
 	}
 
 	.fab-menu {
-		position: absolute;
-		top: calc(100% + 10px);
-		right: 0;
+		position: fixed;
 		width: 290px;
+		max-height: calc(100dvh - 80px);
+		overflow-y: auto;
 		background: var(--surface-popup, rgba(18, 16, 32, 0.96));
 		border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
 		border-radius: 20px;
@@ -427,7 +475,6 @@
 
 		.fab-menu {
 			width: min(calc(100vw - 24px), 290px);
-			right: 0;
 		}
 	}
 </style>

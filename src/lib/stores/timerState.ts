@@ -1,6 +1,6 @@
 import { writable, get, type Writable } from 'svelte/store';
 import { browser } from '$app/environment';
-import { tracker, updateTracker, recordFocus, celebration, type StopwatchReport } from '$lib/stores/tracker';
+import { tracker, hydration, updateTracker, recordFocus, celebration, type StopwatchReport } from '$lib/stores/tracker';
 import { playChime } from '$lib/services/chime';
 import { notifyUser } from '$lib/utils/notifications';
 import { formatClock } from '$lib/state/dates';
@@ -90,7 +90,13 @@ function loadSavedSession(): ActiveTimerSession {
 		const raw = localStorage.getItem(STORAGE_KEY);
 		if (!raw) return def;
 		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return def;
 		const s: ActiveTimerSession = { ...def, ...parsed };
+		if (!Number.isFinite(s.focusLen) || s.focusLen < 1) s.focusLen = def.focusLen;
+		if (!Number.isFinite(s.shortLen) || s.shortLen < 1) s.shortLen = def.shortLen;
+		if (!Number.isFinite(s.longLen) || s.longLen < 1) s.longLen = def.longLen;
+		if (!Number.isFinite(s.elapsed) || s.elapsed < 0) s.elapsed = 0;
+		if (!Number.isFinite(s.remaining) || s.remaining < 0) s.remaining = s.focusLen * 60;
 
 		const now = Date.now();
 		// Restore stopwatch
@@ -110,14 +116,26 @@ function loadSavedSession(): ActiveTimerSession {
 				s.running = false;
 				s.countdownEndsAt = null;
 				if (s.tab === 'focus' && s.phase === 'focus') {
-					const completedLen = s.focusLen;
+					const completedLen = Math.max(s.focusLen, s.activeLen || s.focusLen);
 					const activity = s.focusKind === 'questions' ? 'Focus · Questions' : s.focusKind === 'revision' ? 'Focus · Revision' : 'Focus · Theory';
 					const startedEpochMin = s.sessionStartedEpochMin || Math.floor(expiredAt / 60000) - completedLen;
 					const snap = { ...s, sessionStartedEpochMin: startedEpochMin };
 					s.phase = 'break';
 					s.remaining = s.shortLen * 60;
 					queueMicrotask(() => {
-						logSession(completedLen, activity, snap);
+						if (get(hydration) === 'ready') {
+							logSession(completedLen, activity, snap);
+						} else {
+							let unsub: (() => void) | undefined;
+							unsub = hydration.subscribe((status) => {
+								if (status === 'ready') {
+									unsub?.();
+									logSession(completedLen, activity, snap);
+								} else if (status === 'error') {
+									unsub?.();
+								}
+							});
+						}
 						saveSession(get(timerSession));
 					});
 				} else if (s.tab === 'focus' && s.phase === 'break') {
@@ -170,6 +188,7 @@ function saveSession(s: ActiveTimerSession) {
 }
 
 let tickTimer: ReturnType<typeof setInterval> | undefined;
+let pendingCompleteTimer: ReturnType<typeof setTimeout> | undefined;
 
 type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 let invokeTauri: TauriInvoke | null = null;
@@ -213,6 +232,10 @@ function stopTicking() {
 		clearInterval(tickTimer);
 		tickTimer = undefined;
 	}
+	if (pendingCompleteTimer) {
+		clearTimeout(pendingCompleteTimer);
+		pendingCompleteTimer = undefined;
+	}
 }
 
 function shouldChime(kind: 'focus' | 'break') {
@@ -239,6 +262,7 @@ function logSession(minutes: number, activity: string, s: ActiveTimerSession) {
 
 function onCountdownComplete() {
 	if (isHudWindow) return;
+	pendingCompleteTimer = undefined;
 	stopTicking();
 	timerSession.update((s) => {
 		s.running = false;
@@ -246,11 +270,12 @@ function onCountdownComplete() {
 		const pom = get(tracker)?.pom || DEFAULT_POMODORO;
 
 		if (s.tab === 'focus' && s.phase === 'focus') {
-			logSession(s.focusLen, s.focusKind === 'questions' ? 'Focus · Questions' : s.focusKind === 'revision' ? 'Focus · Revision' : 'Focus · Theory', s);
+			const completedMinutes = Math.max(s.focusLen, s.activeLen || s.focusLen);
+			logSession(completedMinutes, s.focusKind === 'questions' ? 'Focus · Questions' : s.focusKind === 'revision' ? 'Focus · Revision' : 'Focus · Theory', s);
 			if (shouldChime('focus')) playChime('up');
 			if (typeof document !== 'undefined' && document.hidden) {
 				notifyUser('🎯 Focus session complete!', {
-					body: `Great job! ${s.focusLen} minutes of deep focus completed. Time for a break!`,
+					body: `Great job! ${completedMinutes} minutes of deep focus completed. Time for a break!`,
 					tag: 'timer-complete'
 				});
 			}
@@ -301,24 +326,30 @@ function tick() {
 		if (!s.running) return s;
 
 		if (s.tab === 'stopwatch') {
+			const prevElapsed = s.elapsed;
 			if (s.countUpStartedAt != null) {
-				s.elapsed = Math.round((nowMs - s.countUpStartedAt) / 1000);
+				s.elapsed = Math.max(0, Math.round((nowMs - s.countUpStartedAt) / 1000));
 			}
-			computeDerived(s);
-			saveSession(s);
+			if (s.elapsed !== prevElapsed) {
+				computeDerived(s);
+				saveSession(s);
+			}
 			return s;
 		}
 
 		if (s.countdownEndsAt != null) {
+			const prevRemaining = s.remaining;
 			s.remaining = Math.max(0, Math.round((s.countdownEndsAt - nowMs) / 1000));
-			computeDerived(s);
+			if (s.remaining !== prevRemaining || s.remaining === 0) {
+				computeDerived(s);
+			}
 			if (s.remaining === 0) {
 				s.running = false;
 				s.countdownEndsAt = null;
 				stopTicking();
 				saveSession(s);
-				setTimeout(onCountdownComplete, 10);
-			} else {
+				pendingCompleteTimer = setTimeout(onCountdownComplete, 10);
+			} else if (s.remaining !== prevRemaining) {
 				saveSession(s);
 			}
 		}
@@ -391,6 +422,7 @@ export function primaryTimerAction() {
 }
 
 export function startFocusSession(minutes = 25) {
+	if (!Number.isFinite(minutes)) return;
 	stopTicking();
 	timerSession.update((s) => {
 		const length = Math.max(1, Math.min(240, Math.round(minutes)));
@@ -410,9 +442,12 @@ export function startFocusSession(minutes = 25) {
 }
 
 export function beginCountdown(seconds: number) {
+	if (!Number.isFinite(seconds) || seconds <= 0) return;
 	timerSession.update((s) => {
-		s.remaining = seconds;
-		s.countdownEndsAt = Date.now() + seconds * 1000;
+		const safeSecs = Math.max(1, Math.round(seconds));
+		s.sessionStartedEpochMin = s.sessionStartedEpochMin || Math.floor(Date.now() / 60000);
+		s.remaining = safeSecs;
+		s.countdownEndsAt = Date.now() + safeSecs * 1000;
 		s.running = true;
 		startTicking();
 		computeDerived(s);
@@ -526,12 +561,13 @@ export function aiStart(subject: string, seconds: number, chapter: string, mode:
 			s.running = true;
 			startTicking();
 		} else {
+			const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds) : 25 * 60;
 			s.tab = 'focus';
 			s.phase = 'focus';
 			s.focusChapter = chapter;
-			s.focusLen = Math.floor(seconds / 60);
-			s.remaining = seconds;
-			s.countdownEndsAt = Date.now() + seconds * 1000;
+			s.focusLen = Math.max(1, Math.round(safeSeconds / 60));
+			s.remaining = safeSeconds;
+			s.countdownEndsAt = Date.now() + safeSeconds * 1000;
 			s.running = true;
 			startTicking();
 		}
@@ -561,6 +597,7 @@ export function switchTimerTab(next: TimerTab) {
 
 		s.tab = next;
 		s.phase = 'focus';
+		s.sessionStartedEpochMin = 0;
 		s.remaining = (next === 'focus' ? s.focusLen : next === 'short' ? s.shortLen : s.longLen) * 60;
 		s.elapsed = 0;
 
@@ -611,6 +648,7 @@ export function setFocusKind(kind: 'questions' | 'theory' | 'revision') {
 }
 
 export function setPomodoroMinutes(minutes: number) {
+	if (!Number.isFinite(minutes)) return;
 	timerSession.update((s) => {
 		if (s.running) return s;
 		const mins = Math.max(1, Math.min(240, Math.round(minutes)));

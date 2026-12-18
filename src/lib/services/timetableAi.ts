@@ -301,7 +301,9 @@ ${text.substring(0, 80000)}
 			body: JSON.stringify({
 				history: [{ role: 'user', parts: [{ text: prompt }] }],
 				jsonMode: true
-			})
+			}),
+			// Match the serverless ceiling so a stuck request falls back instead of hanging the import.
+			signal: AbortSignal.timeout(60_000)
 		});
 
 		if (res.ok) {

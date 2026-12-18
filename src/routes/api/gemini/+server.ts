@@ -290,7 +290,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		try {
 			clientIp = getClientAddress();
 		} catch {}
-		if (!clientIp) {
+		if (!clientIp || clientIp === 'unknown') {
 			clientIp = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
 		}
 
@@ -341,10 +341,15 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 						!id.includes('whisper') && !id.includes('tts') && !id.includes('embed') && !id.includes('guard') && !id.includes('vision')
 					);
 					if (textModels.length) {
-						groqCandidateModels = [
-							...textModels.filter(id => id.includes('70b') || id.includes('llama-3.3')),
-							...textModels.filter(id => !id.includes('70b') && !id.includes('llama-3.3'))
-						];
+						const rankGroqModel = (id: string) => {
+							if (id === 'llama-3.3-70b-versatile') return 0;
+							if (id.includes('llama-3.3')) return 1;
+							if (id === 'llama-3.1-8b-instant') return 2;
+							if (jsonMode && (id.includes('deepseek') || id.includes('compound'))) return 5;
+							if (id.includes('70b')) return 3;
+							return 4;
+						};
+						groqCandidateModels = [...textModels].sort((a, b) => rankGroqModel(a) - rankGroqModel(b));
 					}
 				}
 			}

@@ -77,7 +77,7 @@ export const defaultElo = (): Record<'P' | 'C' | 'M', number> => ({
 });
 
 const average = (ratings: Record<string, number> | undefined) => {
-	const values = Object.values(ratings ?? {});
+	const values = Object.values(ratings ?? {}).filter((v) => Number.isFinite(v));
 	return values.length ? values.reduce((a, b) => a + b, 0) / values.length : SEASON_START_ELO;
 };
 
@@ -87,18 +87,25 @@ export const tierEloOf = (g: Gamification | undefined) =>
 
 export function recordPeaks(g: Gamification) {
 	const peak = (g.peak ??= { tierElo: 0, subject: {} });
-	peak.tierElo = Math.max(peak.tierElo, Math.round(tierEloOf(g)));
-	for (const [sub, value] of Object.entries(g.elo)) peak.subject[sub] = Math.max(peak.subject[sub] ?? 0, Math.round(value));
+	const tier = tierEloOf(g);
+	if (Number.isFinite(tier)) {
+		peak.tierElo = Math.max(Number.isFinite(peak.tierElo) ? peak.tierElo : 0, Math.round(tier));
+	}
+	for (const [sub, value] of Object.entries(g.elo ?? {})) {
+		if (!Number.isFinite(value)) continue;
+		const prevPeak = Number.isFinite(peak.subject[sub]) ? peak.subject[sub] : 0;
+		peak.subject[sub] = Math.max(prevPeak, Math.round(value));
+	}
 }
 
 /** Apply one graded attempt to skill Elo (and season Elo once prestiged), then refresh peaks. */
 export function applyEloResult(g: Gamification, sub: string, accuracy: number, floor = 100, weight = 1.0) {
 	const elo = g.elo as Record<string, number>;
-	const current = elo[sub] ?? SEASON_START_ELO;
+	const current = Number.isFinite(elo[sub]) ? elo[sub] : SEASON_START_ELO;
 	elo[sub] = Math.max(floor, current + calculateEloChange(current, accuracy, weight));
 	if (g.prestige?.count) {
 		const seasonElo = (g.prestige.seasonElo ??= {});
-		const season = seasonElo[sub] ?? SEASON_START_ELO;
+		const season = Number.isFinite(seasonElo[sub]) ? seasonElo[sub] : SEASON_START_ELO;
 		seasonElo[sub] = Math.max(floor, season + calculateEloChange(season, accuracy, weight));
 	}
 	recordPeaks(g);

@@ -79,21 +79,19 @@ export const GET: RequestHandler = async ({ url }) => {
 		throw error(400, 'Invalid URL format');
 	}
 
-	try {
-		const controller = new AbortController();
-		const timeout = setTimeout(() => controller.abort(), 15_000);
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), 15_000);
 
+	try {
 		let response: Response | null = null;
 		for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
 			// 1. Enforce HTTPS only on every hop
 			if (currentUrl.protocol !== 'https:') {
-				clearTimeout(timeout);
 				throw error(400, 'Only secure HTTPS image URLs are supported');
 			}
 
 			// 2. Block private/internal addresses on every hop
 			if (isPrivateIpOrHost(currentUrl.hostname)) {
-				clearTimeout(timeout);
 				throw error(403, 'Access to private or local network resources is forbidden');
 			}
 
@@ -108,12 +106,11 @@ export const GET: RequestHandler = async ({ url }) => {
 
 			if (response.status >= 300 && response.status < 400) {
 				const location = response.headers.get('location');
+				await response.body?.cancel();
 				if (!location) {
-					clearTimeout(timeout);
 					throw error(502, 'Upstream redirect missing Location header');
 				}
 				if (hop === MAX_REDIRECTS) {
-					clearTimeout(timeout);
 					throw error(502, 'Too many redirects');
 				}
 				currentUrl = new URL(location, currentUrl);
@@ -121,8 +118,6 @@ export const GET: RequestHandler = async ({ url }) => {
 			}
 			break;
 		}
-
-		clearTimeout(timeout);
 
 		if (!response || !response.ok) {
 			const status = response?.status || 502;
@@ -192,5 +187,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		if (e?.status) throw e;
 		console.error('Proxy fetch failed:', e);
 		throw error(500, `Failed to proxy image: ${e?.message || 'Network error'}`);
+	} finally {
+		clearTimeout(timeout);
 	}
 };

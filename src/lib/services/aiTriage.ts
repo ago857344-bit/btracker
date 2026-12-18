@@ -34,10 +34,18 @@ Example:
 
     try {
         const result = await askGemini(prompt);
-        // Clean markdown backticks if present
-        const cleaned = result.replace(/```json/g, '').replace(/```/g, '').trim();
+        const match = result.match(/\{[\s\S]*\}/);
+        const cleaned = match ? match[0] : result.replace(/```json/g, '').replace(/```/g, '').trim();
         const parsed = JSON.parse(cleaned);
-        return parsed;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+        const allowed = new Set(['High ROI', 'Time Trap', 'Normal', 'Core']);
+        const clean: Record<string, 'High ROI' | 'Time Trap' | 'Normal' | 'Core'> = {};
+        for (const [id, category] of Object.entries(parsed)) {
+            if (typeof category !== 'string') continue;
+            const trimmed = category.trim();
+            if (allowed.has(trimmed)) clean[id] = trimmed as 'High ROI' | 'Time Trap' | 'Normal' | 'Core';
+        }
+        return clean;
     } catch (e) {
         console.error("AI Triage failed:", e);
         return {};

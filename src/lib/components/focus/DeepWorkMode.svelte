@@ -27,11 +27,14 @@
 
 	$: focusPet = $tracker.settings?.focusPet || 'orb';
 	let isShattering = false;
+	let exitShatterTimer: ReturnType<typeof setTimeout> | undefined;
 
 	function handleExit() {
+		if (isShattering) return;
 		if (running && phase === 'focus') {
 			isShattering = true;
-			setTimeout(() => {
+			exitShatterTimer = setTimeout(() => {
+				exitShatterTimer = undefined;
 				dispatch('exit');
 			}, 800);
 		} else {
@@ -292,6 +295,7 @@
 	$: totalOpenTasksCount = openPlannerTasks.length + openTodos.length;
 
 	onDestroy(() => {
+		clearTimeout(exitShatterTimer);
 		stopProcedural();
 		if (audioCtx) {
 			audioCtx.close().catch(() => {});

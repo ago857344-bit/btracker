@@ -28,6 +28,9 @@
 	import InfoTip from '$lib/components/ui/InfoTip.svelte';
 	import DailyActivity from '$lib/components/focus/DailyActivity.svelte';
 	import ActivityMap from '$lib/components/focus/ActivityMap.svelte';
+	import { createSectionViewHelper } from '$lib/state/sections';
+
+	$: sec = createSectionViewHelper($tracker.ui, '/focus');
 	import StudyAnalysis from '$lib/components/focus/StudyAnalysis.svelte';
 	import SubjectLeaderboard from '$lib/components/focus/SubjectLeaderboard.svelte';
 	import WeeklyReportCard from '$lib/components/focus/WeeklyReportCard.svelte';
@@ -161,34 +164,79 @@
 	let locked = false; 
 	let touchStartX = 0;
 	let touchStartY = 0;
+	let touchStartTime = 0;
+	let startScrollY = 0;
 	let touchEndX = 0;
 	let touchEndY = 0;
 	let isTouchSwiping = false;
 	let slideDirection = 1;
 
 	function handleTouchStart(e: TouchEvent) {
+		if (e.touches.length !== 1) {
+			isTouchSwiping = false;
+			return;
+		}
+
 		const target = e.target as HTMLElement | null;
-		if (target?.closest('input, select, textarea, button, [role="slider"], .slider')) {
+		if (target?.closest('input, select, textarea, button, a, [role="button"], [role="slider"], .slider')) {
 			isTouchSwiping = false;
 			return;
 		}
 		isTouchSwiping = true;
-		touchStartX = e.changedTouches[0].screenX;
-		touchStartY = e.changedTouches[0].screenY;
+		touchStartX = e.touches[0].clientX;
+		touchStartY = e.touches[0].clientY;
+		touchStartTime = Date.now();
+		startScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+	}
+
+	function handleTouchMove(e: TouchEvent) {
+		if (!isTouchSwiping || e.touches.length !== 1) {
+			isTouchSwiping = false;
+			return;
+		}
+
+		const currentX = e.touches[0].clientX;
+		const currentY = e.touches[0].clientY;
+		const dy = Math.abs(currentY - touchStartY);
+		const dx = Math.abs(currentX - touchStartX);
+
+		if (dy > 20 || (dy > 10 && dy > dx)) {
+			isTouchSwiping = false;
+			return;
+		}
+
+		if (typeof window !== 'undefined' && Math.abs(window.scrollY - startScrollY) > 6) {
+			isTouchSwiping = false;
+		}
+	}
+
+	function handleTouchCancel() {
+		isTouchSwiping = false;
+		touchStartX = 0;
+		touchStartY = 0;
+		touchStartTime = 0;
 	}
 
 	function handleTouchEnd(e: TouchEvent) {
 		if (!isTouchSwiping) return;
 		isTouchSwiping = false;
-		touchEndX = e.changedTouches[0].screenX;
-		touchEndY = e.changedTouches[0].screenY;
+
+		if (e.changedTouches.length !== 1) return;
+
+		const elapsed = Date.now() - touchStartTime;
+		if (elapsed < 50 || elapsed > 350) return;
+
+		if (typeof window !== 'undefined' && Math.abs(window.scrollY - startScrollY) > 6) return;
+
+		touchEndX = e.changedTouches[0].clientX;
+		touchEndY = e.changedTouches[0].clientY;
 		handleSwipe();
 	}
 
 	function handleSwipe() {
 		const diffX = touchEndX - touchStartX;
 		const diffY = touchEndY - touchStartY;
-		if (Math.abs(diffX) < 60 || Math.abs(diffX) <= Math.abs(diffY) * 1.8) return;
+		if (Math.abs(diffX) < 75 || Math.abs(diffX) <= Math.abs(diffY) * 2.5 || Math.abs(diffY) >= 35) return;
 		
 		const currentIndex = TABS.findIndex(t => t.id === tab);
 		if (diffX < 0 && currentIndex < TABS.length - 1) {
@@ -485,6 +533,7 @@
 	onDestroy(() => {
 		if (clockTimer) clearInterval(clockTimer);
 		try { ambient?.src.stop(); } catch { /* noop */ }
+		try { void ambient?.ctx.close(); } catch { /* noop */ }
 	});
 </script>
 
@@ -504,6 +553,7 @@
 		</div>
 	</header>
 
+	{#if sec.has('focus-toolbar')}
 	<div class="toolbar">
 		<button type="button" class="tb accent" on:click={() => (logOpen = true)}><NavIcon name="plus" size={14} /> LOG</button>
 		<button type="button" class="tb" class:on={deepWorkMode} disabled={tab === 'stopwatch' ? !swValid : !focusValid} title={tab === 'stopwatch' && !swValid ? 'Select subject and chapter to enter Deep Work' : !focusValid ? 'Select subject and chapter to enter Deep Work' : 'Deep Work Mode'} on:click={() => (deepWorkMode = !deepWorkMode)}><NavIcon name="expand" size={14} /> DEEP WORK</button>
@@ -561,6 +611,7 @@
 		<button type="button" class="ic" class:on={locked} title={locked ? 'Unlock controls' : 'Lock controls'} on:click={() => (locked = !locked)}><NavIcon name="lock" size={15} /></button>
 		<button type="button" class="ic" class:on={showSettings} title="Timer settings" on:click={() => (showSettings = !showSettings)}><NavIcon name="sliders" size={15} /></button>
 	</div>
+	{/if}
 
 	<div class="tabs" role="tablist">
 		{#each TABS as t}
@@ -568,8 +619,17 @@
 		{/each}
 	</div>
 
-	<div class="layout" role="region" aria-label="Timer Stage" on:touchstart={handleTouchStart} on:touchend={handleTouchEnd}>
-		<div class="timer-column">
+	<div
+		class="layout"
+		role="region"
+		aria-label="Timer Stage"
+		on:touchstart={handleTouchStart}
+		on:touchmove={handleTouchMove}
+		on:touchend={handleTouchEnd}
+		on:touchcancel={handleTouchCancel}
+	>
+		{#if sec.has('focus-stage')}
+		<div class="timer-column" style:order={sec.orderOf('focus-stage')}>
 			<div class="stage-wrapper">
 			{#key tab}
 				<div class="stage card">
@@ -708,9 +768,12 @@
 		{/key}
 			</div>
 		</div>
+		{/if}
 
-		<div class="side">
-			<div class="stat-grid">
+		{#if sec.has('focus-kpis') || sec.has('focus-peak') || sec.has('focus-health') || sec.has('focus-goal')}
+		<div class="side" style:order={Math.min(sec.orderOf('focus-kpis'), sec.orderOf('focus-peak'), sec.orderOf('focus-health'), sec.orderOf('focus-goal'))}>
+			{#if sec.has('focus-kpis')}
+			<div class="stat-grid" style:order={sec.orderOf('focus-kpis')}>
 				<div class="stat card">
 					<span class="k">WEEKLY TOTAL <InfoTip text="TOTAL TIME SPENT IN FOCUS SESSIONS FOR THE SELECTED PERIOD." /></span>
 					<b><AnimatedNumber value={$weeklyFocusMinutes} format={formatMinutes} /></b>
@@ -737,8 +800,10 @@
 					{/if}
 				</div>
 			</div>
+			{/if}
 
-			<div class="card peak">
+			{#if sec.has('focus-peak')}
+			<div class="card peak" style:order={sec.orderOf('focus-peak')}>
 				<span class="picon"><NavIcon name="sunrise" size={16} /></span>
 				<div>
 					<span class="k">PEAK PRODUCTIVITY</span>
@@ -750,8 +815,10 @@
 					{/if}
 				</div>
 			</div>
+			{/if}
 
-			<div class="card health">
+			{#if sec.has('focus-health')}
+			<div class="card health" style:order={sec.orderOf('focus-health')}>
 				<span class="k">SUBJECT HEALTH</span>
 				<ul>
 					{#each $subjectHealth as entry (entry.code)}
@@ -763,8 +830,10 @@
 					{/each}
 				</ul>
 			</div>
+			{/if}
 
-			<div class="card goal">
+			{#if sec.has('focus-goal')}
+			<div class="card goal" style:order={sec.orderOf('focus-goal')}>
 				<div class="goal-head">
 					<span>WEEKLY GOAL: {weekGoalH}H</span>
 					<b>{goalPct}% COMPLETE</b>
@@ -775,17 +844,45 @@
 					<button type="button" class="sliders-btn" on:click={() => { milestoneHours = weekGoalH; milestoneOpen = true; }}><NavIcon name="sliders" size={13} /> Edit</button>
 				</div>
 			</div>
+			{/if}
 		</div>
+		{/if}
 	</div>
 
+	{#if sec.has('focus-ghost') || sec.has('focus-daily-activity') || sec.has('focus-activity-map') || sec.has('focus-leaderboard') || sec.has('focus-analysis') || sec.has('focus-weekly-report')}
 	<div class="analytics">
-		<GhostPacer activeSessionSeconds={currentActiveSeconds} {accent} />
-		<DailyActivity />
-		<ActivityMap />
-		<SubjectLeaderboard />
-		<StudyAnalysis />
-		<WeeklyReportCard />
+		{#if sec.has('focus-ghost')}
+			<div class="analytics-slot" style:order={sec.orderOf('focus-ghost')}>
+				<GhostPacer activeSessionSeconds={currentActiveSeconds} {accent} />
+			</div>
+		{/if}
+		{#if sec.has('focus-daily-activity')}
+			<div class="analytics-slot" style:order={sec.orderOf('focus-daily-activity')}>
+				<DailyActivity />
+			</div>
+		{/if}
+		{#if sec.has('focus-activity-map')}
+			<div class="analytics-slot" style:order={sec.orderOf('focus-activity-map')}>
+				<ActivityMap />
+			</div>
+		{/if}
+		{#if sec.has('focus-leaderboard')}
+			<div class="analytics-slot" style:order={sec.orderOf('focus-leaderboard')}>
+				<SubjectLeaderboard />
+			</div>
+		{/if}
+		{#if sec.has('focus-analysis')}
+			<div class="analytics-slot" style:order={sec.orderOf('focus-analysis')}>
+				<StudyAnalysis />
+			</div>
+		{/if}
+		{#if sec.has('focus-weekly-report')}
+			<div class="analytics-slot" style:order={sec.orderOf('focus-weekly-report')}>
+				<WeeklyReportCard />
+			</div>
+		{/if}
 	</div>
+	{/if}
 </section>
 
 <StopwatchReportModal bind:open={reportOpen} {report} on:save={onSaveReport} />
@@ -994,7 +1091,7 @@
 	.layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 1.2rem; align-items: stretch; }
 	.timer-column { display: flex; flex-direction: column; gap: 1.2rem; width: 100%; min-width: 0; height: 100%; }
 	.card { padding: 1.3rem 1.4rem; border: 1px solid var(--border-subtle); border-radius: 20px; background: var(--surface-panel); box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.06); }
-	.stage { display: grid; justify-items: center; align-content: center; gap: 1.05rem; text-align: center; height: 100%; box-sizing: border-box; }
+	.stage { position: relative; overflow: hidden; display: grid; justify-items: center; align-content: center; gap: 1.05rem; text-align: center; height: 100%; box-sizing: border-box; }
 
 	.settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: .8rem; width: 100%; padding: .9rem 1rem; border: 1px dashed var(--border-subtle); border-radius: 14px; background: var(--surface-subtle); text-align: left; }
 	.field { display: grid; gap: .3rem; }
@@ -1036,6 +1133,8 @@
 
 	.dial {
 		position: relative;
+		width: 100%;
+		max-width: 280px;
 		margin: .3rem 0;
 		display: grid;
 		place-items: center;
@@ -1142,9 +1241,9 @@
 	}
 	.ghost:disabled { opacity: .45; }
 
-	.side { display: grid; gap: .8rem; }
-	.stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
-	.stat { display: grid; gap: .25rem; padding: 1.1rem 1.2rem; }
+	.side { display: grid; gap: .8rem; min-width: 0; }
+	.stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+	.stat { display: grid; gap: .25rem; min-width: 0; padding: 1.1rem 1.2rem; }
 	.k { display: flex; align-items: center; gap: .35rem; color: var(--text-secondary); font-size: .6rem; font-weight: 800; letter-spacing: .09em; }
 	.stat b { font-size: 1.45rem; font-weight: 800; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
 	.stat b small { margin-left: .25rem; font-size: .68rem; font-weight: 750; color: var(--text-secondary); }
@@ -1172,6 +1271,8 @@
 
 	.analytics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; align-items: stretch; }
 	.analytics > :global(*) { height: 100%; box-sizing: border-box; }
+	.analytics-slot { min-width: 0; display: flex; flex-direction: column; height: 100%; }
+	.analytics-slot > :global(*) { flex: 1 1 auto; height: 100%; }
 
 	.report-list { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
 	.report-list li { display: flex; align-items: center; gap: .6rem; padding: .6rem .7rem; border: 1px solid var(--border-subtle); border-radius: 11px; }
@@ -1190,7 +1291,7 @@
 	.bump-row { display: flex; gap: .45rem; margin-top: .8rem; }
 	.bump { flex: 1; padding: .5rem; border: 1px solid var(--border-subtle); border-radius: 10px; color: var(--accent); background: var(--accent-soft); font-size: .76rem; font-weight: 800; }
 
-	@media (max-width: 1020px) { .layout { grid-template-columns: minmax(0, 1fr); } .stat-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } }
+	@media (max-width: 1020px) { .layout { grid-template-columns: minmax(0, 1fr); } .analytics { grid-template-columns: minmax(0, 1fr); } .stat-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } }
 	@media (max-width: 768px) {
 		.layout { grid-template-columns: 1fr !important; min-width: 0; }
 		.timer-column, .stage-wrapper { min-width: 0; }

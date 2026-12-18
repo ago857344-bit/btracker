@@ -7,9 +7,12 @@
 	import { globalTimer } from '$lib/stores/timerState';
 	import { 
 		dailyProgress, streakDays, tracker, updateTracker, 
-		toggleTask, subjectSolvedTotals, setExamDate 
+		toggleTask, subjectSolvedTotals, setExamDate, customizingHome 
 	} from '$lib/stores/tracker';
-	import { formatMinutes, todayKey, addDaysKey, focusMinutesOn } from '$lib/state/dates';
+	import PremadeCustomizeBar from '$lib/components/dashboard/PremadeCustomizeBar.svelte';
+	import PremadeSectionControls from '$lib/components/dashboard/PremadeSectionControls.svelte';
+	import { resolvePremadeSections } from '$lib/dashboard/premade';
+	import { formatMinutes, todayKey, addDaysKey, focusMinutesOn, dayKeyOf } from '$lib/state/dates';
 	import { SUBJECTS, subjectName, subjectColor } from '$lib/state/subjects';
 	import { chaptersByPriority } from '$lib/stores/recall-selectors';
 	import { chapterStats } from '$lib/state/questions';
@@ -44,20 +47,36 @@
 		if (timerInterval) clearInterval(timerInterval);
 	});
 
+	function getUpcomingExamTarget(): number {
+		const currentYear = new Date().getFullYear();
+		const candidates = [
+			new Date(`${currentYear}-01-24T09:00:00`).getTime(),
+			new Date(`${currentYear}-04-06T09:00:00`).getTime(),
+			new Date(`${currentYear}-05-24T09:00:00`).getTime(),
+			new Date(`${currentYear + 1}-01-24T09:00:00`).getTime(),
+			new Date(`${currentYear + 1}-05-24T09:00:00`).getTime()
+		];
+		return candidates.find((t) => t > Date.now()) ?? new Date(`${currentYear + 1}-01-24T09:00:00`).getTime();
+	}
+
+	const fallbackExamDate = dayKeyOf(new Date(getUpcomingExamTarget()));
 	let editingTarget = false;
-	let customDateInput = $tracker.meta.exam || '2026-05-24';
+	let customDateInput = $tracker.meta.exam || fallbackExamDate;
 	let customTitleInput = 'IIT Entrance Window';
 
-	$: examTarget = $tracker.meta.exam 
-		? new Date($tracker.meta.exam.includes('T') ? $tracker.meta.exam : $tracker.meta.exam + 'T09:00:00').getTime() 
-		: new Date('2026-05-24T09:00:00').getTime();
+	$: rawExamTarget = $tracker.meta.exam
+		? new Date($tracker.meta.exam.includes('T') ? $tracker.meta.exam : $tracker.meta.exam + 'T09:00:00').getTime()
+		: getUpcomingExamTarget();
+	$: examTarget = Number.isFinite(rawExamTarget) ? rawExamTarget : getUpcomingExamTarget();
 	$: diffMs = Math.max(0, examTarget - now);
 	$: countdownDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
 	$: countdownHours = Math.floor((diffMs / (1000 * 60 * 60)) % 24);
 	$: countdownMins = Math.floor((diffMs / (1000 * 60)) % 60);
 
 	function formatExamDisplay(dateStr?: string | null): string {
-		if (!dateStr) return 'Sunday, May 24, 2026';
+		if (!dateStr) {
+			return new Date(getUpcomingExamTarget()).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+		}
 		try {
 			const d = new Date(dateStr.includes('T') ? dateStr : dateStr + 'T09:00:00');
 			if (isNaN(d.getTime())) return dateStr;
@@ -70,9 +89,9 @@
 	$: customPresetLabel = (() => {
 		const ex = $tracker.meta.exam;
 		if (!ex) return 'JEE ADVANCED';
-		if (ex.startsWith('2026-01') || ex.startsWith('2025-01')) return 'JEE MAIN JAN';
-		if (ex.startsWith('2026-04') || ex.startsWith('2025-04')) return 'JEE MAIN APR';
-		if (ex.startsWith('2026-05') || ex.startsWith('2025-05')) return 'JEE ADVANCED';
+		if (/^\d{4}-01-/.test(ex)) return 'JEE MAIN JAN';
+		if (/^\d{4}-04-/.test(ex)) return 'JEE MAIN APR';
+		if (/^\d{4}-05-/.test(ex)) return 'JEE ADVANCED';
 		return 'CUSTOM TARGET';
 	})();
 
@@ -246,6 +265,21 @@
 			$globalTimer.stop();
 		}
 	}
+
+	$: isEditing = deviceMode === 'auto' && $customizingHome;
+	$: sections = resolvePremadeSections('focus', $tracker.ui?.premadeCustomizations?.focus);
+	$: sectionById = Object.fromEntries(sections.map((s) => [s.id, s]));
+	$: isSecVisible = (id: string) => sectionById[id]?.visible ?? true;
+	$: secOrder = (id: string) => sectionById[id]?.order ?? 0;
+	$: mainSections = sections.filter((s) => s.group === 'main');
+	$: sideSections = sections.filter((s) => s.group === 'side');
+	$: canMoveSec = (id: string, group: 'main' | 'side', dir: -1 | 1) => {
+		const list = group === 'main' ? mainSections : sideSections;
+		const idx = list.findIndex((s) => s.id === id);
+		return idx !== -1 && idx + dir >= 0 && idx + dir < list.length;
+	};
+	$: showMainCol = isEditing || mainSections.some((s) => s.visible);
+	$: showSideCol = isEditing || sideSections.some((s) => s.visible);
 </script>
 
 <div
@@ -256,6 +290,9 @@
 	class:mobile-tab-deck={mobileFocusTab === 'deck'}
 	class:mobile-tab-support={mobileFocusTab === 'support'}
 >
+	{#if isEditing}
+		<PremadeCustomizeBar layout="focus" label="Focus" {sections} />
+	{/if}
 	<!-- TOP STATUS BAR: SPRINT & STREAK TELEMETRY -->
 	<header class="top-telemetry-bar">
 		<div class="telemetry-left">
@@ -314,13 +351,30 @@
 	</div>
 
 	<!-- STRICT BENTO GRID: 12-COLUMN ARCHITECTURE -->
-	<div class="bento-layout">
+	<div class="bento-layout" class:single-col={!showMainCol || !showSideCol}>
 		<!-- ========================================================= -->
 		<!-- LEFT / CENTER STAGE (8 Columns on Desktop)                -->
 		<!-- ========================================================= -->
+		{#if showMainCol}
 		<div class="main-column">
 			<!-- HERO COMMAND CENTER CARD -->
-			<section class="bento-card hero-timer-card specular-card">
+			{#if isEditing || isSecVisible('hero-timer')}
+			<section
+				class="bento-card hero-timer-card specular-card"
+				class:is-hidden-edit={isEditing && !isSecVisible('hero-timer')}
+				style:order={secOrder('hero-timer')}
+			>
+				{#if isEditing}
+					<PremadeSectionControls
+						layout="focus"
+						sectionId="hero-timer"
+						label="Focus Timer"
+						group="main"
+						visible={isSecVisible('hero-timer')}
+						canMoveUp={canMoveSec('hero-timer', 'main', -1)}
+						canMoveDown={canMoveSec('hero-timer', 'main', 1)}
+					/>
+				{/if}
 				<!-- Ambient Glow Flares -->
 				<div class="ambient-flare top-left"></div>
 				<div class="ambient-flare bottom-right"></div>
@@ -529,9 +583,26 @@
 					</div>
 				</div>
 			</section>
+			{/if}
 
 			<!-- UNIFIED ACTION LIST: MISSIONS VS CHAPTERS -->
-			<section class="bento-card action-deck-card specular-card">
+			{#if isEditing || isSecVisible('action-deck')}
+			<section
+				class="bento-card action-deck-card specular-card"
+				class:is-hidden-edit={isEditing && !isSecVisible('action-deck')}
+				style:order={secOrder('action-deck')}
+			>
+				{#if isEditing}
+					<PremadeSectionControls
+						layout="focus"
+						sectionId="action-deck"
+						label="Daily Execution Deck"
+						group="main"
+						visible={isSecVisible('action-deck')}
+						canMoveUp={canMoveSec('action-deck', 'main', -1)}
+						canMoveDown={canMoveSec('action-deck', 'main', 1)}
+					/>
+				{/if}
 				<!-- Header with Segmented Control Switch -->
 				<div class="deck-header">
 					<div>
@@ -643,14 +714,33 @@
 					</div>
 				{/if}
 			</section>
+			{/if}
 		</div>
+		{/if}
 
 		<!-- ========================================================= -->
 		<!-- RIGHT COLUMN: Mission Support Rail (4 Columns on Desktop) -->
 		<!-- ========================================================= -->
+		{#if showSideCol}
 		<div class="side-column">
 			<!-- TARGET COUNTDOWN: FLIP-CLOCK PILL ARCHITECTURE -->
-			<section class="bento-card countdown-card specular-card">
+			{#if isEditing || isSecVisible('countdown')}
+			<section
+				class="bento-card countdown-card specular-card"
+				class:is-hidden-edit={isEditing && !isSecVisible('countdown')}
+				style:order={secOrder('countdown')}
+			>
+				{#if isEditing}
+					<PremadeSectionControls
+						layout="focus"
+						sectionId="countdown"
+						label="Target Countdown"
+						group="side"
+						visible={isSecVisible('countdown')}
+						canMoveUp={canMoveSec('countdown', 'side', -1)}
+						canMoveDown={canMoveSec('countdown', 'side', 1)}
+					/>
+				{/if}
 				<div class="card-head-row">
 					<span class="eyebrow-tag flex-inline">
 						<NavIcon name="target" size={13} />
@@ -743,9 +833,26 @@
 					<span class="pace-val font-mono">{prepVelocity.label}</span>
 				</div>
 			</section>
+			{/if}
 
 			<!-- MOTIVATION QUOTE: SERIF CONTRAST & GIANT WATERMARK -->
-			<section class="bento-card quote-card specular-card">
+			{#if isEditing || isSecVisible('quote')}
+			<section
+				class="bento-card quote-card specular-card"
+				class:is-hidden-edit={isEditing && !isSecVisible('quote')}
+				style:order={secOrder('quote')}
+			>
+				{#if isEditing}
+					<PremadeSectionControls
+						layout="focus"
+						sectionId="quote"
+						label="Daily Axiom"
+						group="side"
+						visible={isSecVisible('quote')}
+						canMoveUp={canMoveSec('quote', 'side', -1)}
+						canMoveDown={canMoveSec('quote', 'side', 1)}
+					/>
+				{/if}
 				<!-- Giant Low-Opacity Watermark Quote Symbol -->
 				<span class="giant-watermark font-serif" aria-hidden="true">“</span>
 
@@ -778,9 +885,26 @@
 					</div>
 				</div>
 			</section>
+			{/if}
 
 			<!-- QUICK SUBJECT HUBS STRIP -->
-			<section class="bento-card subject-strip-card specular-card">
+			{#if isEditing || isSecVisible('subject-strip')}
+			<section
+				class="bento-card subject-strip-card specular-card"
+				class:is-hidden-edit={isEditing && !isSecVisible('subject-strip')}
+				style:order={secOrder('subject-strip')}
+			>
+				{#if isEditing}
+					<PremadeSectionControls
+						layout="focus"
+						sectionId="subject-strip"
+						label="Subject Hubs"
+						group="side"
+						visible={isSecVisible('subject-strip')}
+						canMoveUp={canMoveSec('subject-strip', 'side', -1)}
+						canMoveDown={canMoveSec('subject-strip', 'side', 1)}
+					/>
+				{/if}
 				<div class="card-head-row">
 					<span class="eyebrow-tag flex-inline">
 						<NavIcon name="layers" size={13} />
@@ -808,8 +932,19 @@
 					{/each}
 				</div>
 			</section>
+			{/if}
 		</div>
+		{/if}
 	</div>
+
+	{#if deviceMode === 'auto' && !isEditing}
+		<div class="premade-customize-footer">
+			<button type="button" class="customize-pill lg-chrome" on:click={() => customizingHome.set(true)}>
+				<NavIcon name="sliders" size={14} />
+				<span>Customize</span>
+			</button>
+		</div>
+	{/if}
 </div>
 
 {#if !isGeneric}
@@ -2282,5 +2417,36 @@
 			font-size: 0.75rem;
 			padding: 0 1rem;
 		}
+	}
+
+	.bento-layout.single-col {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.bento-card.is-hidden-edit {
+		opacity: 0.55;
+		border-style: dashed;
+	}
+	.premade-customize-footer {
+		display: flex;
+		justify-content: flex-end;
+	}
+	.focus-command-view .customize-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.45rem 0.9rem;
+		border-radius: 999px;
+		border: 1px solid var(--border-subtle);
+		background: var(--surface-panel);
+		color: var(--text-secondary);
+		font-size: 0.76rem;
+		font-weight: 700;
+		cursor: pointer;
+		font-family: inherit;
+		transition: all 0.16s ease;
+	}
+	.focus-command-view .customize-pill:hover {
+		border-color: var(--accent);
+		color: var(--accent);
 	}
 </style>

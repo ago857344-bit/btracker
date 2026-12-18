@@ -155,7 +155,7 @@
 
 	function copyLatex(formula: FormulaItem) {
 		uiClick();
-		navigator.clipboard.writeText(formula.latex);
+		navigator.clipboard?.writeText(formula.latex)?.catch(() => {});
 		copiedId = formula.id;
 		clearTimeout(copyTimeout);
 		copyTimeout = setTimeout(() => {

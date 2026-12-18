@@ -8,6 +8,7 @@
 	export let title = '';
 	export let width = '560px';
 	export let solid = false;
+	export let zIndex = 9999;
 
 	const dispatch = createEventDispatcher<{ close: void }>();
 	const close = () => {
@@ -173,6 +174,7 @@
 		use:portal
 		bind:this={backdropEl}
 		class="modal-backdrop"
+		style="z-index: {zIndex};"
 		transition:fade={{ duration: 180 }}
 		on:outroend={cleanupSheetOpen}
 		role="presentation"
@@ -294,6 +296,8 @@
 			align-items: flex-end;
 		}
 		.modal-card { 
+			display: flex;
+			flex-direction: column;
 			width: 100% !important; 
 			max-width: 100% !important; 
 			margin: 0; 
@@ -307,10 +311,14 @@
 			animation: sheet-slide-up 0.32s cubic-bezier(0.32, 0.72, 0, 1) forwards;
 		}
 		.modal-body {
+			flex: 1 1 auto;
+			min-height: 0;
 			overflow-y: auto;
 			-webkit-overflow-scrolling: touch;
 			overscroll-behavior: contain;
-			max-height: 65dvh;
+		}
+		header, footer {
+			flex-shrink: 0;
 		}
 		.modal-card.swiping {
 			animation: none !important;

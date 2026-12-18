@@ -26,6 +26,8 @@
 	let isPlayerReady = false;
 	let currentPlaybackTime = 0;
 	let playbackPollInterval: ReturnType<typeof setInterval> | undefined;
+	let ytInitTimer: ReturnType<typeof setTimeout> | undefined;
+	let theaterDestroyed = false;
 
 	// Theory Stopwatch
 	let theoryStopwatchRunning = false;
@@ -175,16 +177,41 @@
 		inputUrl = '';
 	}
 
+	function stopTheaterResources() {
+		clearTimeout(ytInitTimer);
+		ytInitTimer = undefined;
+		clearInterval(playbackPollInterval);
+		playbackPollInterval = undefined;
+		clearInterval(theoryTimerInterval);
+		theoryTimerInterval = undefined;
+		theoryStopwatchRunning = false;
+		if (ytPlayer && typeof ytPlayer.destroy === 'function') {
+			try { ytPlayer.destroy(); } catch {}
+			ytPlayer = null;
+		}
+		isPlayerReady = false;
+	}
+
+	$: if (!open) {
+		stopTheaterResources();
+	}
+
 	function initYouTubePlayer(videoId: string) {
+		clearTimeout(ytInitTimer);
+		ytInitTimer = undefined;
 		// Clean up existing
 		if (ytPlayer && typeof ytPlayer.destroy === 'function') {
 			try { ytPlayer.destroy(); } catch {}
+			ytPlayer = null;
 		}
 		isPlayerReady = false;
 
+		let attempts = 0;
 		const init = () => {
+			if (!open || theaterDestroyed) return;
 			if (!(window as any).YT || !(window as any).YT.Player) {
-				setTimeout(init, 200);
+				if (++attempts >= 50) return;
+				ytInitTimer = setTimeout(init, 200);
 				return;
 			}
 			try {
@@ -341,6 +368,7 @@
 		if (theorySeconds >= 60) {
 			saveTheorySession();
 		}
+		stopTheaterResources();
 		open = false;
 	}
 
@@ -348,8 +376,24 @@
 	function renderFormattedNotes(content: string): string {
 		if (!content) return '<p class="muted">No notes yet. Type alongside the lecture...</p>';
 
+		// Extract inline math tokens before HTML-escaping so expressions like $a < b$ render intact
+		const mathPlaceholders: string[] = [];
+		let withPlaceholders = content;
+		if (katexModule) {
+			withPlaceholders = content.replace(/\$([^$\n]+)\$/g, (_, tex) => {
+				const idx = mathPlaceholders.length;
+				try {
+					mathPlaceholders.push(katexModule.renderToString(tex, { displayMode: false, throwOnError: false }));
+				} catch {
+					const escapedTex = tex.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+					mathPlaceholders.push(`<code>${escapedTex}</code>`);
+				}
+				return `@@MATH_TOKEN_${idx}@@`;
+			});
+		}
+
 		// Escape basic HTML
-		let html = content
+		let html = withPlaceholders
 			.replace(/&/g, '&amp;')
 			.replace(/</g, '&lt;')
 			.replace(/>/g, '&gt;');
@@ -369,15 +413,9 @@
 			return `<button type="button" class="timestamp-chip" data-seconds="${sec}" title="Jump video to ${timeStr}">⏱️ ${timeStr}</button>`;
 		});
 
-		// KaTeX inline math
-		if (katexModule) {
-			html = html.replace(/\$([^\$]+)\$/g, (match, tex) => {
-				try {
-					return katexModule.renderToString(tex, { displayMode: false, throwOnError: false });
-				} catch {
-					return `<code>${tex}</code>`;
-				}
-			});
+		// Restore rendered KaTeX math
+		if (mathPlaceholders.length > 0) {
+			html = html.replace(/@@MATH_TOKEN_(\d+)@@/g, (_, idxStr) => mathPlaceholders[Number(idxStr)] ?? '');
 		}
 
 		// Newlines to breaks
@@ -409,11 +447,8 @@
 	});
 
 	onDestroy(() => {
-		clearInterval(playbackPollInterval);
-		clearInterval(theoryTimerInterval);
-		if (ytPlayer && typeof ytPlayer.destroy === 'function') {
-			try { ytPlayer.destroy(); } catch {}
-		}
+		theaterDestroyed = true;
+		stopTheaterResources();
 	});
 </script>
 

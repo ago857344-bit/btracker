@@ -5,8 +5,11 @@
 	import SubjectHubModal from '$lib/components/widgets/SubjectHubModal.svelte';
 	import { 
 		tracker, streakDays, subjectSolvedTotals, 
-		recentActivity, logManualMinutes 
+		recentActivity, logManualMinutes, customizingHome 
 	} from '$lib/stores/tracker';
+	import PremadeCustomizeBar from '$lib/components/dashboard/PremadeCustomizeBar.svelte';
+	import PremadeSectionControls from '$lib/components/dashboard/PremadeSectionControls.svelte';
+	import { resolvePremadeSections } from '$lib/dashboard/premade';
 	import { SUBJECTS, subjectName, subjectColor, SUBJECT_TARGETS } from '$lib/state/subjects';
 	import { universalBySubject, universalEntries } from '$lib/state/universal';
 	import { subjectStats } from '$lib/state/questions';
@@ -141,9 +144,23 @@
 	$: activeDaysCount = days364.filter(d => focusMinutesOn($tracker.log, d) > 0).length;
 	$: totalLogMins = $tracker.log.reduce((acc, s) => acc + (Number(s[1]) || 0), 0);
 	$: dailyAvgHours = (totalLogMins / (Math.max(1, activeDaysCount) * 60)).toFixed(1);
+
+	$: isEditing = deviceMode === 'auto' && $customizingHome;
+	$: sections = resolvePremadeSections('minimalist', $tracker.ui?.premadeCustomizations?.minimalist);
+	$: sectionById = Object.fromEntries(sections.map((s) => [s.id, s]));
+	$: isSecVisible = (id: string) => sectionById[id]?.visible ?? true;
+	$: secOrder = (id: string) => sectionById[id]?.order ?? 0;
+	$: canMoveSec = (id: string, dir: -1 | 1) => {
+		const idx = sections.findIndex((s) => s.id === id);
+		return idx !== -1 && idx + dir >= 0 && idx + dir < sections.length;
+	};
+	$: soloMiddleRow = !isEditing && isSecVisible('velocity') !== isSecVisible('activity');
 </script>
 
 <div class="minimalist-analytics-view" class:mode-tablet={deviceMode === 'tablet'} class:mode-mobile={deviceMode === 'mobile'}>
+	{#if isEditing}
+		<PremadeCustomizeBar layout="minimalist" label="Minimalist" {sections} />
+	{/if}
 	<!-- VIEW HEADER -->
 	<header class="analytics-head-bar">
 		<div>
@@ -165,7 +182,22 @@
 		<!-- ========================================================= -->
 		<!-- UNIFIED SUBJECT HUB: SYLLABUS COVERAGE (Full Width 12-Col) -->
 		<!-- ========================================================= -->
-		<section class="bento-card subject-hub-card specular-card">
+		{#if isEditing || isSecVisible('subjects')}
+		<section
+			class="bento-card subject-hub-card specular-card"
+			class:is-hidden-edit={isEditing && !isSecVisible('subjects')}
+			style:order={secOrder('subjects')}
+		>
+			{#if isEditing}
+				<PremadeSectionControls
+					layout="minimalist"
+					sectionId="subjects"
+					label="Core Subject Distribution"
+					visible={isSecVisible('subjects')}
+					canMoveUp={canMoveSec('subjects', -1)}
+					canMoveDown={canMoveSec('subjects', 1)}
+				/>
+			{/if}
 			<div class="card-head-row">
 				<div>
 					<span class="eyebrow-tag">{isGeneric ? 'PRACTICE BY SUBJECT' : 'SYLLABUS COVERAGE'}</span>
@@ -230,11 +262,28 @@
 				{/each}
 			</div>
 		</section>
+		{/if}
 
 		<!-- ========================================================= -->
 		<!-- MIDDLE ROW: 7-DAY VELOCITY SPLINE (7 Cols on Desktop)     -->
 		<!-- ========================================================= -->
-		<section class="bento-card velocity-chart-card specular-card">
+		{#if isEditing || isSecVisible('velocity')}
+		<section
+			class="bento-card velocity-chart-card specular-card"
+			class:span-full={soloMiddleRow}
+			class:is-hidden-edit={isEditing && !isSecVisible('velocity')}
+			style:order={secOrder('velocity')}
+		>
+			{#if isEditing}
+				<PremadeSectionControls
+					layout="minimalist"
+					sectionId="velocity"
+					label="Effort Trend (7 Days)"
+					visible={isSecVisible('velocity')}
+					canMoveUp={canMoveSec('velocity', -1)}
+					canMoveDown={canMoveSec('velocity', 1)}
+				/>
+			{/if}
 			<div class="card-head-row">
 				<div>
 					<span class="eyebrow-tag">WEEKLY VELOCITY</span>
@@ -284,11 +333,28 @@
 				{/each}
 			</div>
 		</section>
+		{/if}
 
 		<!-- ========================================================= -->
 		<!-- MIDDLE ROW: VERTICAL TIMELINE AUDIT (5 Cols on Desktop)   -->
 		<!-- ========================================================= -->
-		<section class="bento-card activity-timeline-card specular-card">
+		{#if isEditing || isSecVisible('activity')}
+		<section
+			class="bento-card activity-timeline-card specular-card"
+			class:span-full={soloMiddleRow}
+			class:is-hidden-edit={isEditing && !isSecVisible('activity')}
+			style:order={secOrder('activity')}
+		>
+			{#if isEditing}
+				<PremadeSectionControls
+					layout="minimalist"
+					sectionId="activity"
+					label="Activity Stream"
+					visible={isSecVisible('activity')}
+					canMoveUp={canMoveSec('activity', -1)}
+					canMoveDown={canMoveSec('activity', 1)}
+				/>
+			{/if}
 			<div class="card-head-row">
 				<div>
 					<span class="eyebrow-tag">AUDIT TRAIL</span>
@@ -371,11 +437,27 @@
 				{/if}
 			</div>
 		</section>
+		{/if}
 
 		<!-- ========================================================= -->
 		<!-- 360-DAY CONSISTENCY MATRIX: Bottom Anchor (Full Width)    -->
 		<!-- ========================================================= -->
-		<section class="bento-card heatmap-anchor-card specular-card">
+		{#if isEditing || isSecVisible('heatmap')}
+		<section
+			class="bento-card heatmap-anchor-card specular-card"
+			class:is-hidden-edit={isEditing && !isSecVisible('heatmap')}
+			style:order={secOrder('heatmap')}
+		>
+			{#if isEditing}
+				<PremadeSectionControls
+					layout="minimalist"
+					sectionId="heatmap"
+					label="360-Day Study Matrix"
+					visible={isSecVisible('heatmap')}
+					canMoveUp={canMoveSec('heatmap', -1)}
+					canMoveDown={canMoveSec('heatmap', 1)}
+				/>
+			{/if}
 			<div class="card-head-row">
 				<div>
 					<span class="eyebrow-tag">ANNUAL CADENCE</span>
@@ -445,7 +527,17 @@
 				</div>
 			</footer>
 		</section>
+		{/if}
 	</div>
+
+	{#if deviceMode === 'auto' && !isEditing}
+		<div class="premade-customize-footer">
+			<button type="button" class="customize-pill lg-chrome" on:click={() => customizingHome.set(true)}>
+				<NavIcon name="sliders" size={14} />
+				<span>Customize</span>
+			</button>
+		</div>
+	{/if}
 </div>
 
 <!-- Modals -->
@@ -1221,5 +1313,36 @@
 		.chart-days-row {
 			font-size: 0.62rem;
 		}
+	}
+
+	.bento-card.span-full {
+		grid-column: span 12 !important;
+	}
+	.bento-card.is-hidden-edit {
+		opacity: 0.55;
+		border-style: dashed;
+	}
+	.premade-customize-footer {
+		display: flex;
+		justify-content: flex-end;
+	}
+	.customize-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.45rem 0.9rem;
+		border-radius: 999px;
+		border: 1px solid var(--border-subtle);
+		background: var(--surface-panel);
+		color: var(--text-secondary);
+		font-size: 0.76rem;
+		font-weight: 700;
+		cursor: pointer;
+		font-family: inherit;
+		transition: all 0.16s ease;
+	}
+	.customize-pill:hover {
+		border-color: var(--accent);
+		color: var(--accent);
 	}
 </style>

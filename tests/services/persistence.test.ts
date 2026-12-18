@@ -262,15 +262,13 @@ describe('recovery snapshot', () => {
 		expect(await persistence.getRecoverySnapshotMeta()).toBeNull();
 	});
 
-	it('still records discoverable metadata when the database write fails', async () => {
+	it('does not advertise a snapshot whose database write failed', async () => {
 		const persistence = await freshPersistence();
 		failStores('recovery');
 
 		expect(await persistence.captureRecoverySnapshot(stateWithName('No DB'), 'import')).toBe(false);
-		const meta = await persistence.getRecoverySnapshotMeta();
-		expect(meta?.reason).toBe('import');
-		expect(meta?.storedIn).toBe('indexedDB');
-		expect(localStorage.getItem(RECOVERY_KEY)).toBeTruthy();
+		expect(await persistence.getRecoverySnapshotMeta()).toBeNull();
+		expect(localStorage.getItem(RECOVERY_KEY)).toBeNull();
 	});
 });
 
@@ -295,6 +293,7 @@ describe('pruneForStorage', () => {
 		const { state: pruned, pruned: didPrune } = persistence.pruneForStorage(state);
 
 		expect(didPrune).toBe(true);
+		expect(pruned.meta.statPruned).toBe(true);
 		expect(pruned.log).toHaveLength(1);
 		expect(pruned.stat).toEqual({ '2026-05-20': { P: 7 } });
 		expect(pruned.rev.dailyHeatmap).toEqual({

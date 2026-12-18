@@ -17,31 +17,32 @@
 	import MobileBottomNav from '$lib/components/MobileBottomNav.svelte';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import GlobalOverlays from '$lib/components/GlobalOverlays.svelte';
-	import CommandPalette from '$lib/components/ui/CommandPalette.svelte';
 	import AccountMenu from '$lib/components/AccountMenu.svelte';
 	import StreakButton from '$lib/components/StreakButton.svelte';
 	import TriRingsButton from '$lib/components/ui/TriRingsButton.svelte';
 	import QuickActionsButton from '$lib/components/ui/QuickActionsButton.svelte';
 	import PwaBanner from '$lib/components/PwaBanner.svelte';
-	import DynamicIsland from '$lib/components/ui/DynamicIsland.svelte';
-	import PipFloatingIsland from '$lib/components/ui/PipFloatingIsland.svelte';
 	import AppErrorFallback from '$lib/components/AppErrorFallback.svelte';
 	import { installErrorReporter } from '$lib/services/errorReporter';
 	import { hydrateTracker } from '$lib/services/hydrate';
 	import { startSync } from '$lib/services/sync';
-	import { THEME_PRESETS, isDarkTheme, wallpaperCss, resolveLiveWallpaper, resolveEcoMode, isMobileDevice, isBuiltinWallpaper, EXTRA_WALLPAPERS, getActiveWallpaper, isVideoWallpaper } from '$lib/state/themes';
+	import { THEME_PRESETS, isDarkTheme, wallpaperCss, resolveLiveWallpaper, resolveEcoMode, resolveCursorHalo, isMobileDevice, isBuiltinWallpaper, EXTRA_WALLPAPERS, getActiveWallpaper, isVideoWallpaper } from '$lib/state/themes';
 	import { authReady, authConfigured, currentUser, hasSkippedLogin, sessionResolved, syncStatus } from '$lib/stores/auth';
 	import { saveStatus, tracker, formulaVaultOpen, testDaySheetOpen, targetsModalOpen, autoCheckStreakFreeze, feynmanDuckOpen, wrappedStoryOpen, commandPaletteOpen, startDayRolloverWatch, quickLogOpen, openQuickLog, closeQuickLog, studySessionOpen, openStudySession, closeStudySession, zenMode, toggleZenMode, shortcutsModalOpen } from '$lib/stores/tracker';
 	import { loadout } from '$lib/stores/cosmetics';
 	import { sidebarDragWidth } from '$lib/stores/sidebar';
+	import { clampSidebarWidth, SIDEBAR_COLLAPSED_WIDTH } from '$lib/state/sidebar';
 	import { themePreview } from '$lib/stores/themePreview';
 	import { globalTimer, timerSession, primaryTimerAction, addFiveMinutes, startFocusSession } from '$lib/stores/timerState';
+	import { pipIslandOpen } from '$lib/stores/pip';
 	import SmartStudyNotification from '$lib/components/notifications/SmartStudyNotification.svelte';
 	import ContextualDiscoveryToast from '$lib/components/notifications/ContextualDiscoveryToast.svelte';
 	import { recordFeatureVisit } from '$lib/services/discovery';
 	import type { UiPreferences } from '$lib/types/tracker';
 	import { sampleVideoFrame, analyzeWallpaperLuminance, clearWallpaperContrast, activeWallpaperColors } from '$lib/utils/wallpaperContrast';
 	import { getLandingTheme, applyLandingTheme } from '$lib/utils/landingTheme';
+	import SectionPinnedWidgets from '$lib/components/workspace/SectionPinnedWidgets.svelte';
+	import { getSectionDefinition } from '$lib/state/sections';
 
 	let mobileOpen = false;
 	let smartNotifOpen = false;
@@ -49,12 +50,32 @@
 	let lastTrackedPath = '';
 	let AIOmentorComponent: any = null;
 	let aiMentorLoadStarted = false;
+	let commandPaletteMounted = false;
+	let dynamicIslandMounted = false;
+	let pipIslandMounted = false;
+
+	$: if ($commandPaletteOpen) commandPaletteMounted = true;
+	$: isTimerActive = Boolean($globalTimer.running || $globalTimer.sessionStarted);
+	$: cutoutStyle = $tracker?.ui?.cutoutStyle || 'auto';
+	$: if ($page.url.pathname !== '/focus' && cutoutStyle !== 'pip' && !$pipIslandOpen && (isTimerActive || cutoutStyle === 'island')) {
+		dynamicIslandMounted = true;
+	}
+	$: if ($pipIslandOpen || (cutoutStyle === 'pip' && isTimerActive)) {
+		pipIslandMounted = true;
+	}
 
 	$: if (browser && !isPreview && !isAuthRoute && !aiMentorLoadStarted) {
 		aiMentorLoadStarted = true;
-		import('$lib/components/ui/AIOmentor.svelte').then((module) => {
-			AIOmentorComponent = module.default;
-		});
+		const loadMentor = () => {
+			import('$lib/components/ui/AIOmentor.svelte').then((module) => {
+				AIOmentorComponent = module.default;
+			});
+		};
+		if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+			(window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(loadMentor, { timeout: 600 });
+		} else {
+			setTimeout(loadMentor, 250);
+		}
 	}
 
 	$: if (browser && $page?.url?.pathname && $page.url.pathname !== lastTrackedPath) {
@@ -67,27 +88,99 @@
 
 	// Sidebar state lives in tracker.ui so it persists across reloads and syncs across devices.
 	$: collapsed = $tracker.ui?.sidebarCollapsed ?? false;
-	$: sidebarWidth = collapsed ? 76 : ($sidebarDragWidth ?? $tracker.ui?.sidebarWidth ?? null);
+	$: persistedSidebarWidth = $tracker.ui?.sidebarWidth != null ? clampSidebarWidth($tracker.ui.sidebarWidth) : null;
+	$: sidebarWidth = collapsed ? SIDEBAR_COLLAPSED_WIDTH : ($sidebarDragWidth ?? persistedSidebarWidth ?? null);
 
 	let touchStartX = 0;
 	let touchStartY = 0;
+	let touchStartTime = 0;
+	let touchStartScrollY = 0;
+	let isTrackingSwipe = false;
 	const mainRoutes = ['/', '/log', '/focus', '/revise', '/plan', '/tests', '/dump', '/todo', '/settings'];
 
 	function handleTouchStart(e: TouchEvent) {
-		touchStartX = e.changedTouches[0].screenX;
-		touchStartY = e.changedTouches[0].screenY;
+		// Only enable global route swipe on small mobile screens (<= 768px).
+		// iPads, tablets, and desktops have sidebar/topbar navigation where swiping
+		// across viewport content conflicts with vertical scrolling, selection, and tables.
+		if (typeof window !== 'undefined' && window.innerWidth > 768) {
+			isTrackingSwipe = false;
+			return;
+		}
+
+		// Reject multi-touch (e.g. 2-finger scroll or palm contact)
+		if (e.touches.length !== 1) {
+			isTrackingSwipe = false;
+			return;
+		}
+
+		const target = (e.target instanceof Element ? e.target : (e.target as Node)?.parentElement) as HTMLElement | null;
+		if (target?.closest('input, textarea, select, [contenteditable="true"], .slider, [role="slider"], .table-container, .heatmap-scroll, .matrix-scroll, table, pre, code, .canvas-container, .chart-container, button, a')) {
+			isTrackingSwipe = false;
+			return;
+		}
+
+		isTrackingSwipe = true;
+		touchStartX = e.touches[0].clientX;
+		touchStartY = e.touches[0].clientY;
+		touchStartTime = Date.now();
+		touchStartScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+	}
+
+	function handleTouchMove(e: TouchEvent) {
+		if (!isTrackingSwipe || e.touches.length !== 1) {
+			isTrackingSwipe = false;
+			return;
+		}
+
+		const currentX = e.touches[0].clientX;
+		const currentY = e.touches[0].clientY;
+		const dy = Math.abs(currentY - touchStartY);
+		const dx = Math.abs(currentX - touchStartX);
+
+		// If user moves vertically (> 20px) or vertical movement exceeds horizontal, it is a scroll, NOT a swipe
+		if (dy > 20 || (dy > 10 && dy > dx)) {
+			isTrackingSwipe = false;
+			return;
+		}
+
+		// If the page has scrolled vertically, abort swipe
+		if (typeof window !== 'undefined' && Math.abs(window.scrollY - touchStartScrollY) > 6) {
+			isTrackingSwipe = false;
+		}
+	}
+
+	function handleTouchCancel() {
+		isTrackingSwipe = false;
+		touchStartX = 0;
+		touchStartY = 0;
+		touchStartTime = 0;
 	}
 
 	function handleTouchEnd(e: TouchEvent) {
+		if (!isTrackingSwipe) return;
+		isTrackingSwipe = false;
+
 		if (mobileOpen) return;
 		if (typeof document !== 'undefined' && (document.body.dataset.sheetOpen || document.body.dataset.deepWork || document.querySelector('.modal-backdrop, .gm-backdrop, .island-scrim, .vault-drawer, .vault-backdrop, .overlay'))) return;
-		const touchEndX = e.changedTouches[0].screenX;
-		const touchEndY = e.changedTouches[0].screenY;
+
+		// Reject multi-touch release
+		if (e.changedTouches.length !== 1) return;
+
+		// Must be a deliberate, quick flick gesture (between 60ms and 350ms)
+		const duration = Date.now() - touchStartTime;
+		if (duration < 60 || duration > 350) return;
+
+		// Page must not have scrolled vertically
+		if (typeof window !== 'undefined' && Math.abs(window.scrollY - touchStartScrollY) > 6) return;
+
+		const touchEndX = e.changedTouches[0].clientX;
+		const touchEndY = e.changedTouches[0].clientY;
 
 		const diffX = touchEndX - touchStartX;
 		const diffY = touchEndY - touchStartY;
 
-		if (Math.abs(diffX) > 75 && Math.abs(diffY) < 50) {
+		// Require unambiguous horizontal movement: >= 85px, at least 2.5x greater than vertical, vertical < 35px
+		if (Math.abs(diffX) > 85 && Math.abs(diffX) > Math.abs(diffY) * 2.5 && Math.abs(diffY) < 35) {
 			let target = (e.target instanceof Element ? e.target : (e.target as Node)?.parentElement) as HTMLElement | null;
 			if (target?.closest('input, textarea, select, [contenteditable="true"], .slider, [role="slider"], .table-container, .heatmap-scroll, .matrix-scroll, table, pre, code, .canvas-container, .chart-container')) return;
 			let isScrollable = false;
@@ -121,17 +214,63 @@
 
 
 	let pointerRaf: number | null = null;
+	let scrollRaf: number | null = null;
 	let lastTiltedEl: HTMLElement | null = null;
 	let lastSpecularCard: HTMLElement | null = null;
+	let cachedCardEl: HTMLElement | null = null;
+	let cachedCardRect: DOMRect | null = null;
+
+	function invalidateCardRectCache() {
+		cachedCardEl = null;
+		cachedCardRect = null;
+	}
+
+	function clearCardHoverEffects() {
+		if (typeof document !== 'undefined') {
+			document.documentElement.style.removeProperty('--halo-x');
+			document.documentElement.style.removeProperty('--halo-y');
+		}
+		if (lastTiltedEl) {
+			lastTiltedEl.style.removeProperty('--tilt-x');
+			lastTiltedEl.style.removeProperty('--tilt-y');
+			lastTiltedEl.style.removeProperty('--card-lift');
+			lastTiltedEl = null;
+		}
+		if (lastSpecularCard) {
+			lastSpecularCard.style.removeProperty('--mouse-x');
+			lastSpecularCard.style.removeProperty('--mouse-y');
+			lastSpecularCard = null;
+		}
+		invalidateCardRectCache();
+	}
+
+	const HALO_CARD_SELECTOR =
+		'.widget, .bento-block, .bento-card, .specular-card, .panel, .card, .r-card, .test-card, .dump-card, .single-test-card, .trend-chart-card, .diagnostics-card, .mistake-card, .stat-card, .todo-progress-card, .ch-card, .manual-card, .totalcard';
+
 	function handleGlobalPointerMove(e: PointerEvent) {
 		if (e.pointerType === 'touch' || isMobile) return;
 		if (pointerRaf) return;
 		pointerRaf = requestAnimationFrame(() => {
 			pointerRaf = null;
 
+			const root = document.documentElement;
+			if (root.hasAttribute('data-reduced-motion') || root.hasAttribute('data-eco')) {
+				clearCardHoverEffects();
+				return;
+			}
+
+			const haloEnabled = root.getAttribute('data-cursor-halo') === 'true';
+			if (haloEnabled) {
+				root.style.setProperty('--halo-x', `${e.clientX.toFixed(1)}px`);
+				root.style.setProperty('--halo-y', `${e.clientY.toFixed(1)}px`);
+			} else {
+				root.style.removeProperty('--halo-x');
+				root.style.removeProperty('--halo-y');
+			}
+
 			const el = e.target as HTMLElement | null;
-			// Popups, modals, dialogs, drawers, and menus NEVER tilt or capture specular
-			if (!el || el.closest('.modal-card, .modal-backdrop, [role="dialog"], .menu, .drawer, .goals-drawer, .no-tilt, header, nav, .bottom-nav')) {
+			// Popups, modals, dialogs, drawers, shell bars, and menus NEVER tilt or capture main-shell specular
+			if (!el || el.closest('.modal-card, .modal-backdrop, [role="dialog"], .menu, .drawer, .goals-drawer, .no-tilt, .topbar, aside, .bottom-nav')) {
 				if (lastTiltedEl) {
 					lastTiltedEl.style.removeProperty('--tilt-x');
 					lastTiltedEl.style.removeProperty('--tilt-y');
@@ -143,26 +282,40 @@
 					lastSpecularCard.style.removeProperty('--mouse-y');
 					lastSpecularCard = null;
 				}
+				invalidateCardRectCache();
 				return;
 			}
 
-			// Specular cursor beam tracking across cards (Pillar 2)
-			const card = el.closest?.('.widget, .bento-card, .specular-card, .card, .r-card, .test-card, .dump-card') as HTMLElement | null;
+			// Specular cursor halo & 3D widget focus tracking across widgets & cards site-wide
+			const card = el.closest?.(HALO_CARD_SELECTOR) as HTMLElement | null;
 			if (lastSpecularCard && lastSpecularCard !== card) {
 				lastSpecularCard.style.removeProperty('--mouse-x');
 				lastSpecularCard.style.removeProperty('--mouse-y');
+				invalidateCardRectCache();
 			}
 			lastSpecularCard = card;
 
 			if (card) {
-				const rect = card.getBoundingClientRect();
+				if (cachedCardEl !== card || !cachedCardRect) {
+					cachedCardEl = card;
+					cachedCardRect = card.getBoundingClientRect();
+				}
+				const rect = cachedCardRect;
 				const mouseX = e.clientX - rect.left;
 				const mouseY = e.clientY - rect.top;
-				card.style.setProperty('--mouse-x', `${mouseX.toFixed(1)}px`);
-				card.style.setProperty('--mouse-y', `${mouseY.toFixed(1)}px`);
+				if (haloEnabled) {
+					card.style.setProperty('--mouse-x', `${mouseX.toFixed(1)}px`);
+					card.style.setProperty('--mouse-y', `${mouseY.toFixed(1)}px`);
+				} else {
+					card.style.removeProperty('--mouse-x');
+					card.style.removeProperty('--mouse-y');
+				}
 
-				// Subtle 3D tilt exclusively on desktop dashboard widgets on '/'
-				if ($page.url.pathname === '/' && card.matches('.widget, .bento-card') && !card.closest('.no-tilt, [role="dialog"]')) {
+				// Subtle 3D tilt on non-editing desktop widgets (Home & pinned section widgets)
+				if (
+					card.matches('.widget, .bento-card, .bento-block:not(.is-editing):not(.is-dragging):not(.is-resizing)') &&
+					!card.closest('.no-tilt, [role="dialog"]')
+				) {
 					if (lastTiltedEl && lastTiltedEl !== card) {
 						lastTiltedEl.style.removeProperty('--tilt-x');
 						lastTiltedEl.style.removeProperty('--tilt-y');
@@ -197,35 +350,30 @@
 
 	function handleGlobalPointerOut(e: PointerEvent) {
 		if (!e.relatedTarget) {
-			if (lastTiltedEl) {
-				lastTiltedEl.style.removeProperty('--tilt-x');
-				lastTiltedEl.style.removeProperty('--tilt-y');
-				lastTiltedEl.style.removeProperty('--card-lift');
-				lastTiltedEl = null;
-			}
-			if (lastSpecularCard) {
-				lastSpecularCard.style.removeProperty('--mouse-x');
-				lastSpecularCard.style.removeProperty('--mouse-y');
-				lastSpecularCard = null;
-			}
+			clearCardHoverEffects();
 		}
 	}
 
 	function handleGlobalPointerDown(e: Event) {
 		if (!mobileOpen) return;
 		const target = e.target as HTMLElement | null;
-		if (target?.closest('aside') || target?.closest('.mobile-menu')) return;
+		if (target?.closest('aside') || target?.closest('.mobile-menu') || target?.closest('.scrim')) return;
 		mobileOpen = false;
 	}
 
 	let isPageScrolled = false;
 	function handleWindowScroll() {
-		if (typeof window !== 'undefined') {
-			const scrolled = window.scrollY > 14;
-			if (isPageScrolled !== scrolled) {
-				isPageScrolled = scrolled;
+		invalidateCardRectCache();
+		if (scrollRaf) return;
+		scrollRaf = requestAnimationFrame(() => {
+			scrollRaf = null;
+			if (typeof window !== 'undefined') {
+				const scrolled = window.scrollY > 14;
+				if (isPageScrolled !== scrolled) {
+					isPageScrolled = scrolled;
+				}
 			}
-		}
+		});
 	}
 
 	beforeNavigate(() => {
@@ -241,7 +389,7 @@
 	});
 
 	const titles: Record<string, string> = {
-		'/': 'Home', '/log': 'Question Log', '/review': 'Review', '/plan': 'Plan', '/focus': 'Focus', '/todo': 'To Do', '/revise': 'Revise',
+		'/': 'Home', '/home': 'Home', '/log': 'Question Log', '/review': 'Review', '/plan': 'Plan', '/focus': 'Focus', '/todo': 'To Do', '/revise': 'Revise',
 		'/dump': 'Study Dump', '/tests': 'Tests', '/stats': 'Stats', '/reminders': 'Reminders', '/settings': 'Settings'
 	};
 	$: isPreview = $page.url.searchParams.get('preview') === '1';
@@ -291,7 +439,8 @@
 	$: if (browser && !isHudView && $authReady && $sessionResolved) {
 		const hasAuth = $authConfigured;
 		if (hasAuth) {
-			if (isAuthRoute && $currentUser) void goto('/', { replaceState: true });
+			if (isAuthRoute && $currentUser) void goto('/home', { replaceState: true });
+			else if (($page.url.pathname === '/welcome' || $page.url.pathname === '/landing') && $currentUser && $page.url.searchParams.get('landing') !== 'true') void goto('/home', { replaceState: true });
 			else if (!isAuthRoute && !isPublicLanding && !isMarketingLanding && !isPreview && !$currentUser && !$hasSkippedLogin) void goto('/login', { replaceState: true });
 		} else {
 			// No auth configured, allow access to all routes
@@ -305,9 +454,10 @@
 		if (!$themePreview.active) {
 			try { localStorage.setItem('btracker_theme', state.theme); } catch {}
 		}
-		root.style.setProperty('--accent', state.ui.accent);
-		root.style.setProperty('--accent-strong', `color-mix(in srgb, ${state.ui.accent}, black 14%)`);
-		root.style.setProperty('--accent-soft', `color-mix(in srgb, ${state.ui.accent}, transparent ${isDarkTheme(state.theme) ? '82%' : '88%'})`);
+		const accent = state.ui?.accent || '#6d5dfc';
+		root.style.setProperty('--accent', accent);
+		root.style.setProperty('--accent-strong', `color-mix(in srgb, ${accent}, black 14%)`);
+		root.style.setProperty('--accent-soft', `color-mix(in srgb, ${accent}, transparent ${isDarkTheme(state.theme) ? '82%' : '88%'})`);
 		function getAccentContrast(accent: string, theme: string): string {
 			const isBrightTheme = theme === 'god-mode' || theme === 'catalyst' || theme === 'initiate' || theme === 'aurora' || theme === 'celestial';
 			if (isBrightTheme) return '#070602';
@@ -328,15 +478,15 @@
 			return '#ffffff';
 		}
 
-		root.style.setProperty('--accent-contrast', getAccentContrast(state.ui.accent, state.theme));
+		root.style.setProperty('--accent-contrast', getAccentContrast(accent, state.theme));
 
 		const themeDef = THEME_PRESETS.find(t => t.id === state.theme);
 		if (themeDef && themeDef.confetti) {
-			root.style.setProperty('--aurora-1', themeDef.confetti[0] || state.ui.accent);
+			root.style.setProperty('--aurora-1', themeDef.confetti[0] || accent);
 			root.style.setProperty('--aurora-2', themeDef.confetti[1] || '#69db7c');
 			root.style.setProperty('--aurora-3', themeDef.confetti[2] || '#b197fc');
 		} else {
-			root.style.setProperty('--aurora-1', state.ui.accent);
+			root.style.setProperty('--aurora-1', accent);
 			root.style.setProperty('--aurora-2', '#69db7c');
 			root.style.setProperty('--aurora-3', '#b197fc');
 		}
@@ -399,8 +549,28 @@
 		} else {
 			root.removeAttribute('data-eco');
 		}
+
+		if (resolveCursorHalo(state.ui.cursorHalo) && !eco && !state.ui.reducedMotion && !isFirstTimeOrUnauth) {
+			root.setAttribute('data-cursor-halo', 'true');
+		} else {
+			root.removeAttribute('data-cursor-halo');
+		}
+
+		// Bento Studio liquid-glass primitive. Every optical tier derives from this
+		// single 0–1 value in CSS, so glassStrength: 0 and eco mode stay legible and
+		// media queries (hover: none, reduced transparency) can override cleanly.
+		const lgStrength = Math.min(100, Math.max(0, Number(state.ui.glassStrength ?? 45))) / 100;
+		root.style.setProperty('--lg-strength', lgStrength.toFixed(3));
+		if (lgStrength <= 0.005) root.setAttribute('data-lg-solid', 'true');
+		else root.removeAttribute('data-lg-solid');
 		root.removeAttribute('data-ambient-shader');
 	}
+
+	let lastThemeSig = '';
+	let lastFxAttr = '';
+	let lastWpMode = '';
+	let lastAnalyzedWallpaper: string | null = null;
+	let lastThemeColorMeta = '';
 
 	$: isFirstTimeOrUnauth = isAuthRoute || isMarketingLanding || isPreview;
 	$: previewTheme = $themePreview.active ? $themePreview.theme : null;
@@ -416,12 +586,25 @@
 		}
 		: $tracker.ui;
 	$: if (browser && !isHudView) {
-		applyTheme({
-			theme: effectiveTheme,
-			ui: isPreview ? { ...effectiveUi, accent: '#6d5dfc', wallpaper: null } : effectiveUi
-		});
-		if (isPreview) {
-			document.documentElement.setAttribute('data-fx', 'none');
+		const targetUi = isPreview ? { ...effectiveUi, accent: '#6d5dfc', wallpaper: null } : effectiveUi;
+		const sig = [
+			effectiveTheme,
+			targetUi?.accent ?? '',
+			targetUi?.wallpaper ?? '',
+			String(targetUi?.liveWallpaper ?? ''),
+			String(targetUi?.ecoMode ?? ''),
+			String(targetUi?.cursorHalo ?? false),
+			String(targetUi?.glassStrength ?? 45),
+			String(targetUi?.reducedMotion ?? false),
+			String(isFirstTimeOrUnauth),
+			String(isPreview)
+		].join('|');
+		if (sig !== lastThemeSig) {
+			lastThemeSig = sig;
+			applyTheme({ theme: effectiveTheme, ui: targetUi });
+			if (isPreview) {
+				document.documentElement.setAttribute('data-fx', 'none');
+			}
 		}
 	}
 
@@ -429,7 +612,7 @@
 
 	// /?preview=1 renders the real app inside the marketing preview iframe. Only the
 	// whitelisted page links navigate; nothing else is focusable or saved.
-	const PREVIEW_ROUTES = new Set(['/', '/log', '/review', '/plan', '/tests', '/dump', '/todo', '/focus', '/revise', '/stats', '/reminders', '/settings']);
+	const PREVIEW_ROUTES = new Set(['/', '/home', '/log', '/review', '/plan', '/tests', '/dump', '/todo', '/focus', '/revise', '/stats', '/reminders', '/settings']);
 	function handlePreviewMessage(event: MessageEvent) {
 		if (!isPreview || event.origin !== window.location.origin || event.source !== window.parent) return;
 		const data = event.data as { type?: string; path?: string } | null;
@@ -519,9 +702,19 @@
 		if (!isPreview && '__TAURI_INTERNALS__' in window) {
 			void connectTauriBridge();
 		}
-		const onResize = () => { isMobile = isMobileDevice(); };
+		const onResize = () => {
+			isMobile = isMobileDevice();
+			invalidateCardRectCache();
+		};
 		window.addEventListener('resize', onResize, { passive: true });
-		const stopFx = loadout.subscribe((l) => document.documentElement.setAttribute('data-fx', isPreview ? 'none' : l.fx));
+		window.addEventListener('scroll', handleWindowScroll, { passive: true });
+		const stopFx = loadout.subscribe((l) => {
+			const nextFx = isPreview ? 'none' : l.fx;
+			if (nextFx !== lastFxAttr) {
+				lastFxAttr = nextFx;
+				document.documentElement.setAttribute('data-fx', nextFx);
+			}
+		});
 		if (!isPreview) {
 			aiMentorReady = true;
 		}
@@ -537,12 +730,14 @@
 			tauriBridgeDisposed = true;
 			stopTauriBridge?.();
 			window.removeEventListener('resize', onResize);
+			window.removeEventListener('scroll', handleWindowScroll);
 			window.removeEventListener('click', unlockVideo);
 			window.removeEventListener('touchstart', unlockVideo);
 			window.removeEventListener('message', handlePreviewMessage);
 			stopDayRolloverWatch?.();
 			document.documentElement.classList.remove('btracker-preview');
 			if (pointerRaf) cancelAnimationFrame(pointerRaf);
+			if (scrollRaf) cancelAnimationFrame(scrollRaf);
 			stopFx();
 			stopErrorReporter();
 		};
@@ -553,21 +748,27 @@
 	$: activeVideoUrl = (isVideoWp && effectiveUi.ecoMode !== true) ? encodeURI(currentWallpaperStr!) : null;
 
 	$: if (typeof document !== 'undefined') {
-		if (activeVideoUrl) {
-			document.documentElement.setAttribute('data-live-wallpaper', 'true');
-			document.documentElement.setAttribute('data-wallpaper', 'true');
-		} else if (currentWallpaperStr) {
-			document.documentElement.removeAttribute('data-live-wallpaper');
-			document.documentElement.setAttribute('data-wallpaper', 'true');
-		} else {
-			document.documentElement.removeAttribute('data-live-wallpaper');
-			document.documentElement.removeAttribute('data-wallpaper');
+		const nextMode = activeVideoUrl ? 'live' : currentWallpaperStr ? 'static' : 'none';
+		if (nextMode !== lastWpMode) {
+			lastWpMode = nextMode;
+			if (nextMode === 'live') {
+				document.documentElement.setAttribute('data-live-wallpaper', 'true');
+				document.documentElement.setAttribute('data-wallpaper', 'true');
+			} else if (nextMode === 'static') {
+				document.documentElement.removeAttribute('data-live-wallpaper');
+				document.documentElement.setAttribute('data-wallpaper', 'true');
+			} else {
+				document.documentElement.removeAttribute('data-live-wallpaper');
+				document.documentElement.removeAttribute('data-wallpaper');
+			}
 		}
 	}
 
 	let bgVideo: HTMLVideoElement;
 	let lastLoadedVideoUrl: string | null = null;
-	$: if (bgVideo && activeVideoUrl && activeVideoUrl !== lastLoadedVideoUrl) {
+	$: if (!activeVideoUrl) {
+		lastLoadedVideoUrl = null;
+	} else if (bgVideo && activeVideoUrl !== lastLoadedVideoUrl) {
 		lastLoadedVideoUrl = activeVideoUrl;
 		bgVideo.muted = true;
 		bgVideo.defaultMuted = true;
@@ -577,15 +778,18 @@
 	}
 
 	$: if (browser) {
-		if (currentWallpaperStr && !activeVideoUrl) {
-			const rawUrl = currentWallpaperStr.startsWith('url(')
+		const nextRaw = (currentWallpaperStr && !activeVideoUrl)
+			? (currentWallpaperStr.startsWith('url(')
 				? currentWallpaperStr.slice(4, -1).replace(/["']/g, '')
-				: currentWallpaperStr;
-			if (rawUrl) {
-				analyzeWallpaperLuminance(rawUrl);
+				: currentWallpaperStr)
+			: null;
+		if (nextRaw !== lastAnalyzedWallpaper) {
+			lastAnalyzedWallpaper = nextRaw;
+			if (nextRaw) {
+				analyzeWallpaperLuminance(nextRaw);
+			} else {
+				clearWallpaperContrast();
 			}
-		} else if (!currentWallpaperStr && !activeVideoUrl) {
-			clearWallpaperContrast();
 		}
 	}
 
@@ -614,7 +818,8 @@
 		? $activeWallpaperColors.bottomHex
 		: defaultThemeColor;
 
-	$: if (browser && themeColorMeta) {
+	$: if (browser && themeColorMeta && themeColorMeta !== lastThemeColorMeta) {
+		lastThemeColorMeta = themeColorMeta;
 		const metaThemeTags = document.querySelectorAll('meta[name="theme-color"]');
 		metaThemeTags.forEach((tag) => tag.setAttribute('content', themeColorMeta));
 	}
@@ -629,14 +834,41 @@
 	<!-- Video wallpapers stream on demand; browsers reject preload hints for `as="video"`. -->
 </svelte:head>
 
+<svg
+	class="lg-refraction-defs"
+	aria-hidden="true"
+	focusable="false"
+	width="0"
+	height="0"
+	style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none"
+>
+	<defs>
+		<filter id="lg-edge-lens" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+			<feTurbulence type="fractalNoise" baseFrequency="0.012 0.02" numOctaves="1" seed="7" result="lg-noise" />
+			<feGaussianBlur in="lg-noise" stdDeviation="1.1" result="lg-soft-noise" />
+			<feDisplacementMap
+				in="SourceGraphic"
+				in2="lg-soft-noise"
+				scale="4"
+				xChannelSelector="R"
+				yChannelSelector="G"
+			/>
+		</filter>
+	</defs>
+</svg>
+
 <svelte:window
-	on:scroll={handleWindowScroll}
 	on:pointerdown={handleGlobalPointerDown}
 	on:touchstart={handleGlobalPointerDown}
 	on:pointermove={handleGlobalPointerMove}
 	on:pointerout={handleGlobalPointerOut}
 	on:keydown={(event) => {
 		if (event.defaultPrevented || $wrappedStoryOpen || isHudView) return;
+		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+			event.preventDefault();
+			commandPaletteOpen.update((v) => !v);
+			return;
+		}
 		const target = event.target as HTMLElement | null;
 		const tag = target?.tagName?.toLowerCase();
 		const isEditable = target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
@@ -782,7 +1014,8 @@
 		class="app-shell"
 	>
 		{#if ($loadout.aurora || themeIsCustom) && !activeVideoUrl}<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>{/if}
-		{#if mobileOpen}<div class="scrim" role="button" tabindex="-1" on:click={() => (mobileOpen = false)} on:keydown={(e) => e.key === 'Escape' && (mobileOpen = false)} aria-label="Close navigation"></div>{/if}
+		{#if resolveCursorHalo(effectiveUi?.cursorHalo) && !isPreview}<div class="site-cursor-halo" aria-hidden="true"></div>{/if}
+		{#if mobileOpen}<button type="button" class="scrim" on:click={() => (mobileOpen = false)} on:keydown={(e) => e.key === 'Escape' && (mobileOpen = false)} aria-label="Close navigation"></button>{/if}
 		<AppSidebar {collapsed} bind:mobileOpen />
 		<div class="app-main">
 			<header class="topbar" class:scrolled={isPageScrolled}>
@@ -834,11 +1067,19 @@
 					<AccountMenu />
 				</div>
 			</header>
-			<main on:touchstart={handleTouchStart} on:touchend={handleTouchEnd}>
+			<main on:touchstart={handleTouchStart} on:touchmove={handleTouchMove} on:touchend={handleTouchEnd} on:touchcancel={handleTouchCancel}>
 				{#key $page.url.pathname}
-					<div in:fly={{ y: 8, duration: 200, delay: 0, opacity: 1 }} style="height: 100%;">
+					<div in:fly={{ y: $tracker.ui?.reducedMotion ? 0 : 8, duration: $tracker.ui?.reducedMotion ? 0 : 140, delay: 0, opacity: 1 }} style="height: 100%;">
 						<svelte:boundary>
+							{@const activeSecHref = $page.url.pathname}
+							{@const hasEditableSection = Boolean(getSectionDefinition(activeSecHref)) && $page.url.searchParams.get('view') !== 'compact-hud'}
+							{#if hasEditableSection}
+								<SectionPinnedWidgets href={activeSecHref} position="top" />
+							{/if}
 							<slot />
+							{#if hasEditableSection}
+								<SectionPinnedWidgets href={activeSecHref} position="bottom" />
+							{/if}
 							{#snippet failed(error, reset)}
 								<AppErrorFallback {error} onRetry={reset} />
 							{/snippet}
@@ -852,8 +1093,16 @@
 		{#if !isPreview}
 			<GlobalOverlays />
 		{/if}
-		<DynamicIsland />
-		<PipFloatingIsland />
+		{#if dynamicIslandMounted}
+			{#await import('$lib/components/ui/DynamicIsland.svelte') then { default: DynamicIsland }}
+				<DynamicIsland />
+			{/await}
+		{/if}
+		{#if pipIslandMounted}
+			{#await import('$lib/components/ui/PipFloatingIsland.svelte') then { default: PipFloatingIsland }}
+				<PipFloatingIsland />
+			{/await}
+		{/if}
 		{#if !isPreview && !isAuthRoute && AIOmentorComponent}
 			<svelte:component this={AIOmentorComponent} />
 		{/if}
@@ -871,7 +1120,11 @@
 			<PwaBanner />
 		{/if}
 
-		<CommandPalette />
+		{#if commandPaletteMounted}
+			{#await import('$lib/components/ui/CommandPalette.svelte') then { default: CommandPalette }}
+				<CommandPalette />
+			{/await}
+		{/if}
 		<SmartStudyNotification bind:open={smartNotifOpen} />
 		{#if $quickLogOpen}
 			{#await import('$lib/components/log/QuickLogModal.svelte') then { default: QuickLogModal }}
@@ -917,11 +1170,11 @@
 	.app-shell.sidebar-resizing { transition: none; }
 	/* Isolation keeps the z-index:-1 aurora above the shell background but below its content. */
 	.app-shell.aurora-on { isolation: isolate; }
-	.aurora { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; opacity: .55; }
-	.aurora i { position: absolute; width: 70vmax; height: 38vmax; border-radius: 50%; filter: blur(70px); mix-blend-mode: screen; animation: aurora-drift 26s ease-in-out infinite alternate; }
-	.aurora i:nth-child(1) { top: -14vmax; left: -8vmax; background: color-mix(in srgb, var(--aurora-1), transparent 72%); }
-	.aurora i:nth-child(2) { top: -6vmax; right: -16vmax; background: color-mix(in srgb, var(--aurora-2), transparent 80%); animation-duration: 32s; animation-delay: -9s; }
-	.aurora i:nth-child(3) { bottom: -20vmax; left: 20vw; background: color-mix(in srgb, var(--aurora-3), transparent 80%); animation-duration: 38s; animation-delay: -17s; }
+	.aurora { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; opacity: .55; contain: strict; }
+	.aurora i { position: absolute; width: 78vmax; height: 46vmax; border-radius: 50%; mix-blend-mode: screen; will-change: transform; animation: aurora-drift 26s ease-in-out infinite alternate; }
+	.aurora i:nth-child(1) { top: -18vmax; left: -12vmax; background: radial-gradient(closest-side, color-mix(in srgb, var(--aurora-1), transparent 68%) 0%, color-mix(in srgb, var(--aurora-1), transparent 86%) 45%, transparent 74%); }
+	.aurora i:nth-child(2) { top: -10vmax; right: -20vmax; background: radial-gradient(closest-side, color-mix(in srgb, var(--aurora-2), transparent 74%) 0%, color-mix(in srgb, var(--aurora-2), transparent 90%) 45%, transparent 74%); animation-duration: 32s; animation-delay: -9s; }
+	.aurora i:nth-child(3) { bottom: -24vmax; left: 16vw; background: radial-gradient(closest-side, color-mix(in srgb, var(--aurora-3), transparent 74%) 0%, color-mix(in srgb, var(--aurora-3), transparent 90%) 45%, transparent 74%); animation-duration: 38s; animation-delay: -17s; }
 	:global(:root[data-theme='light']) .aurora i, :global(:root[data-theme='notion']) .aurora i, :global(:root[data-theme='duolingo']) .aurora i, :global(:root[data-theme='anki']) .aurora i { mix-blend-mode: multiply; opacity: .5; }
 	@keyframes aurora-drift {
 		0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
@@ -930,6 +1183,29 @@
 	}
 	:global(:root[data-reduced-motion='true']) .aurora i { animation: none; }
 	@media (prefers-reduced-motion: reduce) { .aurora i { animation: none; } }
+	.site-cursor-halo {
+		position: fixed;
+		inset: 0;
+		z-index: 0;
+		pointer-events: none;
+		opacity: 0;
+		background: radial-gradient(
+			520px circle at var(--halo-x, -999px) var(--halo-y, -999px),
+			color-mix(in srgb, var(--accent) 10%, transparent),
+			transparent 68%
+		);
+		transition: opacity 0.22s ease;
+	}
+	:global(:root[data-cursor-halo='true']) .site-cursor-halo {
+		opacity: 1;
+	}
+	:global(:root[data-eco='true']) .site-cursor-halo,
+	:global(:root[data-reduced-motion='true']) .site-cursor-halo {
+		display: none;
+	}
+	@media (hover: none), (prefers-reduced-motion: reduce) {
+		.site-cursor-halo { display: none; }
+	}
 	.app-main { min-height: 100vh; }
 	.topbar {
 		display: flex;
@@ -996,7 +1272,7 @@
 		font-size: 0.78rem;
 		font-weight: 600;
 		cursor: pointer;
-		transition: all 0.2s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
+		transition: border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.2s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
 		width: clamp(140px, 24vw, 340px);
 		max-width: 100%;
 		box-sizing: border-box;
@@ -1023,7 +1299,7 @@
 		font-weight: 700;
 		cursor: pointer;
 		box-shadow: 0 0 16px rgba(245, 158, 11, 0.25);
-		transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+		transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
 		animation: pulseGlow 3s infinite alternate;
 	}
 	.zen-exit-pill:hover {
@@ -1047,7 +1323,7 @@
 		background: transparent;
 		color: var(--text-secondary);
 		cursor: pointer;
-		transition: all 0.15s ease;
+		transition: color 0.15s ease, background-color 0.15s ease;
 	}
 	.topbar-notif-btn:hover,
 	.topbar-notif-btn.active {
@@ -1180,7 +1456,7 @@
 		font-size: .78rem;
 		font-weight: 750;
 		text-decoration: none;
-		transition: all 0.2s var(--ease-ios-spring);
+		transition: transform 0.2s var(--ease-ios-spring), filter 0.2s ease, box-shadow 0.2s ease;
 		-webkit-tap-highlight-color: transparent;
 	}
 	.quick-add:hover {
@@ -1260,8 +1536,6 @@
 			position: sticky;
 			top: 0;
 			z-index: 30;
-			-webkit-transform: translateZ(0);
-			transform: translateZ(0);
 			-webkit-font-smoothing: antialiased;
 			-moz-osx-font-smoothing: grayscale;
 		}
@@ -1377,8 +1651,11 @@
 		.scrim {
 			display: block;
 			position: fixed;
-			z-index: 19;
+			z-index: 115;
 			inset: 0;
+			width: 100%;
+			height: 100%;
+			padding: 0;
 			border: 0;
 			background: rgba(0, 0, 0, 0.60);
 			backdrop-filter: blur(28px) saturate(190%);

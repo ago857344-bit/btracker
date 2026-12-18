@@ -6,6 +6,7 @@ import { createInitialDecayMetrics } from './decay';
 import { SEASON_START_ELO } from './gamification';
 import { dayKeyOf, lastNDays, todayKey } from './dates';
 import { isMobileDevice } from './themes';
+import { createDashboardDoc } from '$lib/dashboard/doc';
 
 export const DEFAULT_POMODORO: PomodoroSettings = {
 	focus: 25, brk: 5, chime: 'both', endless: false, autoBrk: false, autoFocus: false, kind: 'pomo', srQ: 10, srM: 15
@@ -183,7 +184,8 @@ export const WIDGET_PRESETS_BY_MODE: Record<StudyFlowMode, WidgetLayout[]> = {
 		{ id: 'due-homework', enabled: false, order: 10, span: 2 },
 		{ id: 'activity', enabled: true, order: 11, span: 3, height: 'lg' },
 		{ id: 'standing', enabled: false, order: 12, span: 1 }
-	]
+	],
+	custom: []
 };
 
 export const getWidgetsForStudyFlow = (mode?: StudyFlowMode): WidgetLayout[] => {
@@ -199,6 +201,8 @@ export const getDefaultNavForMode = (mode?: StudyFlowMode): string[] => {
 			return ['/', '/plan', '/todo', '/focus', '/reminders'];
 		case 'revision-mocks':
 			return ['/', '/revise', '/tests', '/review', '/stats'];
+		case 'custom':
+			return ['/', '/settings'];
 		case 'all-features':
 		default:
 			return ['/', '/log', '/review', '/plan', '/tests', '/dump', '/todo', '/focus', '/revise', '/stats', '/reminders', '/settings'];
@@ -210,7 +214,9 @@ export const DEFAULT_WIDGETS: WidgetLayout[] = WIDGET_PRESETS_BY_MODE['all-featu
 export const createUiPreferences = (): UiPreferences => ({
 	accent: '#6d5dfc',
 	widgets: structuredClone(DEFAULT_WIDGETS),
+	dashboard: createDashboardDoc(structuredClone(DEFAULT_WIDGETS)),
 	reducedMotion: false,
+	cursorHalo: false,
 	wallpaper: null,
 	glassStrength: 100,
 	haptics: true,
@@ -223,7 +229,7 @@ export const createUiPreferences = (): UiPreferences => ({
 	featureVisits: {}
 });
 export const createInitialTrackerState = (): TrackerState => ({
-	stateVersion: 5, d: {}, n: {}, r: {}, x: createCustomization(), h: [], hd: [], log: [], stat: {}, marks: createMarks(), dl: [],
+	stateVersion: 6, d: {}, n: {}, r: {}, x: createCustomization(), h: [], hd: [], log: [], stat: {}, marks: createMarks(), dl: [],
 	norec: false, hwSort: 'loc', goals: createGoals(), col: [], bm: {}, notes: [], an: createAnalysis(), rev: createRevision(),
 	meta: createMeta(), lib: [], gt: [], refl: {}, sess: [], todos: [], deletedTodos: {}, chapterGrids: {}, mocks: [],
 	mistakes: [],

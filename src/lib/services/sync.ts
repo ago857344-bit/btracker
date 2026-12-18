@@ -3,7 +3,9 @@ import { pullState, pushState } from '$lib/services/cloud';
 import { normalizeState } from '$lib/services/hydrate';
 import { supabaseConfigured } from '$lib/services/supabase';
 import { authReady, initAuth, syncStatus, teardownAuth } from '$lib/stores/auth';
-import { replaceTracker, setCloudSink, tracker, triggerToast } from '$lib/stores/tracker';
+import { replaceTracker, setCloudSink, tracker, triggerToast, customizingHome } from '$lib/stores/tracker';
+import { dashboardConflict } from '$lib/dashboard/doc';
+import { bentoConflict } from '$lib/stores/bento';
 import { createInitialTrackerState, DEFAULT_DECAY_DAYS } from '$lib/state/defaults';
 import {
 	saveTrackerState,
@@ -19,7 +21,8 @@ import { isBloatedWallpaper, stripBloatedWallpaper } from '$lib/utils/storage';
 import type {
 	TrackerState, TodoItem, HomeworkItem, ReflectionEntry, TaskRoutine, TrackerGoal,
 	ChapterRecallData, RevisionItem, StudyBlock, FocusSession, Flashcard, DumpFileMeta,
-	StudyDumpState, CustomReminder, MistakeLog, QuestionKey, QuestionReview, AiMentorSession
+	StudyDumpState, CustomReminder, MistakeLog, QuestionKey, QuestionReview, AiMentorSession,
+	DashboardDoc
 } from '$lib/types/tracker';
 
 let activeUserId: string | null = null;
@@ -45,10 +48,43 @@ async function refreshPendingSyncCount(): Promise<number> {
 
 /** Persists a failed remote write and surfaces the non-intrusive offline toast. */
 async function queueOfflinePush(userId: string, state: TrackerState): Promise<void> {
-	await enqueueOfflineMutation('pushState', { userId, state });
+	const queued = await enqueueOfflineMutation('pushState', { userId, state });
 	await refreshPendingSyncCount();
 	syncStatus.set('offline');
-	triggerToast('Saved offline. Will sync when back online.');
+	if (queued) triggerToast('Saved offline. Will sync when back online.');
+}
+
+/**
+ * Dashboard-only conflict handling. While the user is actively editing, a
+ * genuinely newer remote dashboard is frozen out of the merge so in-progress
+ * blocks are never replaced mid-edit; the caller surfaces it in the studio.
+ * All other fields merge as usual.
+ */
+export function holdEditingDashboard(
+	local: TrackerState,
+	cloud: TrackerState,
+	merged: TrackerState,
+	editing: boolean
+): { merged: TrackerState; remote: DashboardDoc | null } {
+	const localDoc = local.ui?.dashboard;
+	const remoteDoc = cloud.ui?.dashboard;
+	if (!editing || !localDoc || !remoteDoc) return { merged, remote: null };
+	if (!dashboardConflict(remoteDoc.updatedAt ?? 0, localDoc.updatedAt ?? 0, true)) {
+		return { merged, remote: null };
+	}
+	return {
+		merged: {
+			...merged,
+			ui: { ...merged.ui, dashboard: localDoc, widgets: local.ui?.widgets }
+		},
+		remote: remoteDoc
+	};
+}
+
+function guardEditingDashboard(local: TrackerState, cloud: TrackerState, merged: TrackerState) {
+	const guarded = holdEditingDashboard(local, cloud, merged, get(customizingHome));
+	if (guarded.remote) bentoConflict.set({ remote: guarded.remote, detectedAt: Date.now() });
+	return guarded;
 }
 
 /** Pulls the cloud row, unions it with the local snapshot, then pushes the
@@ -58,16 +94,20 @@ async function pushMerged(userId: string, local: TrackerState): Promise<TrackerS
 	let outgoing = local;
 	try {
 		const cloud = await pullState(userId);
+		const latestLocal = get(tracker) || local;
+		outgoing = latestLocal;
 		if (cloud) {
-			const merged = mergeTrackerStates(local, cloud);
+			const guarded = guardEditingDashboard(latestLocal, cloud, mergeTrackerStates(latestLocal, cloud));
+			const merged = guarded.merged;
 			outgoing = merged;
-			if (hasMeaningfulStateDiff(merged, local)) {
+			if (hasMeaningfulStateDiff(merged, latestLocal)) {
 				// Adopt cloud-only records without scheduling another save (no echo).
 				replaceTracker(merged, false);
 				await saveTrackerState(merged);
 			}
 		}
 	} catch (e) {
+		if (!isNetworkFailure(e)) throw e;
 		console.warn('Pre-push merge failed, pushing local snapshot:', e);
 	}
 	await pushState(userId, stripBloatedWallpaper(outgoing));
@@ -425,17 +465,15 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 		mergedCnt[cKey] = Math.max(mergedCnt[cKey] || 0, count || 0);
 	}
 
-	// 3. Stats: Max solved questions per day per subject
-	const mergedStat: Record<string, Partial<Record<string, number>>> = { ...(base.stat || {}) };
-	for (const [day, remSubjects] of Object.entries(remote.stat || {})) {
-		if (!remSubjects) continue;
-		if (!mergedStat[day]) {
-			mergedStat[day] = { ...remSubjects };
-		} else {
-			for (const [sub, count] of Object.entries(remSubjects)) {
-				mergedStat[day]![sub] = Math.max(Number(mergedStat[day]![sub]) || 0, Number(count) || 0);
-			}
-		}
+	// 3. Stats: the newer snapshot is authoritative per day. Taking Math.max per
+	// subject resurrected stale counts after an un-solve or manual correction; days
+	// known only to the older snapshot still carry over so offline records survive.
+	const newerStat = cloudIsNewer ? remote.stat : base.stat;
+	const olderStat = cloudIsNewer ? base.stat : remote.stat;
+	const mergedStat: Record<string, Partial<Record<string, number>>> = { ...(olderStat || {}) };
+	for (const [day, subjects] of Object.entries(newerStat || {})) {
+		if (!subjects) continue;
+		mergedStat[day] = { ...subjects };
 	}
 
 	// 4. Log: Union sessions (dedup by start minute, duration and subject)
@@ -606,14 +644,15 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 	}
 
 	// 6. Mocks: Union by id with tombstone check and timestamp conflict resolution
-	const mergedMocks = (base.mocks || []).filter(m => !deletedIdSet.has(m.id));
+	const mergedMocks = (base.mocks || []).filter(m => !deletedIdSet.has(m.id)).map(m => ({ ...m }));
 	const mockMap = new Map(mergedMocks.map((m) => [m.id, m]));
 	for (const m of remote.mocks || []) {
 		if (deletedIdSet.has(m.id)) continue;
 		const existing = mockMap.get(m.id);
 		if (!existing) {
-			mergedMocks.push(m);
-			mockMap.set(m.id, m);
+			const cloned = { ...m };
+			mergedMocks.push(cloned);
+			mockMap.set(m.id, cloned);
 		} else {
 			const existingTime = existing.updated || existing.date || 0;
 			const remoteTime = m.updated || m.date || 0;
@@ -683,13 +722,20 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 
 	const prefElo = prefSource.gamification?.elo;
 	const fallbackElo = (prefSource === remote ? baseG : remG)?.elo;
+	const pickElo = (code: 'P' | 'C' | 'M') => {
+		const pVal = prefElo?.[code];
+		if (typeof pVal === 'number' && Number.isFinite(pVal)) return pVal;
+		const fVal = fallbackElo?.[code];
+		if (typeof fVal === 'number' && Number.isFinite(fVal)) return fVal;
+		return SEASON_START_ELO;
+	};
 	const mergedGamification = {
-		xp: Math.max(baseG?.xp || 0, remG?.xp || 0),
-		level: Math.max(baseG?.level || 1, remG?.level || 1),
+		xp: Math.max(Number(baseG?.xp) || 0, Number(remG?.xp) || 0),
+		level: Math.max(Number(baseG?.level) || 1, Number(remG?.level) || 1),
 		elo: {
-			P: prefElo?.P ?? fallbackElo?.P ?? SEASON_START_ELO,
-			C: prefElo?.C ?? fallbackElo?.C ?? SEASON_START_ELO,
-			M: prefElo?.M ?? fallbackElo?.M ?? SEASON_START_ELO
+			P: pickElo('P'),
+			C: pickElo('C'),
+			M: pickElo('M')
 		},
 		v3_elo: true,
 		prestige: mergedPrestige,
@@ -789,9 +835,13 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 	} : undefined;
 
 	// 13. Spaced revision & Active Recall (rev):
-	// 13a. Chapters: union by chapterKey, deeply merging subtopics, modalities, and slots
-	const mergedChapters: Record<string, ChapterRecallData> = { ...(base.rev?.chapters || {}) };
+	// 13a. Chapters: union by chapterKey with tombstone check, deeply merging subtopics, modalities, and slots
+	const mergedChapters: Record<string, ChapterRecallData> = {};
+	for (const [key, ch] of Object.entries(base.rev?.chapters || {})) {
+		if (!deletedIdSet.has(key)) mergedChapters[key] = structuredClone(ch);
+	}
 	for (const [key, remCh] of Object.entries(remote.rev?.chapters || {})) {
+		if (deletedIdSet.has(key)) continue;
 		const locCh = mergedChapters[key];
 		if (!locCh) {
 			mergedChapters[key] = structuredClone(remCh);
@@ -842,9 +892,13 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 		}
 	}
 
-	// 13b. Items: union by item key, preferring newer last revision timestamp
-	const mergedRevItems: Record<string, RevisionItem> = { ...(base.rev?.items || {}) };
+	// 13b. Items: union by item key with tombstone check, preferring newer last revision timestamp
+	const mergedRevItems: Record<string, RevisionItem> = {};
+	for (const [key, item] of Object.entries(base.rev?.items || {})) {
+		if (!deletedIdSet.has(key)) mergedRevItems[key] = structuredClone(item);
+	}
 	for (const [key, remItem] of Object.entries(remote.rev?.items || {})) {
+		if (deletedIdSet.has(key)) continue;
 		const locItem = mergedRevItems[key];
 		if (!locItem) {
 			mergedRevItems[key] = structuredClone(remItem);
@@ -884,35 +938,36 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 		};
 	}
 
-	// 13d. Study blocks: union by id
-	const mergedBlocks = [...(base.rev?.studyBlocks || [])];
+	// 13d. Study blocks: union by id with tombstone check
+	const mergedBlocks = (base.rev?.studyBlocks || []).filter((b) => !deletedIdSet.has(b.id));
 	const blockIds = new Set(mergedBlocks.map((b) => b.id));
 	for (const b of remote.rev?.studyBlocks || []) {
-		if (!blockIds.has(b.id)) {
+		if (!deletedIdSet.has(b.id) && !blockIds.has(b.id)) {
 			mergedBlocks.push(b);
 			blockIds.add(b.id);
 		}
 	}
 
-	// 13e. Focus sessions: union by id
-	const mergedFocusSessions = [...(base.rev?.focusSessions || [])];
+	// 13e. Focus sessions: union by id with tombstone check
+	const mergedFocusSessions = (base.rev?.focusSessions || []).filter((s) => !deletedIdSet.has(s.id));
 	const sessionIds = new Set(mergedFocusSessions.map((s) => s.id));
 	for (const s of remote.rev?.focusSessions || []) {
-		if (!sessionIds.has(s.id)) {
+		if (!deletedIdSet.has(s.id) && !sessionIds.has(s.id)) {
 			mergedFocusSessions.push(s);
 			sessionIds.add(s.id);
 		}
 	}
 
 	// 14. Flashcards: union by id with tombstone check, preferring card with greater repetition/newer nextReviewAt
-	const mergedFlashcards: Flashcard[] = (base.flashcards || []).filter((f) => !deletedIdSet.has(f.id));
+	const mergedFlashcards: Flashcard[] = (base.flashcards || []).filter((f) => !deletedIdSet.has(f.id)).map((f) => ({ ...f }));
 	const fcMap = new Map(mergedFlashcards.map((f) => [f.id, f]));
 	for (const card of remote.flashcards || []) {
 		if (deletedIdSet.has(card.id)) continue;
 		const existing = fcMap.get(card.id);
 		if (!existing) {
-			mergedFlashcards.push(card);
-			fcMap.set(card.id, card);
+			const cloned = { ...card };
+			mergedFlashcards.push(cloned);
+			fcMap.set(card.id, cloned);
 		} else {
 			const existingRev = existing.nextReviewAt || 0;
 			const remoteRev = card.nextReviewAt || 0;
@@ -1013,10 +1068,13 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 		})(),
 		starredFormulas: Array.from(new Set([...(base.starredFormulas || []), ...(remote.starredFormulas || [])])),
 		customFormulas: (() => {
-			const map = new Map((base.customFormulas || []).filter((f) => !deletedIdSet.has(f.id)).map((f) => [f.id, f]));
-			for (const f of (remote.customFormulas || []).filter((f) => !deletedIdSet.has(f.id))) {
-				map.set(f.id, f);
-			}
+			// The newer snapshot wins per formula; item timestamps do not exist yet, and
+			// unconditional remote overrides silently reverted local edits.
+			const newerList = cloudIsNewer ? (remote.customFormulas || []) : (base.customFormulas || []);
+			const olderList = cloudIsNewer ? (base.customFormulas || []) : (remote.customFormulas || []);
+			const map = new Map<string, (typeof newerList)[number]>();
+			for (const f of newerList) if (!deletedIdSet.has(f.id)) map.set(f.id, f);
+			for (const f of olderList) if (!deletedIdSet.has(f.id) && !map.has(f.id)) map.set(f.id, f);
 			return Array.from(map.values());
 		})(),
 		examNotes: (() => {
@@ -1070,14 +1128,51 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 			res.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
 			return res.slice(0, 50);
 		})(),
-		ui: {
-			...prefSource.ui,
-			wallpaper: (() => {
-				const wp = prefSource.ui?.wallpaper ?? null;
-				return isBloatedWallpaper(wp) ? null : wp;
-			})(),
-			wallpaperHistory: Array.from(new Set([...(base.ui?.wallpaperHistory || []), ...(remote.ui?.wallpaperHistory || [])])).filter((h) => !isBloatedWallpaper(h))
-		},
+		ui: (() => {
+			const baseDashTs = base.ui?.dashboard?.updatedAt ?? 0;
+			const remDashTs = remote.ui?.dashboard?.updatedAt ?? 0;
+			const dashSource =
+				baseDashTs > 0 || remDashTs > 0
+					? (remDashTs >= baseDashTs ? remote : base)
+					: prefSource;
+
+			const baseWsTs = base.ui?.workspaceUpdatedAt ?? 0;
+			const remWsTs = remote.ui?.workspaceUpdatedAt ?? 0;
+			const wsSource =
+				baseWsTs > 0 || remWsTs > 0
+					? (remWsTs >= baseWsTs ? remote : base)
+					: prefSource;
+
+			const nextUi: TrackerState['ui'] = {
+				...prefSource.ui,
+				dashboard: dashSource.ui?.dashboard,
+				widgets: dashSource.ui?.widgets ?? prefSource.ui.widgets,
+				dashboardLayout: wsSource.ui?.dashboardLayout,
+				studyFlowMode: wsSource.ui?.studyFlowMode,
+				sectionLayouts: wsSource.ui?.sectionLayouts,
+				hiddenNav: wsSource.ui?.hiddenNav,
+				navOrder: wsSource.ui?.navOrder,
+				pinnedNav: wsSource.ui?.pinnedNav,
+				premadeCustomizations: wsSource.ui?.premadeCustomizations,
+				cursorHalo: wsSource.ui?.cursorHalo,
+				workspaceUpdatedAt: wsSource.ui?.workspaceUpdatedAt,
+				wallpaper: (() => {
+					const wp = prefSource.ui?.wallpaper ?? null;
+					return isBloatedWallpaper(wp) ? null : wp;
+				})(),
+				wallpaperHistory: Array.from(
+					new Set([...(base.ui?.wallpaperHistory || []), ...(remote.ui?.wallpaperHistory || [])])
+				).filter((h) => !isBloatedWallpaper(h))
+			};
+			if (!nextUi.sectionLayouts) delete nextUi.sectionLayouts;
+			if (!nextUi.hiddenNav) delete nextUi.hiddenNav;
+			if (!nextUi.navOrder) delete nextUi.navOrder;
+			if (!nextUi.pinnedNav) delete nextUi.pinnedNav;
+			if (!nextUi.premadeCustomizations) delete nextUi.premadeCustomizations;
+			if (nextUi.cursorHalo === undefined) delete nextUi.cursorHalo;
+			if (nextUi.workspaceUpdatedAt === undefined) delete nextUi.workspaceUpdatedAt;
+			return nextUi;
+		})(),
 		savedAt: new Date().toISOString()
 	};
 
@@ -1112,10 +1207,10 @@ async function onSignIn(userId: string) {
 		}
 
 		if (cloud) {
-			const merged = mergeTrackerStates(local, cloud);
-			replaceTracker(merged, true);
-			if (hasMeaningfulStateDiff(cloud, merged)) {
-				await pushState(userId, stripBloatedWallpaper(merged));
+			const guarded = guardEditingDashboard(local, cloud, mergeTrackerStates(local, cloud));
+			replaceTracker(guarded.merged, true);
+			if (!guarded.remote && hasMeaningfulStateDiff(cloud, guarded.merged)) {
+				await pushState(userId, stripBloatedWallpaper(guarded.merged));
 			}
 			syncStatus.set('synced');
 		} else {
@@ -1129,6 +1224,18 @@ async function onSignIn(userId: string) {
 		}
 		console.error("Cloud pull failed:", e);
 		syncStatus.set('error');
+		return;
+	}
+
+	// The `online` event never fires after a reload, so replay any durable queued
+	// writes on startup or they would stay pending forever.
+	if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+		try {
+			await drainOfflineOutbox();
+			await refreshPendingSyncCount();
+		} catch (e) {
+			console.warn('Offline outbox drain failed:', e);
+		}
 	}
 }
 
@@ -1144,19 +1251,24 @@ export async function pullAndSync() {
 		const cloud = await pullState(activeUserId);
 		if (!cloud) return;
 		const local = get(tracker);
-		const merged = mergeTrackerStates(local, cloud);
+		const guarded = guardEditingDashboard(local, cloud, mergeTrackerStates(local, cloud));
+		const applied = guarded.merged;
 
-		const localChanged = hasMeaningfulStateDiff(local, merged);
-		const cloudChanged = hasMeaningfulStateDiff(cloud, merged);
+		const localChanged = hasMeaningfulStateDiff(local, applied);
+		const cloudChanged = hasMeaningfulStateDiff(cloud, applied);
 
 		if (localChanged) {
-			replaceTracker(merged, false);
-			await saveTrackerState(merged);
+			replaceTracker(applied, false);
+			await saveTrackerState(applied);
 		}
 
-		if (cloudChanged) {
+		if (guarded.remote) {
+			// The frozen local dashboard must not overwrite the pending remote copy;
+			// the studio banner resolves the conflict.
+			syncStatus.set('synced');
+		} else if (cloudChanged) {
 			// The merged payload already contains the cloud copy — skip a second pull.
-			schedulePush(merged, true);
+			schedulePush(applied, true);
 		} else {
 			syncStatus.set('synced');
 		}
@@ -1251,8 +1363,10 @@ export function startSync() {
 	});
 	void refreshPendingSyncCount();
 	initAuth(onSignIn, onSignOut);
+	if (typeof document !== 'undefined') {
+		document.addEventListener('visibilitychange', handleVisibilityChange);
+	}
 	if (typeof window !== 'undefined') {
-		window.addEventListener('visibilitychange', handleVisibilityChange);
 		window.addEventListener('focus', handleFocus);
 		window.addEventListener('online', handleOnline);
 		window.addEventListener('beforeunload', handleBeforeUnload);
@@ -1267,8 +1381,10 @@ export function stopSync() {
 	setOfflineOutboxExecutor(null);
 	clearTimeout(pushTimer);
 	activeUserId = null;
+	if (typeof document !== 'undefined') {
+		document.removeEventListener('visibilitychange', handleVisibilityChange);
+	}
 	if (typeof window !== 'undefined') {
-		window.removeEventListener('visibilitychange', handleVisibilityChange);
 		window.removeEventListener('focus', handleFocus);
 		window.removeEventListener('online', handleOnline);
 		window.removeEventListener('beforeunload', handleBeforeUnload);

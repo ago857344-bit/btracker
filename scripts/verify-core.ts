@@ -535,7 +535,7 @@ assert.ok(weeklyGraphSource.includes("Number(d?.questions) || 0"), 'WeeklyDouble
 const datesPath2 = path.join(rootDir, 'src', 'lib', 'state', 'dates.ts');
 const datesSource2 = fs.readFileSync(datesPath2, 'utf8');
 assert.ok(datesSource2.includes("if (!Array.isArray(log)) return 0;"), 'focusMinutesOn must verify Array.isArray(log)');
-assert.ok(datesSource2.includes("typeof session[0] !== 'number' || isNaN(session[0])"), 'sessionDayKey must validate session epoch timestamp');
+assert.ok(datesSource2.includes("typeof session[0] !== 'number' || !Number.isFinite(session[0])"), 'sessionDayKey must validate session epoch timestamp');
 
 // 15h. Settings: JSON Import Backup Object Validation
 const settingsPath3 = path.join(rootDir, 'src', 'routes', 'settings', '+page.svelte');
@@ -837,7 +837,8 @@ for (const href of expected12Tools) {
 	assert.ok(defaultsSource.includes(`'${href}'`), `getDefaultNavForMode must contain ${href}`);
 	assert.ok(sidebarSource.includes(`href: '${href}'`), `AppSidebar ALL_TOOLS must contain ${href}`);
 }
-assert.ok(sidebarSource.includes('savedOrder.length >= availableTools.length'), 'AppSidebar must guard against legacy truncated nav order');
+const sidebarStateSource = fs.readFileSync(path.join(rootDir, 'src', 'lib', 'state', 'sidebar.ts'), 'utf8');
+assert.ok(sidebarSource.includes('resolveSidebarOrder(availableTools, $tracker.ui?.navOrder)') && sidebarStateSource.includes('for (const tool of availableTools)'), 'AppSidebar must resolve and backfill all availableTools in sidebar order');
 assert.ok(sidebarSource.includes('<span class="nav-text">{item.label}</span>'), 'AppSidebar must render pure item.label (no conditional Study Log replacement)');
 
 // 20b. Verify AI Orb & Topbar Quick Actions separation

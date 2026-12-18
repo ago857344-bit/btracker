@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import {
 	flushPush,
+	holdEditingDashboard,
 	startSync,
 	stopSync
 } from '$lib/services/sync';
@@ -60,6 +61,7 @@ vi.mock('$lib/stores/tracker', async () => {
 	return {
 		tracker: mocks.trackerStore,
 		hydration: writable('ready'),
+		customizingHome: writable(false),
 		replaceTracker: mocks.replaceTracker,
 		setCloudSink: mocks.setCloudSink,
 		triggerToast: mocks.triggerToast
@@ -109,7 +111,7 @@ beforeEach(() => {
 	mocks.onSignIn = null;
 	mocks.getOutboxCount.mockResolvedValue(0);
 	mocks.saveTrackerState.mockResolvedValue(undefined);
-	mocks.enqueueOfflineMutation.mockResolvedValue(undefined);
+	mocks.enqueueOfflineMutation.mockResolvedValue(true);
 	mocks.drainOfflineOutbox.mockResolvedValue({ processed: 0, errors: 0 });
 	mocks.initAuth.mockImplementation((callback: (userId: string) => Promise<void>) => {
 		mocks.onSignIn = callback;
@@ -234,6 +236,25 @@ describe('onSignIn', () => {
 		expect(mocks.triggerToast).toHaveBeenCalledWith('Saved offline. Will sync when back online.');
 		expect(get(syncStatus)).toBe('offline');
 	});
+
+	it('does not claim an offline save when the queue write fails', async () => {
+		startSync();
+		mocks.trackerStore.set(makeState('Offline', '2026-05-20T10:00:00.000Z'));
+		mocks.pullState.mockRejectedValue(new TypeError('Failed to fetch'));
+		mocks.enqueueOfflineMutation.mockResolvedValue(false);
+
+		await signIn('user-1');
+
+		expect(mocks.enqueueOfflineMutation).toHaveBeenCalled();
+		expect(mocks.triggerToast).not.toHaveBeenCalledWith('Saved offline. Will sync when back online.');
+		expect(get(syncStatus)).toBe('offline');
+	});
+
+	it('drains the offline outbox on sign-in so reloads replay queued writes', async () => {
+		startSync();
+		await signIn('user-1');
+		expect(mocks.drainOfflineOutbox).toHaveBeenCalled();
+	});
 });
 
 describe('cloud sink', () => {
@@ -325,5 +346,45 @@ describe('flushPush', () => {
 			state: local
 		});
 		expect(get(syncStatus)).toBe('offline');
+	});
+});
+
+describe('holdEditingDashboard', () => {
+	function states(localUpdatedAt: number, cloudUpdatedAt: number) {
+		const local = makeState('Local', '2026-05-20T10:00:00.000Z');
+		const cloud = makeState('Cloud', '2026-05-20T11:00:00.000Z');
+		local.ui.dashboard!.updatedAt = localUpdatedAt;
+		cloud.ui.dashboard!.updatedAt = cloudUpdatedAt;
+		const merged: TrackerState = {
+			...local,
+			meta: { ...cloud.meta },
+			ui: { ...local.ui, dashboard: cloud.ui.dashboard }
+		};
+		return { local, cloud, merged };
+	}
+
+	it('keeps the local dashboard and exposes the remote copy while editing', () => {
+		const { local, cloud, merged } = states(100, 200);
+		const guarded = holdEditingDashboard(local, cloud, merged, true);
+
+		expect(guarded.merged.ui.dashboard).toBe(local.ui.dashboard);
+		expect(guarded.remote).toBe(cloud.ui.dashboard);
+		expect(guarded.merged.meta.name).toBe('Cloud');
+	});
+
+	it('lets the newer remote dashboard through when the user is not editing', () => {
+		const { local, cloud, merged } = states(100, 200);
+		const guarded = holdEditingDashboard(local, cloud, merged, false);
+
+		expect(guarded.merged).toBe(merged);
+		expect(guarded.remote).toBeNull();
+	});
+
+	it('ignores a remote dashboard that is not newer than the local one', () => {
+		const { local, cloud, merged } = states(300, 200);
+		const guarded = holdEditingDashboard(local, cloud, merged, true);
+
+		expect(guarded.merged).toBe(merged);
+		expect(guarded.remote).toBeNull();
 	});
 });

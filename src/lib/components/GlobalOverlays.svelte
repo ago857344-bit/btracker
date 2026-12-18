@@ -15,6 +15,9 @@
 	import type { ThemeId } from '$lib/types/tracker';
 
 	let timer: ReturnType<typeof setTimeout>;
+	let wizardTimer: ReturnType<typeof setTimeout> | undefined;
+	let readyTimer: ReturnType<typeof setTimeout> | undefined;
+	const confettiIntervals = new Set<ReturnType<typeof setInterval>>();
 	$: if ($celebration) {
 		clearTimeout(timer);
 		const isActionable = typeof $celebration === 'object' && Boolean($celebration?.onAction);
@@ -26,6 +29,10 @@
 
 	onDestroy(() => {
 		clearTimeout(timer);
+		clearTimeout(wizardTimer);
+		clearTimeout(readyTimer);
+		for (const iv of confettiIntervals) clearInterval(iv);
+		confettiIntervals.clear();
 	});
 
 	function confirmPrompt() {
@@ -68,7 +75,7 @@
 		if (browser) {
 			try {
 				if (!localStorage.getItem('btracker_seen_setup_wizard_v1')) {
-					setTimeout(() => {
+					wizardTimer = setTimeout(() => {
 						if ($tracker.onboarded) {
 							showSetupWizardUpdateModal = true;
 						}
@@ -82,7 +89,7 @@
 				if (raw) seenUnlocks = new Set(JSON.parse(raw));
 			} catch {}
 		}
-		setTimeout(() => { readyToCelebrate = true; }, 2000); // Prevent confetti on initial DB hydration
+		readyTimer = setTimeout(() => { readyToCelebrate = true; }, 2000); // Prevent confetti on initial DB hydration
 	});
 
 	$: if ($tracker && $tracker.gamification) {
@@ -126,10 +133,15 @@
 		const palette = colors ?? $loadout.confetti;
 		const duration = 2.5 * 1000;
 		const end = Date.now() + duration;
-		const interval: any = setInterval(() => {
-			if (Date.now() > end) return clearInterval(interval);
+		const interval = setInterval(() => {
+			if (Date.now() > end) {
+				clearInterval(interval);
+				confettiIntervals.delete(interval);
+				return;
+			}
 			confettiMod({ particleCount: 30, spread: 60, origin: { x: Math.random(), y: Math.random() - 0.2 }, zIndex: 10000, colors: palette });
 		}, 250);
+		confettiIntervals.add(interval);
 	}
 
 	function applyUnlock() {

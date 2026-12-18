@@ -14,7 +14,15 @@ Example response:
 `;
     try {
         const res = await askGemini(prompt);
-        return JSON.parse(res.replace(/```json/g, '').replace(/```/g, '').trim());
+        const match = res.match(/\{[\s\S]*\}/);
+        const cleaned = match ? match[0] : res.replace(/```json/g, '').replace(/```/g, '').trim();
+        const parsed = JSON.parse(cleaned);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+        return {
+            minutes: Math.max(0, Number(parsed.minutes) || 0),
+            subject: typeof parsed.subject === 'string' ? parsed.subject : 'P',
+            chapter: typeof parsed.chapter === 'string' ? parsed.chapter : String(parsed.chapter ?? '')
+        };
     } catch (e) {
         console.error("Voice parse failed:", e);
         return null;

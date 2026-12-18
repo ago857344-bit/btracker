@@ -46,6 +46,13 @@ test.describe('global interactions', () => {
 		await expect(page.getByPlaceholder(/Ask a doubt or request analysis/)).toBeVisible();
 	});
 
+	test('no install prompt or dialog auto-opens', async ({ page }) => {
+		await openAppRoute(page, '/log');
+		// The removed prompt used to appear 3.5s after mount.
+		await page.waitForTimeout(4200);
+		await expect(page.getByRole('dialog', { name: 'INSTALL BTRACKER WEB APP' })).toHaveCount(0);
+	});
+
 	test('a todo survives a full reload', async ({ page }) => {
 		await openAppRoute(page, '/todo');
 

@@ -206,7 +206,8 @@
 	function paintAt(event: PointerEvent) {
 		const target = document.elementFromPoint(event.clientX, event.clientY);
 		const row = target?.closest('.qrow[data-i]') as HTMLElement | null;
-		const i = Number(row?.dataset.i);
+		if (!row?.dataset.i) return;
+		const i = Number(row.dataset.i);
 		if (!Number.isInteger(i) || painted.has(i)) return;
 		painted = new Set([...painted, i]);
 	}
@@ -456,7 +457,7 @@
 	<div class="qrow head">
 		<span class="qn-head">
 			<button type="button" class="selall" aria-label={allSelected ? 'Clear selection' : 'Select all visible'} aria-pressed={allSelected} on:click={toggleSelectAll}><NavIcon name="check" size={12} /></button>
-			Q.no
+			<span>Q.no</span>
 		</span>
 		<span>Solved</span><span>Result</span><span>Your note</span><span>Review</span><span>Rating</span>
 	</div>
@@ -851,7 +852,7 @@
 	.ghostbtn { height: 36px; padding: 0 .9rem; border: 1px solid var(--border-subtle); border-radius: 10px; background: transparent; color: var(--text-secondary); font-size: .8rem; font-weight: 700; }
 	.dangerbtn { height: 36px; padding: 0 1rem; border: 0; border-radius: 10px; background: var(--danger); color: var(--accent-contrast, #fff); font-size: .8rem; font-weight: 750; }
 	@media (max-width: 860px) {
-		.qrow { grid-template-columns: 42px 36px 80px 1fr auto 72px; padding-inline: .35rem; gap: .25rem; }
+		.qrow { grid-template-columns: 48px 40px minmax(88px, auto) minmax(0, 1fr) auto 72px; padding-inline: .45rem; gap: .3rem; }
 		.c-note { display: none; }
 		.qrow.head span:nth-child(4) { display: none; }
 	}
@@ -864,14 +865,32 @@
 			justify-content: center;
 			box-shadow: 0 8px 30px rgba(0, 0, 0, 0.28);
 		}
+		.qrow.head {
+			grid-template-columns: 44px 38px minmax(64px, auto) minmax(0, 1fr);
+		}
+		.qrow.head span:nth-child(6) { display: none; }
+		.qrow.head .qn-head { gap: .2rem; min-width: 0; }
 		.qrow:not(.head) {
-			grid-template-columns: 42px 36px 80px 1fr auto;
-			row-gap: 0.35rem;
+			grid-template-columns: 44px 38px minmax(64px, auto) minmax(0, 1fr);
+			row-gap: 0.4rem;
+		}
+		.qrow:not(.head) .c-bub {
+			flex-wrap: wrap;
+			min-width: 0;
+		}
+		.qrow:not(.head) .c-marks {
+			flex-wrap: wrap;
+			justify-content: flex-end;
+			min-width: 0;
 		}
 		.qrow:not(.head) .c-note {
 			display: block;
 			grid-column: 1 / -1;
 			width: 100%;
+		}
+		.qrow:not(.head) .c-stars {
+			grid-column: 1 / -1;
+			justify-self: end;
 		}
 		.rangebar {
 			flex-direction: column;
@@ -888,11 +907,15 @@
 		.sync-banner-btn { width: 100%; justify-content: center; }
 	}
 	@media (max-width: 480px) {
-		.qrow { grid-template-columns: 36px 32px 72px 1fr auto; padding-inline: .25rem; gap: .2rem; }
-		.c-note { display: none; }
-		.c-stars { display: none; }
-		.qrow.head span:nth-child(4) { display: none; }
-		.qrow.head span:nth-child(6) { display: none; }
+		.qrow.head,
+		.qrow:not(.head) {
+			grid-template-columns: 40px 32px minmax(58px, auto) minmax(0, 1fr);
+			padding-inline: .35rem;
+			gap: .25rem;
+			row-gap: .35rem;
+		}
+		.qrow.head .qn-head span { display: none; }
+		.qrow:not(.head) .c-stars { display: none; }
 		.sync-pill span { display: none; }
 	}
 </style>

@@ -15,7 +15,7 @@ const ASSETS = [
 ];
 
 const ROUTES = [
-  '/', '/log', '/plan', '/focus', '/revise', '/flashcards', '/todo',
+  '/', '/home', '/log', '/plan', '/focus', '/revise', '/flashcards', '/todo',
   '/tests', '/mocks', '/review', '/dump', '/reminders', '/goals', '/stats', '/settings'
 ];
 

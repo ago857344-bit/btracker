@@ -2098,7 +2098,7 @@
 			radial-gradient(980px 540px at 86% 10%, rgba(223, 240, 228, 0.78), transparent 66%),
 			radial-gradient(800px 420px at 3% 4%, rgba(248, 226, 207, 0.42), transparent 66%),
 			var(--cream);
-		overflow: visible;
+		overflow-x: clip;
 	}
 	.wx-hero::after {
 		content: '';
@@ -2266,7 +2266,7 @@
 	}
 	.wx-hero-glow {
 		position: absolute;
-		inset: 2% -4% 8% -2%;
+		inset: 2% 0 8% 0;
 		background: radial-gradient(
 			closest-side,
 			rgba(6, 78, 59, 0.22),

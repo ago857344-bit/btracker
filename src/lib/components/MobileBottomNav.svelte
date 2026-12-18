@@ -6,6 +6,8 @@
 	import { uiClick, uiPop } from '$lib/utils/feedback';
 	import { onMount } from 'svelte';
 	import { tracker } from '$lib/stores/tracker';
+	import { NAV_TOOLS } from '$lib/state/nav';
+	import { resolveVisibleNavHrefs } from '$lib/state/sidebar';
 
 	type NavIconName = ComponentProps<NavIcon>['name'];
 	interface BottomTab {
@@ -18,6 +20,18 @@
 
 	let tabs: readonly BottomTab[] = [];
 	$: tabs = (() => {
+		if (flowMode === 'custom') {
+			return resolveVisibleNavHrefs(
+				NAV_TOOLS.map((tool) => tool.href),
+				$tracker.ui?.navOrder,
+				$tracker.ui?.hiddenNav
+			)
+				.slice(0, 5)
+				.map((href) => {
+					const tool = NAV_TOOLS.find((item) => item.href === href)!;
+					return { href: tool.href, label: tool.shortLabel, icon: tool.icon };
+				});
+		}
 		if (flowMode === 'focus-log') {
 			return [
 				{ href: '/', label: 'Home', icon: 'home' },
@@ -54,7 +68,7 @@
 		] as const;
 	})();
 
-	$: activeIdx = tabs.findIndex((t) => t.href === '/' ? $page.url.pathname === '/' : $page.url.pathname.startsWith(t.href));
+	$: activeIdx = tabs.findIndex((t) => t.href === '/' ? ($page.url.pathname === '/' || $page.url.pathname === '/home') : $page.url.pathname.startsWith(t.href));
 
 	let navEl: HTMLElement;
 	let navWidth = 0;

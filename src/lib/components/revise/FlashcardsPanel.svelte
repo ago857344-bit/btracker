@@ -204,7 +204,7 @@
 	}
 
 	function handleReviewKeydown(e: KeyboardEvent) {
-		if (!reviewing || panelTab !== 'review' || dueCards.length === 0) return;
+		if (!reviewing || panelTab !== 'review' || activeReviewList.length === 0 || showCreateModal || manualModalOpen) return;
 		const target = e.target as HTMLElement | null;
 		const tag = target?.tagName?.toLowerCase();
 		if (target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select') return;

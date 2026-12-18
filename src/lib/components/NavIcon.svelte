@@ -4,7 +4,7 @@
 		| 'menu' | 'plus' | 'minus' | 'sun' | 'moon' | 'settings' | 'chevron' | 'chevron-down' | 'chevron-left' | 'chevron-right' | 'x' | 'check'
 		| 'check-circle' | 'circle' | 'share' | 'headphones' | 'expand' | 'lock' | 'sliders' | 'play' | 'pause'
 		| 'stop' | 'coffee' | 'sofa' | 'book' | 'flame' | 'layers' | 'target' | 'pulse' | 'bulb' | 'trash'
-		| 'drag' | 'search' | 'funnel' | 'library' | 'save' | 'sparkles' | 'crown' | 'brain' | 'sigma' | 'trend'
+		| 'drag' | 'search' | 'funnel' | 'library' | 'save' | 'sparkles' | 'crown' | 'brain' | 'sigma' | 'trend' | 'undo' | 'redo'
 		| 'clock' | 'calendar-check' | 'history' | 'download' | 'arrow-right' | 'atom' | 'bolt' | 'calculator'
 		| 'tv' | 'info' | 'edit' | 'list' | 'quote' | 'reddit' | 'palette' | 'shield' | 'trophy' | 'sunrise' | 'grid'
 		| 'bookmark' | 'copy' | 'help' | 'alert' | 'mic' | 'pip' | 'printer'
@@ -113,6 +113,10 @@
 		<path d="M18 5H7l6 7-6 7h11" />
 	{:else if name === 'trend'}
 		<path d="m3 17 6-6 4 4 8-8" /><path d="M15 7h6v6" />
+	{:else if name === 'undo'}
+		<path d="M9 14 4 9l5-5" /><path d="M4 9h9a6 6 0 0 1 0 12h-3" />
+	{:else if name === 'redo'}
+		<path d="m15 14 5-5-5-5" /><path d="M20 9h-9a6 6 0 0 0 0 12h3" />
 	{:else if name === 'clock'}
 		<circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.2 2" />
 	{:else if name === 'calendar-check'}

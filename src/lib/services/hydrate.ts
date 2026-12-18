@@ -1,10 +1,13 @@
 import { loadTrackerState } from '$lib/services/persistence';
-import { createInitialTrackerState, DEFAULT_WIDGETS } from '$lib/state/defaults';
+import { createInitialTrackerState, DEFAULT_WIDGETS, getWidgetsForStudyFlow } from '$lib/state/defaults';
 import { getLevelData, recordPeaks, SEASON_START_ELO } from '$lib/state/gamification';
 import { rolloverWeekSnapshot } from '$lib/state/weekly';
 import { dayKeyOf, todayKey, TOMBSTONE_TTL_MS } from '$lib/state/dates';
 import { hydration, replaceTracker } from '$lib/stores/tracker';
 import { isChapterStudied } from '$lib/state/decay';
+import { mergeNativeDefaults, mirrorWidgets, normalizeDashboard, widgetLayoutsEqual } from '$lib/dashboard/doc';
+import { reportError } from '$lib/services/errorReporter';
+import { sanitizeHiddenNav } from '$lib/state/sidebar';
 import type { TrackerState } from '$lib/types/tracker';
 
 /**
@@ -50,6 +53,7 @@ export function normalizeState(savedInput: Partial<TrackerState>): TrackerState 
 	let trueSolved = { P: 0, C: 0, M: 0 };
 	if (saved.d) {
 		for (const [key, arr] of Object.entries(saved.d)) {
+			if (!Array.isArray(arr)) continue;
 			const sc = key.charAt(0);
 			if (sc === 'P' || sc === 'C' || sc === 'M') {
 				let solved = 0;
@@ -92,6 +96,11 @@ export function normalizeState(savedInput: Partial<TrackerState>): TrackerState 
 	}
 
 	// Clean theme and sanitize any corrupted wallpaper data from previous versions
+	retroXp = Number.isFinite(retroXp) ? Math.max(0, Math.round(retroXp)) : 0;
+	for (const code of ['P', 'C', 'M'] as const) {
+		if (!Number.isFinite(retroElo[code])) retroElo[code] = SEASON_START_ELO;
+	}
+
 	const cleanTheme = saved.theme || base.theme || 'dark';
 	const cleanCosmetics = { ...(saved.ui?.cosmetics || {}) };
 	if (cleanCosmetics.wallpaper === 'none' || cleanCosmetics.wallpaper === '') {
@@ -266,13 +275,20 @@ export function normalizeState(savedInput: Partial<TrackerState>): TrackerState 
 			(saved.d && Object.keys(saved.d).length > 0)
 		))
 	};
-	const VALID_LAYOUTS = new Set(['default', 'minimalist', 'focus', 'compact']);
+	const VALID_LAYOUTS = new Set(['default', 'minimalist', 'focus', 'compact', 'custom']);
 	const savedLayout = saved.ui?.dashboardLayout;
 	if (!savedLayout || !VALID_LAYOUTS.has(savedLayout)) {
 		merged.ui.dashboardLayout = 'default';
 	}
+	if (saved.ui && 'hiddenNav' in saved.ui) {
+		const hiddenNav = sanitizeHiddenNav((saved.ui as { hiddenNav?: string[] }).hiddenNav);
+		if (hiddenNav.length) merged.ui.hiddenNav = hiddenNav;
+		else delete merged.ui.hiddenNav;
+	}
 	const known = new Set(merged.ui.widgets.map((w) => w.id));
-	for (const widget of DEFAULT_WIDGETS) if (!known.has(widget.id)) merged.ui.widgets.push({ ...widget });
+	// New native widgets join the legacy list disabled so they surface in the
+	// Add/Layers rail instead of appearing unannounced on a custom dashboard.
+	for (const widget of DEFAULT_WIDGETS) if (!known.has(widget.id)) merged.ui.widgets.push({ ...widget, enabled: false });
 
 	// Migrate layout: disable due-homework, set new-target to span 1, yearly-heatmap to span 2 beside new-target
 	if (!saved.ui || !(saved.ui as any).v4_heatmap_layout) {
@@ -291,6 +307,27 @@ export function normalizeState(savedInput: Partial<TrackerState>): TrackerState 
 		(merged.ui as any).v4_heatmap_layout = true;
 	}
 
+	// Bento Studio: migrate the legacy widget list into the dashboard document,
+	// merge newly shipped native widgets disabled, then mirror back to ui.widgets
+	// so older Tauri builds keep reading a coherent list.
+	const dashboardResult = normalizeDashboard(
+		(saved.ui as { dashboard?: unknown } | undefined)?.dashboard,
+		merged.ui.widgets,
+		delIdMap
+	);
+	let dashboardDoc = dashboardResult.doc;
+	if (dashboardResult.migrated) {
+		// Preservation heuristic: treat a legacy layout that no longer matches the
+		// active study-flow preset as intentionally customized.
+		dashboardDoc.customized = !widgetLayoutsEqual(
+			merged.ui.widgets,
+			getWidgetsForStudyFlow(merged.ui.studyFlowMode)
+		);
+	}
+	const mergedDashboard = mergeNativeDefaults(dashboardDoc, DEFAULT_WIDGETS, delIdMap);
+	merged.ui.dashboard = mergedDashboard.doc;
+	merged.ui.widgets = mirrorWidgets(mergedDashboard.doc);
+
 	// Clean any previously expanded chapter names in timetable periods back to raw codes (e.g. "Definite Integration (M18)" -> "M18")
 	if (merged.timetable?.periods) {
 		for (const p of merged.timetable.periods) {
@@ -308,7 +345,7 @@ export function normalizeState(savedInput: Partial<TrackerState>): TrackerState 
 			const [, sc, chStr, exCode] = match;
 			if (!builtInCodes.has(exCode)) {
 				const chKey = `${sc}${chStr}`;
-				if (!merged.x.exs[chKey]) merged.x.exs[chKey] = [];
+				if (!Array.isArray(merged.x.exs[chKey])) merged.x.exs[chKey] = [];
 				const exists = merged.x.exs[chKey].some((e) => e.code === exCode);
 				if (!exists) {
 					merged.x.exs[chKey].push({
@@ -323,17 +360,21 @@ export function normalizeState(savedInput: Partial<TrackerState>): TrackerState 
 		}
 	}
 	
-	// Reconcile question stat with real question bitmasks in d
-	if (!merged.stat) merged.stat = {};
-	for (const sc of ['P', 'C', 'M'] as const) {
-		const solvedInD = trueSolved[sc] || 0;
-		const loggedInStat = statQuestions[sc] || 0;
-		const diff = solvedInD - loggedInStat;
-		if (diff > 0) {
-			const parsedSaved = saved.savedAt ? new Date(saved.savedAt) : null;
-			const baselineDay = parsedSaved && !isNaN(parsedSaved.getTime()) ? dayKeyOf(parsedSaved) : todayKey();
-			const baseBucket = merged.stat[baselineDay] ?? (merged.stat[baselineDay] = {});
-			baseBucket[sc] = (Number(baseBucket[sc]) || 0) + diff;
+	// Reconcile question stat with real question bitmasks in d. Skipped once quota
+	// recovery has pruned aged stat days: the historical deficit is permanent, and
+	// crediting it to one bucket would fabricate heatmap/streak activity.
+	if (!saved.meta?.statPruned) {
+		if (!merged.stat) merged.stat = {};
+		for (const sc of ['P', 'C', 'M'] as const) {
+			const solvedInD = trueSolved[sc] || 0;
+			const loggedInStat = statQuestions[sc] || 0;
+			const diff = solvedInD - loggedInStat;
+			if (diff > 0) {
+				const parsedSaved = saved.savedAt ? new Date(saved.savedAt) : null;
+				const baselineDay = parsedSaved && !isNaN(parsedSaved.getTime()) ? dayKeyOf(parsedSaved) : todayKey();
+				const baseBucket = merged.stat[baselineDay] ?? (merged.stat[baselineDay] = {});
+				baseBucket[sc] = (Number(baseBucket[sc]) || 0) + diff;
+			}
 		}
 	}
 
@@ -348,5 +389,8 @@ export async function hydrateTracker() {
 		const saved = await loadTrackerState();
 		if (saved) replaceTracker(normalizeState(saved), true);
 		hydration.set('ready');
-	} catch { hydration.set('error'); }
+	} catch (e) {
+		reportError(e, 'hydrate');
+		hydration.set('error');
+	}
 }

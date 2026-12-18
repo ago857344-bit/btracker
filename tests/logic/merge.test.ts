@@ -187,6 +187,36 @@ describe('mergeTrackerStates', () => {
 		expect(twice.log).toEqual(once.log);
 		expect(twice.d).toEqual(once.d);
 	});
+
+	it('lets the newer stat snapshot lower a day instead of resurrecting the old count', () => {
+		const local = baseState('2026-05-20T10:00:00.000Z');
+		local.stat = { '2026-05-19': { P: 3 }, '2026-05-18': { C: 2 } };
+		const cloud = baseState('2026-05-20T11:00:00.000Z');
+		cloud.stat = { '2026-05-19': { P: 1 } };
+
+		const merged = mergeTrackerStates(local, cloud);
+
+		expect(merged.stat!['2026-05-19']).toEqual({ P: 1 });
+		// A day the newer snapshot never saw still carries over.
+		expect(merged.stat!['2026-05-18']).toEqual({ C: 2 });
+	});
+
+	it('keeps the newer local custom formula instead of overwriting it with cloud', () => {
+		const local = baseState('2026-05-20T11:00:00.000Z');
+		local.customFormulas = [
+			{ id: 'f1', subject: 'P', chapterName: 'Kinematics', title: 'Edited', latex: 'x^2', tags: [] }
+		];
+		const cloud = baseState('2026-05-20T10:00:00.000Z');
+		cloud.customFormulas = [
+			{ id: 'f1', subject: 'P', chapterName: 'Kinematics', title: 'Stale', latex: 'x', tags: [] },
+			{ id: 'f2', subject: 'C', chapterName: 'Mole', title: 'Cloud only', latex: 'n', tags: [] }
+		];
+
+		const merged = mergeTrackerStates(local, cloud);
+
+		expect(merged.customFormulas!.find((f) => f.id === 'f1')?.title).toBe('Edited');
+		expect(merged.customFormulas!.find((f) => f.id === 'f2')?.title).toBe('Cloud only');
+	});
 });
 
 describe('hasMeaningfulStateDiff', () => {

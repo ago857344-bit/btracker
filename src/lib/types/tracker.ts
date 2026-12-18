@@ -160,6 +160,8 @@ export interface MetaState {
 	lastActiveDay?: DayKey;
 	/** All-time best streak, kept as a monotonic counter across devices. */
 	bestStreak?: number;
+	/** Set when quota recovery dropped aged stat days; hydration must not invent them back. */
+	statPruned?: boolean;
 }
 
 /** [started-at in epoch minutes, duration minutes, activity/topic, deadline id, speedrun flag?, target?, completed?, subject?, chapter?] */
@@ -324,7 +326,7 @@ export interface PomodoroSettings {
 	kind?: TimerKind; srQ?: number; srM?: number;
 }
 
-export type StudyFlowMode = 'focus-log' | 'planner-routine' | 'revision-mocks' | 'all-features';
+export type StudyFlowMode = 'focus-log' | 'planner-routine' | 'revision-mocks' | 'all-features' | 'custom';
 
 export interface WidgetLayout {
 	id: 'quote' | 'weekly-standing' | 'new-target' | 'daily-progress' | 'due-homework'
@@ -336,7 +338,90 @@ export interface CosmeticLoadout {
 	fx?: string; wallpaper?: string; confetti?: string; timer?: string; frame?: string; title?: string;
 	aurora?: boolean;
 }
-export type DashboardLayout = 'default' | 'minimalist' | 'focus' | 'compact';
+export type DashboardLayout = 'default' | 'minimalist' | 'focus' | 'compact' | 'custom';
+
+export type PremadeLayoutKey = 'minimalist' | 'focus' | 'compact';
+
+export interface PremadeLayoutCustomization {
+	hidden?: string[];
+	order?: string[];
+	defaultTab?: string;
+}
+
+/** Bento Studio: a single placed block on a dashboard canvas. */
+export interface DashboardBlockInstance {
+	/** Stable unique id — enables duplicates, reorder and per-instance config. */
+	instanceId: string;
+	/** Native registry key (see `$lib/dashboard/registry`) or 'custom-card'. */
+	type: string;
+	span: 1 | 2 | 3 | 4;
+	height?: 'sm' | 'md' | 'lg';
+	order: number;
+	enabled: boolean;
+	locked?: boolean;
+	surface?: 'all' | 'desktop' | 'mobile';
+	view?: string;
+	config: Record<string, unknown>;
+}
+
+/** Bento Studio: a titled band that groups blocks into 1–3 columns. */
+export interface DashboardSection {
+	id: string;
+	title?: string;
+	icon?: string;
+	collapsed: boolean;
+	columns: 1 | 2 | 3 | 4;
+	blocks: DashboardBlockInstance[];
+}
+
+/** Bento Studio: one dashboard "page" (tab). */
+export interface DashboardTab {
+	id: string;
+	name: string;
+	icon: string;
+	accent?: string;
+	sections: DashboardSection[];
+}
+
+export interface DashboardTemplate {
+	id: string;
+	name: string;
+	icon?: string;
+	description?: string;
+	accent?: string;
+	tabs: DashboardTab[];
+	builtIn?: boolean;
+	createdAt?: number;
+}
+
+/**
+ * Bento Studio document stored at `ui.dashboard` and synced inside the tracker
+ * JSONB blob. `updatedAt` is layout-owned so ordinary logging never reports a
+ * false cross-device dashboard conflict.
+ */
+export interface DashboardDoc {
+	version: 1;
+	updatedAt: number;
+	activeTabId: string;
+	tabs: DashboardTab[];
+	savedTemplates?: DashboardTemplate[];
+	/** Set by the builder on the first user mutation; guards preset overwrites. */
+	customized?: boolean;
+}
+
+export type SectionItemKind = 'module' | 'widget';
+
+export interface SectionBlockChoice {
+	id: string;
+	kind: SectionItemKind;
+	size: '1x1' | '2x1' | '2x2';
+}
+
+export interface SectionLayoutConfig {
+	columns: 1 | 2 | 3 | 4;
+	blocks: SectionBlockChoice[];
+	defaultView?: string;
+}
 
 export interface UiPreferences {
 	devMode?: boolean;
@@ -351,14 +436,26 @@ export interface UiPreferences {
 	cosmetics?: CosmeticLoadout;
 	liveWallpaper?: boolean;
 	ecoMode?: boolean;
+	/** Optional site-wide & per-widget cursor halo glow (off by default). */
+	cursorHalo?: boolean;
 	cutoutStyle?: 'auto' | 'island' | 'notch' | 'dot' | 'dock' | 'pip';
 	dashboardLayout?: DashboardLayout;
+	/** Per-layout visibility/order overrides for premade layouts (Minimalist, Focus, Pocket Flow). */
+	premadeCustomizations?: Partial<Record<PremadeLayoutKey, PremadeLayoutCustomization>>;
+	/** Bento Studio dashboard document. Legacy `widgets` stays mirrored for old clients. */
+	dashboard?: DashboardDoc;
+	/** Per-section layout, native module ordering/visibility, and pinned widgets keyed by route href (e.g. '/log'). */
+	sectionLayouts?: Record<string, SectionLayoutConfig>;
 	/** Custom desktop sidebar width in px; unset = responsive default clamp. */
 	sidebarWidth?: number;
 	/** Persisted icon-rail state of the desktop sidebar. */
 	sidebarCollapsed?: boolean;
 	/** User-dragged order of sidebar nav hrefs; unset = default per-mode order. */
 	navOrder?: string[];
+	/** Sidebar nav hrefs hidden by the custom workspace builder. */
+	hiddenNav?: string[];
+	/** Epoch ms of last workspace/nav/section layout edit for cross-device merge resolution. */
+	workspaceUpdatedAt?: number;
 	studyFlowMode?: StudyFlowMode;
 	pinnedNav?: string[];
 	pipIslandOpen?: boolean;
@@ -418,7 +515,7 @@ export interface CoachingTimetable {
 }
 
 export interface TrackerState {
-	stateVersion: 5;
+	stateVersion: 6;
 	/** BTracker question bitmasks, keyed as subject + permanent chapter no + exercise code. */
 	d: Record<string, number[]>;
 	/** Per-question note, keyed as subject + permanent chapter no + exercise code + index. */

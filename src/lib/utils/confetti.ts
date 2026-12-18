@@ -32,6 +32,7 @@ interface Particle {
 let activeCanvas: HTMLCanvasElement | null = null;
 let activeCtx: CanvasRenderingContext2D | null = null;
 let animationFrameId: number | null = null;
+let activeResizeHandler: (() => void) | null = null;
 const particles: Particle[] = [];
 
 function getThemeColors(): string[] {
@@ -70,6 +71,7 @@ function ensureCanvas(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContex
 			activeCanvas.height = window.innerHeight * dpr;
 		};
 		resize();
+		activeResizeHandler = resize;
 		window.addEventListener('resize', resize, { passive: true });
 	}
 
@@ -160,6 +162,10 @@ function updateAndRender() {
 	if (particles.length > 0) {
 		animationFrameId = requestAnimationFrame(updateAndRender);
 	} else {
+		if (activeResizeHandler) {
+			window.removeEventListener('resize', activeResizeHandler);
+			activeResizeHandler = null;
+		}
 		if (activeCanvas && activeCanvas.parentNode) {
 			activeCanvas.parentNode.removeChild(activeCanvas);
 			activeCanvas = null;

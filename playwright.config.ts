@@ -25,6 +25,12 @@ export default defineConfig({
 		{
 			name: 'mobile',
 			use: { ...devices['Pixel 7'] }
+		},
+		{
+			// WebKit + iPhone metrics for the bento touch gesture suite only.
+			name: 'iphone',
+			testMatch: /bento-touch\.spec\.ts$/,
+			use: { ...devices['iPhone 13'] }
 		}
 	],
 	webServer: {

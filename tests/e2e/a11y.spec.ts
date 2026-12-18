@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
-import { openAppRoute, suppressInstallPrompt, useGuestMode, waitForRenderedText } from './helpers';
+import { openAppRoute, useGuestMode, waitForRenderedText } from './helpers';
 
 const AXE_PATH = fileURLToPath(new URL('../../node_modules/axe-core/axe.min.js', import.meta.url));
 
@@ -36,7 +36,6 @@ function describeViolations(violations: AxeResult['violations']): string {
 
 test.beforeEach(async ({ page }, testInfo) => {
 	test.skip(testInfo.project.name !== 'desktop', 'axe runs once on the desktop DOM');
-	await suppressInstallPrompt(page);
 });
 
 test('public pages have no structural accessibility violations', async ({ page }) => {

@@ -26,9 +26,22 @@
 	import QuestionReviewPanel from '$lib/components/revise/QuestionReviewPanel.svelte';
 	import RemindersPanel from '$lib/components/revise/RemindersPanel.svelte';
 	import { goto } from '$app/navigation';
+	import { createSectionViewHelper } from '$lib/state/sections';
+
+	$: sec = createSectionViewHelper($tracker.ui, '/revise');
 
 	type ViewMode = 'topic' | 'flashcards' | 'stuck' | 'reminders';
 	let viewMode: ViewMode = 'topic';
+	let lastRevDefaultView: string | undefined;
+	$: if (sec.defaultView !== lastRevDefaultView) {
+		lastRevDefaultView = sec.defaultView;
+		if (!$page.url.searchParams.get('view')) {
+			viewMode =
+				sec.defaultView === 'flashcards' || sec.defaultView === 'stuck' || sec.defaultView === 'reminders'
+					? sec.defaultView
+					: 'topic';
+		}
+	}
 	let tab: RevTab = "due";
 	let query = '';
 	let subFilter = '';
@@ -219,22 +232,28 @@
 	</header>
 
 	{#if viewMode === 'topic'}
-
+	<div style="display: flex; flex-direction: column; gap: 1rem;">
+	{#if sec.has('revise-heatmap')}
 	<!-- Consistency Heatmap -->
-	<div class="heatmap-section">
+	<div class="heatmap-section" style:order={sec.orderOf('revise-heatmap')}>
 		<div class="heatmap-header">
 			<span class="heatmap-title">Consistency Heatmap</span>
 			<span class="heatmap-subtitle">Last 90 days</span>
 		</div>
 		<Heatmap data={heatmap} days={90} cellSize={11} />
 	</div>
+	{/if}
 
-	<div class="kpis">
+	{#if sec.has('revise-kpis')}
+	<div class="kpis" style:order={sec.orderOf('revise-kpis')}>
 		<div class="kpi"><b>{recallChapters.length}</b><span>CHAPTERS TRACKED</span></div>
 		<div class="kpi due"><b>{dueChapters.length}</b><span>DUE TODAY</span></div>
 		<div class="kpi"><b>{$revisedToday}</b><span>REVISED TODAY</span></div>
 	</div>
+	{/if}
 
+	{#if sec.has('revise-filters')}
+	<div style:order={sec.orderOf('revise-filters')} style="display: flex; flex-direction: column; gap: 0.75rem;">
 	<div class="segmented-control" role="tablist">
 		<button type="button" role="tab" class:active={tab === 'due'} on:click={() => (tab = 'due')}>Due ({dueChapters.length})</button>
 		<button type="button" role="tab" class:active={tab === 'critical'} on:click={() => (tab = 'critical')}>Critical ({criticalChaptersList.length})</button>
@@ -253,7 +272,11 @@
 			{/each}
 		</div>
 	</div>
+	</div>
+	{/if}
 
+	{#if sec.has('revise-chapters')}
+	<div style:order={sec.orderOf('revise-chapters')}>
 	<!-- Active Recall Hub Chapter Cards -->
 	{#if displayedRecallChapters.length > 0}
 		<div class="cards">
@@ -298,6 +321,9 @@
 			</div>
 		</div>
 	{/if}
+	</div>
+	{/if}
+	</div>
 	{:else if viewMode === 'flashcards'}
 		<FlashcardsPanel />
 	{:else if viewMode === 'stuck'}

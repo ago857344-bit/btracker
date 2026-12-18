@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import { hydrateTracker, normalizeState } from '$lib/services/hydrate';
 import { hydration } from '$lib/stores/tracker';
-import { createInitialTrackerState, DEFAULT_WIDGETS } from '$lib/state/defaults';
+import { createInitialTrackerState, DEFAULT_WIDGETS, getWidgetsForStudyFlow } from '$lib/state/defaults';
+import { createDashboardDoc } from '$lib/dashboard/doc';
 import { getLevelData } from '$lib/state/gamification';
 import { dayKeyOf, TOMBSTONE_TTL_MS } from '$lib/state/dates';
 import type { TrackerState } from '$lib/types/tracker';
@@ -130,6 +131,34 @@ describe('question reconciliation', () => {
 
 		const state = normalizeState(saved);
 		expect(state.x.exs.P1).toBeUndefined();
+	});
+});
+
+describe('custom sidebar pages', () => {
+	it('keeps valid hidden pages and drops locked or unknown hrefs on hydrate', () => {
+		const saved = legacySave({
+			ui: {
+				studyFlowMode: 'custom',
+				dashboardLayout: 'custom',
+				hiddenNav: ['/dump', '/tests', '/', '/settings', '/nope', '/dump']
+			} as never
+		});
+
+		const state = normalizeState(saved);
+
+		expect(state.ui.hiddenNav).toEqual(['/dump', '/tests']);
+		expect(state.ui.studyFlowMode).toBe('custom');
+		expect(state.ui.dashboardLayout).toBe('custom');
+	});
+
+	it('removes hiddenNav entirely when nothing valid remains', () => {
+		const saved = legacySave({
+			ui: { hiddenNav: ['/', '/settings', '/bogus'] } as never
+		});
+
+		const state = normalizeState(saved);
+
+		expect(state.ui.hiddenNav).toBeUndefined();
 	});
 });
 
@@ -271,6 +300,59 @@ describe('normalizeState idempotence', () => {
 	it('infers onboarding from saved evidence', () => {
 		expect(normalizeState(legacySave()).onboarded).toBe(true);
 		expect(normalizeState({}).onboarded).toBe(false);
+	});
+});
+
+describe('bento studio migration', () => {
+	it('migrates legacy widgets into ui.dashboard and mirrors back to ui.widgets', () => {
+		const widgets = structuredClone(DEFAULT_WIDGETS);
+		const state = normalizeState(legacySave({ ui: { widgets, studyFlowMode: 'all-features' } as never }));
+
+		const dashboard = state.ui.dashboard!;
+		const blocks = dashboard.tabs[0].sections[0].blocks;
+
+		expect(dashboard.version).toBe(1);
+		expect(blocks).toHaveLength(DEFAULT_WIDGETS.length);
+		expect(blocks.map((block) => block.instanceId)).toContain('native:daily-progress');
+		expect(state.ui.widgets).toHaveLength(DEFAULT_WIDGETS.length);
+		expect(dashboard.customized).toBe(false);
+	});
+
+	it('marks a legacy layout that no longer matches the preset as customized', () => {
+		const widgets = structuredClone(getWidgetsForStudyFlow('all-features'));
+		widgets[0].span = widgets[0].span === 1 ? 2 : 1;
+
+		const state = normalizeState(legacySave({ ui: { widgets, studyFlowMode: 'all-features' } as never }));
+
+		expect(state.ui.dashboard?.customized).toBe(true);
+	});
+
+	it('preserves an existing dashboard document and appends missing widgets disabled', () => {
+		const saved = createInitialTrackerState();
+		const doc = createDashboardDoc([{ id: 'quote', enabled: true, order: 0, span: 1 }]);
+		saved.ui.dashboard = { ...doc, updatedAt: 777, customized: true };
+		delete (saved.ui as { widgets?: unknown }).widgets;
+
+		const state = normalizeState(saved);
+		const blocks = state.ui.dashboard!.tabs[0].sections[0].blocks;
+
+		expect(state.ui.dashboard?.updatedAt).toBe(777);
+		expect(state.ui.dashboard?.customized).toBe(true);
+		expect(blocks.find((block) => block.type === 'quote')?.enabled).toBe(true);
+		expect(blocks.filter((block) => block.type !== 'quote').every((block) => block.enabled === false)).toBe(true);
+	});
+
+	it('drops tombstoned dashboard blocks during normalization', () => {
+		const saved = createInitialTrackerState();
+		const doc = createDashboardDoc(DEFAULT_WIDGETS);
+		saved.ui.dashboard = doc;
+		saved.deletedIds = { 'native:quote': Date.now() };
+
+		const state = normalizeState(saved);
+		const types = state.ui.dashboard!.tabs[0].sections[0].blocks.map((block) => block.type);
+
+		expect(types).not.toContain('quote');
+		expect(state.ui.widgets.some((widget) => widget.id === 'quote')).toBe(false);
 	});
 });
 

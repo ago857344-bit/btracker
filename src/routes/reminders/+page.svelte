@@ -12,6 +12,9 @@
 	import { hasNotificationPermission, requestNotificationPermission, checkDueReminders } from '$lib/utils/notifications';
 	import { allRevisionReminders } from '$lib/stores/recall-selectors';
 	import { boostChapterFromPractice } from '$lib/stores/recall-actions';
+	import { createSectionViewHelper } from '$lib/state/sections';
+
+	$: sec = createSectionViewHelper($tracker.ui, '/reminders');
 
 	type IconKind = 'reminders' | 'clock' | 'calendar-check' | 'brain' | 'target' | 'flame' | 'bell';
 
@@ -145,7 +148,8 @@
 		const refreshedCustom = ($tracker.customReminders || [])
 			.filter((c) => !c.dismissed)
 			.map((c) => {
-				const datePart = c.when.slice(0, 10);
+				const whenStr = typeof c.when === 'string' ? c.when : today;
+				const datePart = whenStr.slice(0, 10);
 				const isOverdue = datePart < today;
 				const isToday = datePart === today;
 				return {
@@ -556,6 +560,7 @@
 		</div>
 	</header>
 
+	{#if sec.has('reminders-filter')}
 	<div class="filter-bar segmented-control" role="tablist" aria-label="Filter reminders by source">
 		<button type="button" class:active={sourceFilter === 'all'} on:click={() => sourceFilter = 'all'}>All</button>
 		<button type="button" class:active={sourceFilter === 'revision'} on:click={() => sourceFilter = 'revision'}>Spaced Recall</button>
@@ -563,12 +568,16 @@
 		<button type="button" class:active={sourceFilter === 'deadline'} on:click={() => sourceFilter = 'deadline'}>Deadlines</button>
 		<button type="button" class:active={sourceFilter === 'custom'} on:click={() => sourceFilter = 'custom'}>Custom Nudges</button>
 	</div>
+	{/if}
 
+	<div style="display: flex; flex-direction: column; gap: 1.35rem;">
 	{#each (['overdue', 'today', 'week'] as const) as key}
+		{@const moduleId = `reminders-${key}`}
+		{#if sec.has(moduleId)}
 		{@const cards = key === 'overdue' ? filteredOverdue : key === 'today' ? filteredTodayGroup : filteredWeek}
 		{@const head = key === 'overdue' ? 'Overdue' : key === 'today' ? 'Today' : 'Later this week'}
 		{@const count = cards.length}
-		<section class="group">
+		<section class="group" style:order={sec.orderOf(moduleId)}>
 			<div class="group-head">
 				<h2 class:urgent={key === 'overdue'}>
 					{#if key === 'overdue'}<NavIcon name="flame" size={14} />
@@ -669,7 +678,9 @@
 				</div>
 			{/if}
 		</section>
+		{/if}
 	{/each}
+	</div>
 </section>
 
 <Modal bind:open={newOpen} title="Set a reminder" width="520px">

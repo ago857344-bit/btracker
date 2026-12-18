@@ -42,6 +42,15 @@ export const activeWallpaperColors = writable<ActiveWallpaperState>({
 });
 
 const CACHE = new Map<string, LuminanceResult>();
+const MAX_CACHE_ENTRIES = 30;
+
+function cacheResult(key: string, value: LuminanceResult) {
+	if (CACHE.size >= MAX_CACHE_ENTRIES && !CACHE.has(key)) {
+		const oldest = CACHE.keys().next().value;
+		if (oldest !== undefined) CACHE.delete(oldest);
+	}
+	CACHE.set(key, value);
+}
 
 export const PRESET_WALLPAPER_COLORS: Record<string, LuminanceResult> = {
 	aurora: {
@@ -320,7 +329,7 @@ export async function analyzeWallpaperLuminance(sourceUrl: string | null): Promi
 			accentColor: '#8b7bff',
 			bottomAccent: '#8b7bff'
 		};
-		CACHE.set(sourceUrl, preset);
+		cacheResult(sourceUrl, preset);
 		applyLuminanceToDom(preset);
 		return preset;
 	}
@@ -351,7 +360,9 @@ export async function analyzeWallpaperLuminance(sourceUrl: string | null): Promi
 		const done = (res: LuminanceResult) => {
 			if (resolved) return;
 			resolved = true;
-			CACHE.set(sourceUrl, res);
+			img.onload = null;
+			img.onerror = null;
+			cacheResult(sourceUrl, res);
 			applyLuminanceToDom(res);
 			resolve(res);
 		};
@@ -383,7 +394,11 @@ export async function analyzeWallpaperLuminance(sourceUrl: string | null): Promi
 
 		let retriedWithProxy = false;
 		img.onerror = () => {
-			if (!retriedWithProxy && !sourceUrl.startsWith('data:') && !sourceUrl.startsWith('blob:') && !sourceUrl.includes('wsrv.nl')) {
+			if (
+				!retriedWithProxy &&
+				(sourceUrl.startsWith('https://') || sourceUrl.startsWith('http://')) &&
+				!sourceUrl.includes('wsrv.nl')
+			) {
 				retriedWithProxy = true;
 				img.src = `https://wsrv.nl/?url=${encodeURIComponent(sourceUrl)}&output=jpg&w=64&h=64&fit=cover`;
 				return;

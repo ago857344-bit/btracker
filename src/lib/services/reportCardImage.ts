@@ -39,7 +39,13 @@ const spacedWidth = (ctx: CanvasRenderingContext2D, text: string, spacing: numbe
 };
 
 function hexToRgba(hex: string, alpha: number) {
-	const value = hex.replace('#', '');
+	let value = hex.trim().replace(/^#/, '');
+	if (/^[0-9a-f]{3}$/i.test(value)) {
+		value = value.split('').map((c) => c + c).join('');
+	}
+	if (!/^[0-9a-f]{6}$/i.test(value)) {
+		value = '6d5dfc';
+	}
 	const r = parseInt(value.slice(0, 2), 16);
 	const g = parseInt(value.slice(2, 4), 16);
 	const b = parseInt(value.slice(4, 6), 16);

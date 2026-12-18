@@ -19,6 +19,9 @@
 	import { extractTextFromPdfBlob } from '$lib/services/pdfText';
 	import { sendToAiMentor, triggerOrbFlight } from '$lib/stores/aiMentor';
 	import { page } from '$app/stores';
+	import { createSectionViewHelper } from '$lib/state/sections';
+
+	$: sec = createSectionViewHelper($tracker.ui, '/dump');
 
 	// Active tab
 	let activeTab: 'all' | DumpSection = 'all';
@@ -576,6 +579,13 @@
 	}
 
 	onDestroy(() => {
+		if (scratchpadSaveTimer) {
+			clearTimeout(scratchpadSaveTimer);
+			scratchpadSaveTimer = undefined;
+			updateTracker((draft) => {
+				draft.brainDump = scratchpadText;
+			});
+		}
 		if (previewUrl) {
 			URL.revokeObjectURL(previewUrl);
 			previewUrl = null;
@@ -616,6 +626,7 @@
 			<h1 class="page-title">Study Dump</h1>
 			<p class="page-subtitle">Jot down quick thoughts and store notes, DPPs, tests & reference PDFs in compressed section ZIPs with on-demand retrieval.</p>
 			
+			{#if sec.has('dump-stats')}
 			<!-- Quick stats bar -->
 			<div class="stats-strip" style="margin-top: 0.5rem;">
 				<div class="stat-pill">
@@ -633,6 +644,7 @@
 					<span class="stat-lbl">Active Sections</span>
 				</div>
 			</div>
+			{/if}
 		</div>
 
 		<div class="page-header-actions cloud-actions">
@@ -689,8 +701,10 @@
 		{/if}
 	</header>
 
+	<div style="display: flex; flex-direction: column; gap: 1.1rem;">
+	{#if sec.has('dump-scratchpad')}
 	<!-- Quick Scratchpad & Brain Dump Unified Workspace -->
-	<div class="notebook-scratchpad glass">
+	<div class="notebook-scratchpad glass" style:order={sec.orderOf('dump-scratchpad')}>
 		<div class="scratchpad-head">
 			<div class="scratchpad-title">
 				<NavIcon name="edit" size={14} />
@@ -723,7 +737,10 @@
 			on:input={handleScratchpadInput}
 		></textarea>
 	</div>
+	{/if}
 
+	{#if sec.has('dump-files')}
+	<div style:order={sec.orderOf('dump-files')}>
 	<!-- Section Navigation Tabs -->
 	<nav class="section-tabs segmented-control" aria-label="Study Dump Sections">
 		<button
@@ -964,9 +981,12 @@
 			{/if}
 		</div>
 	{/if}
+	</div>
+	{/if}
 
+	{#if sec.has('dump-archives')}
 	<!-- Section Archives Overview Row -->
-	<section class="section-archives-footer">
+	<section class="section-archives-footer" style:order={sec.orderOf('dump-archives')}>
 		<h2>Section Archives in Cloud Storage</h2>
 		<div class="archives-grid">
 			{#each (['P', 'C', 'M', 'others'] as const) as sec}
@@ -1016,6 +1036,8 @@
 			{/each}
 		</div>
 	</section>
+	{/if}
+	</div>
 </div>
 
 <!-- ================= MODALS ================= -->

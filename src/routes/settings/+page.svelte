@@ -4,10 +4,11 @@
 <script lang="ts">
 	import { fade, fly } from 'svelte/transition';
 	import { browser } from '$app/environment';
+	import { goto } from '$app/navigation';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import {
-		tracker, updateTracker, replaceTracker, celebration, targetsModalOpen,
+		tracker, updateTracker, replaceTracker, celebration, targetsModalOpen, flushSave,
 		setProfileName, setExamDate, setWeeklyGoalHours, setStreakGoalHours, applyStudyFlowMode,
 		updateCoachingProfile, triggerAscend,
 		captureRecoverySnapshot, restoreRecoverySnapshot, getRecoverySnapshotMeta, clearRecoverySnapshot,
@@ -15,14 +16,15 @@
 		type RecoverySnapshotMeta
 	} from '$lib/stores/tracker';
 	import { COACHING_PRESETS, DEFAULT_BT_NAME, coachingTypeOf } from '$lib/state/coaching';
-	import { createInitialTrackerState } from '$lib/state/defaults';
+	import { createInitialTrackerState, getWidgetsForStudyFlow } from '$lib/state/defaults';
+	import { createDashboardDoc } from '$lib/dashboard/doc';
 	import { normalizeState } from '$lib/services/hydrate';
 	import { mergeImportedProgress } from '$lib/state/legacy-progress';
 	import { importLegacyCode } from '$lib/state/legacy-code';
 	import { parseImportedProgress } from '$lib/services/progressImport';
 	import { longDateKey, todayKey } from '$lib/state/dates';
 	import { onMount } from 'svelte';
-	import { THEME_PRESETS, presetOf, isDarkTheme, syncThemeWallpaper, isBuiltinWallpaper, resolveLiveWallpaper, resolveEcoMode, isMobileDevice, wallpaperCss, isVideoWallpaper, getActiveWallpaper } from '$lib/state/themes';
+	import { THEME_PRESETS, presetOf, isDarkTheme, syncThemeWallpaper, isBuiltinWallpaper, resolveLiveWallpaper, resolveEcoMode, resolveCursorHalo, isMobileDevice, wallpaperCss, isVideoWallpaper, getActiveWallpaper } from '$lib/state/themes';
 	import { isBloatedWallpaper } from '$lib/utils/storage';
 	import { startThemePreview } from '$lib/stores/themePreview';
 	import { tierEloOf, canAscend } from '$lib/state/gamification';
@@ -37,10 +39,16 @@
 	import { takeSnapshot, listSnapshots, restoreSnapshot, deleteSnapshot } from '$lib/services/persistence';
 	import CosmeticsModal from '$lib/components/cosmetics/CosmeticsModal.svelte';
 	import DashboardPreviewModal from '$lib/components/dashboard/DashboardPreviewModal.svelte';
+	import WorkspaceBuilderModal from '$lib/components/workspace/WorkspaceBuilderModal.svelte';
+	import { ALL_NAV_HREFS } from '$lib/state/nav';
+	import { sanitizeHiddenNav } from '$lib/state/sidebar';
+	import type { ApplyWorkspaceResult, WorkspaceDraft } from '$lib/state/workspace';
 	import { analyzeWallpaperLuminance } from '$lib/utils/wallpaperContrast';
-	import { pwaInstalled, openPwaModal } from '$lib/stores/pwa';
 	import { sidebarResizeMode } from '$lib/stores/sidebar';
 	import FocusPetCompanion from '$lib/components/focus/FocusPetCompanion.svelte';
+	import { createSectionViewHelper } from '$lib/state/sections';
+
+	$: sec = createSectionViewHelper($tracker.ui, '/settings');
 
 	const ACCENTS = ['#6d5dfc', '#e0455a', '#d99a2b', '#2f9e6e', '#2b8ba6', '#8b7bff', '#ff5c8a', '#b44df0'];
 	const THEMES = THEME_PRESETS;
@@ -48,6 +56,18 @@
 	let cosmeticsModalOpen = false;
 	let layoutPreviewOpen = false;
 	let previewLayout: DashboardLayout = 'default';
+	let workspaceBuilderOpen = false;
+	$: hiddenNavCount = sanitizeHiddenNav($tracker.ui?.hiddenNav).length;
+	$: visibleNavCount = ALL_NAV_HREFS.length - hiddenNavCount;
+
+	function handleWorkspaceSaved(
+		event: CustomEvent<{ draft: WorkspaceDraft; result: ApplyWorkspaceResult }>
+	) {
+		const { draft, result } = event.detail;
+		celebration.set(
+			`Custom workspace saved — ${result.visibleCount} sidebar pages and ${draft.widgets.length} widget${draft.widgets.length === 1 ? '' : 's'}.`
+		);
+	}
 
 	function openLayoutPreview(layout: DashboardLayout) {
 		previewLayout = layout;
@@ -80,9 +100,40 @@
 	function setLayout(layout: DashboardLayout) {
 		updateTracker((s) => {
 			s.ui.dashboardLayout = layout;
+			s.ui.workspaceUpdatedAt = Date.now();
 			s.onboarded = true;
 		});
-		celebration.set(`Switched dashboard layout to ${layout.charAt(0).toUpperCase() + layout.slice(1)}.`);
+		const label = layout === 'compact' ? 'Pocket Flow' : layout.charAt(0).toUpperCase() + layout.slice(1);
+		celebration.set(`Switched dashboard layout to ${label}.`);
+	}
+
+	function ensureBentoDoc(s: TrackerState) {
+		if (!s.ui.widgets || s.ui.widgets.length === 0) {
+			s.ui.widgets = getWidgetsForStudyFlow(s.ui.studyFlowMode || 'all-features');
+		}
+		if (!s.ui.dashboard) {
+			s.ui.dashboard = createDashboardDoc(s.ui.widgets);
+		}
+	}
+
+	function customizePremadeLayout(layout: DashboardLayout) {
+		updateTracker((s) => {
+			s.ui.dashboardLayout = layout;
+			s.ui.workspaceUpdatedAt = Date.now();
+			s.onboarded = true;
+			if (layout === 'default') ensureBentoDoc(s);
+		});
+		void goto('/?customize=1');
+	}
+
+	function startCustomHomeLayout() {
+		updateTracker((s) => {
+			s.ui.dashboardLayout = 'custom';
+			s.ui.workspaceUpdatedAt = Date.now();
+			s.onboarded = true;
+			ensureBentoDoc(s);
+		});
+		void goto('/?customize=1');
 	}
 
 	const STUDY_FLOW_OPTIONS: Array<{
@@ -498,8 +549,15 @@
 			parsed.todos = Array.isArray(parsed.todos) ? parsed.todos : [];
 			parsed.h = Array.isArray(parsed.h) ? parsed.h : [];
 			parsed.hd = Array.isArray(parsed.hd) ? parsed.hd : [];
+			parsed.log = Array.isArray(parsed.log) ? parsed.log : [];
+			parsed.sess = Array.isArray(parsed.sess) ? parsed.sess : [];
+			parsed.mocks = Array.isArray(parsed.mocks) ? parsed.mocks : [];
+			parsed.flashcards = Array.isArray(parsed.flashcards) ? parsed.flashcards : [];
+			parsed.gt = Array.isArray(parsed.gt) ? parsed.gt : [];
+			parsed.lib = Array.isArray(parsed.lib) ? parsed.lib : [];
+			parsed.dl = Array.isArray(parsed.dl) ? parsed.dl : [];
+			parsed.customReminders = Array.isArray(parsed.customReminders) ? parsed.customReminders : [];
 			parsed.customFormulas = Array.isArray(parsed.customFormulas) ? parsed.customFormulas : [];
-			parsed.tests = Array.isArray(parsed.tests) ? parsed.tests : [];
 			parsed.mistakes = Array.isArray(parsed.mistakes) ? parsed.mistakes : [];
 			parsed.meta ??= {};
 			parsed.ui ??= {};
@@ -582,9 +640,15 @@
 		await loadSnapshots();
 	}
 
+	// The color value is applied after mount only: Svelte hydration strips SSR value
+	// attributes, and stripping one from a color input makes the browser sanitize the
+	// empty default (invalid for type="color") and log a warning.
+	let accentPickerReady = false;
+
 	onMount(() => {
 		void loadSnapshots();
 		void loadRecoveryMeta();
+		accentPickerReady = true;
 	});
 
 	let legacyCode = '';
@@ -666,8 +730,9 @@
 
 	<div class="panels">
 	<div class="settings-col">
+		{#if sec.has('settings-profile')}
 		<!-- 1. Profile -->
-		<div class="panel">
+		<div class="panel" style:order={sec.orderOf('settings-profile')}>
 			<h2><NavIcon name="settings" size={15} /> Profile</h2>
 			<label class="field">
 				<span>USERNAME</span>
@@ -700,9 +765,11 @@
 				</button>
 			</div>
 		</div>
+		{/if}
 
+		{#if sec.has('settings-coaching')}
 		<!-- 1b. Coaching Profile -->
-		<div class="panel">
+		<div class="panel" style:order={sec.orderOf('settings-coaching')}>
 			<h2><NavIcon name="library" size={15} /> Coaching Profile</h2>
 			<p class="hint" style="margin-top: -.55rem;">Choose which Study Log you use. BT unlocks native module sync; every other institute gets the universal log.</p>
 
@@ -748,9 +815,11 @@
 				<NavIcon name="save" size={14} /> Save Coaching Profile
 			</button>
 		</div>
+		{/if}
 
+		{#if sec.has('settings-appearance')}
 		<!-- 2. Appearance -->
-		<div class="panel">
+		<div class="panel" style:order={sec.orderOf('settings-appearance')}>
 			<h2><NavIcon name="palette" size={15} /> Appearance</h2>
 			
 			<div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
@@ -762,7 +831,7 @@
 					<button type="button" class="swatch" class:on={$tracker.ui.accent === color} style="background: {color}" aria-label="Accent {color}" on:click={() => setAccent(color)}></button>
 				{/each}
 				<label class="swatch custom" title="Custom color">
-					<input type="color" value={/^#[0-9a-f]{6}$/i.test($tracker.ui.accent || '') ? $tracker.ui.accent : '#6d5dfc'} on:input={(e) => setAccent(e.currentTarget.value)} />
+					<input type="color" value={accentPickerReady ? (/^#[0-9a-f]{6}$/i.test($tracker.ui.accent || '') ? $tracker.ui.accent : '#6d5dfc') : undefined} on:input={(e) => setAccent(e.currentTarget.value)} />
 				</label>
 			</div>
 
@@ -845,14 +914,16 @@
 			</div>
 
 			<label class="check">
-				<input type="checkbox" checked={$tracker.ui.reducedMotion} on:change={(e) => { const v = e.currentTarget.checked; updateTracker((s) => { s.ui.reducedMotion = v; }); }} />
+				<input type="checkbox" class="ios-switch" checked={$tracker.ui.reducedMotion} on:change={(e) => { const v = e.currentTarget.checked; updateTracker((s) => { s.ui.reducedMotion = v; }); }} />
 				<span>Reduce motion</span>
 				<small>Tones down transitions and animations.</small>
 			</label>
 		</div>
+		{/if}
 
+		{#if sec.has('settings-wallpaper')}
 		<!-- 3. Wallpaper & Glass -->
-		<div class="panel">
+		<div class="panel" style:order={sec.orderOf('settings-wallpaper')}>
 			<h2><NavIcon name="tv" size={15} /> Wallpaper & Glass</h2>
 
 			<p class="muted">Add a background image URL, or upload one from your computer. Works best with abstract or aesthetic backgrounds.</p>
@@ -860,6 +931,7 @@
 			<label class="check" style="margin-bottom: 0.75rem;">
 				<input
 					type="checkbox"
+					class="ios-switch"
 					checked={resolveLiveWallpaper($tracker.ui.liveWallpaper)}
 					on:change={(e) => {
 						const checked = e.currentTarget.checked;
@@ -877,9 +949,10 @@
 				</span>
 			</label>
 
-			<label class="check" style="margin-bottom: 1.1rem;">
+			<label class="check" style="margin-bottom: 0.75rem;">
 				<input
 					type="checkbox"
+					class="ios-switch"
 					checked={resolveEcoMode($tracker.ui.ecoMode)}
 					on:change={(e) => {
 						const checked = e.currentTarget.checked;
@@ -890,6 +963,27 @@
 				<span>
 					<strong>Eco Mode (Battery Saver)</strong><br/>
 					Pauses aurora drift and heavy glass blurs for peak speed and battery efficiency. Default: Off.
+				</span>
+			</label>
+
+			<label class="check" style="margin-bottom: 1.1rem;">
+				<input
+					type="checkbox"
+					class="ios-switch"
+					checked={resolveCursorHalo($tracker.ui.cursorHalo)}
+					on:change={(e) => {
+						const checked = e.currentTarget.checked;
+						updateTracker((s) => {
+							s.ui.cursorHalo = checked;
+							s.ui.workspaceUpdatedAt = Date.now();
+						});
+						void flushSave();
+						celebration.set(checked ? 'Cursor halo glow enabled across widgets and pages.' : 'Cursor halo glow turned off.');
+					}}
+				/>
+				<span>
+					<strong>Cursor Halo Glow</strong><br/>
+					Soft accent halo that follows your cursor across widgets, cards, and pages on desktop. Default: Off.
 				</span>
 			</label>
 			
@@ -1004,12 +1098,13 @@
 
 			<div style="margin-top: 1.2rem;">
 				<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
-					<p class="label" style="margin: 0;">GLASS OPACITY</p>
-					<span style="font-size: 0.75rem; color: var(--text-secondary); font-weight: 700;">{$tracker.ui.glassStrength ||($tracker.ui.glassStrength ?? 45)}%</span>
+					<p class="label" style="margin: 0;">GLASS STRENGTH</p>
+					<span style="font-size: 0.75rem; color: var(--text-secondary); font-weight: 700;">{$tracker.ui.glassStrength ?? 45}%</span>
 				</div>
 				<input 
 					type="range" 
-					aria-label="Glass opacity"
+					class="ios-range"
+					aria-label="Glass strength"
 					min="0" 
 					max="100" 
 					value={($tracker.ui.glassStrength ?? 45)} 
@@ -1017,9 +1112,9 @@
 						const val = parseInt(e.currentTarget.value);
 						updateTracker(s => { s.ui.glassStrength = val; });
 					}}
-					style="width: 100%; accent-color: var(--accent);"
+					style="width: 100%; --range-fill: {$tracker.ui.glassStrength ?? 45}%;"
 				/>
-				<p class="muted" style="margin-top: 0.3rem;">Lower for clear glass, higher for solid legibility.</p>
+				<p class="muted" style="margin-top: 0.3rem;">0% is fully solid; 100% is maximum glass.</p>
 			</div>
 
 			<!-- Apple VisionOS / Smoked Acrylic Lighting (Phase 2) -->
@@ -1035,11 +1130,13 @@
 				</p>
 			</div>
 		</div>
+		{/if}
 	</div>
 
 	<div class="settings-col">
+		{#if sec.has('settings-study-flow')}
 		<!-- Study Flow & Experience Mode -->
-		<div class="panel">
+		<div class="panel" style:order={sec.orderOf('settings-study-flow')}>
 			<h2><NavIcon name="target" size={15} /> Study Flow &amp; Feature Experience</h2>
 			<p class="muted">Tailor BTracker to your study priority. Adapts your sidebar, phone bottom bar, and home bento widgets automatically.</p>
 			<div class="study-flow-settings-grid">
@@ -1077,10 +1174,46 @@
 					</div>
 				{/each}
 			</div>
-		</div>
 
+			<div
+				class="flow-setting-card custom-workspace-card"
+				class:on={$tracker.ui?.studyFlowMode === 'custom'}
+				style="margin-top: 0.75rem;"
+			>
+				<div class="flow-card-head">
+					<span class="flow-emoji">🧩</span>
+					<div class="flow-meta">
+						<div class="flow-title-row">
+							<span class="flow-name">Build Your Own Workspace</span>
+							<span class="flow-badge" class:active-badge={$tracker.ui?.studyFlowMode === 'custom'}>Custom</span>
+						</div>
+						<p class="flow-desc">
+							Skip the presets. Pick exactly which pages live in your sidebar, arrange their order, and choose the widgets on your home canvas — then refine everything in Bento Studio.
+						</p>
+					</div>
+				</div>
+				<div class="flow-card-foot custom-workspace-foot">
+					{#if $tracker.ui?.studyFlowMode === 'custom'}
+						<span class="active-tag"><NavIcon name="check" size={12} /> Custom Workspace Active</span>
+					{:else}
+						<span class="flow-desc">Make BTracker fit the way you actually study.</span>
+					{/if}
+					<button
+						type="button"
+						class="btn accent workspace-open-btn"
+						on:click={() => (workspaceBuilderOpen = true)}
+					>
+						<NavIcon name="sliders" size={13} />
+						<span>{$tracker.ui?.studyFlowMode === 'custom' ? 'Edit Workspace' : 'Open Workspace Builder'}</span>
+					</button>
+				</div>
+			</div>
+		</div>
+		{/if}
+
+		{#if sec.has('settings-dashboard-layout')}
 		<!-- 4. Dashboard Layout -->
-		<div class="panel">
+		<div class="panel" style:order={sec.orderOf('settings-dashboard-layout')}>
 			<h2><NavIcon name="grid" size={15} /> Dashboard Layout</h2>
 			<p class="muted">Choose your preferred workspace structure. Switches instantaneously without disrupting active timers or tasks.</p>
 			<div class="layout-grid">
@@ -1127,42 +1260,106 @@
 								{/if}
 							</div>
 							<p class="layout-desc">{opt.desc}</p>
-							<button
-								type="button"
-								class="btn-card-preview"
-								title="Live Preview of {opt.label} Layout"
-								on:click|stopPropagation={() => openLayoutPreview(opt.id)}
-							>
-								<NavIcon name="tv" size={12} />
-								<span>Preview Layout</span>
-							</button>
+							<div class="layout-card-actions">
+								<button
+									type="button"
+									class="btn-card-preview"
+									title="Live Preview of {opt.label} Layout"
+									on:click|stopPropagation={() => openLayoutPreview(opt.id)}
+								>
+									<NavIcon name="tv" size={12} />
+									<span>Preview</span>
+								</button>
+								<button
+									type="button"
+									class="btn-card-customize"
+									title="Customize {opt.label} Layout"
+									on:click|stopPropagation={() => customizePremadeLayout(opt.id)}
+								>
+									<NavIcon name="sliders" size={12} />
+									<span>Customize</span>
+								</button>
+							</div>
 						</div>
 					</div>
 				{/each}
 			</div>
 
-			<div class="sidebar-edit-card" style="margin-top: 1rem;">
+			<div
+				class="sidebar-edit-card custom-layout-card"
+				class:on={$tracker.ui?.dashboardLayout === 'custom'}
+				style="margin-top: 1rem;"
+			>
 				<div class="sidebar-edit-row">
 					<div class="sidebar-edit-copy">
-						<b>Bento Grid Widget Customization</b>
-						<small>Reorder widgets, adjust row spans, and hide or show widgets on your Home dashboard.</small>
+						<div class="custom-layout-title-row">
+							<b>Custom Home Layout</b>
+							{#if $tracker.ui?.dashboardLayout === 'custom'}
+								<span class="layout-active-badge">Active</span>
+							{/if}
+						</div>
+						<small>Design your own workspace: choose sidebar pages, sidebar count, and the exact widgets on your home canvas — or fine-tune a blank Bento board.</small>
 					</div>
 					<div class="sidebar-edit-actions">
-						<a href="/?customize=1" class="btn" style="display: inline-flex; align-items: center; gap: 0.4rem; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); border-color: var(--accent); font-weight: 700;">
-							<NavIcon name="settings" size={13} />
-							<span>Customize Home Layout</span>
-						</a>
+						{#if $tracker.ui?.dashboardLayout !== 'custom' && $tracker.ui?.dashboard?.customized}
+							<button
+								type="button"
+								class="btn"
+								on:click={() => setLayout('custom')}
+							>
+								Use Custom
+							</button>
+						{/if}
+						<button
+							type="button"
+							class="btn accent"
+							on:click={() => (workspaceBuilderOpen = true)}
+						>
+							<NavIcon name="sliders" size={13} />
+							<span>Workspace Builder</span>
+						</button>
+						<button
+							type="button"
+							class="btn"
+							style="display: inline-flex; align-items: center; gap: 0.4rem;"
+							on:click={startCustomHomeLayout}
+						>
+							<NavIcon name="edit" size={13} />
+							<span>{$tracker.ui?.dashboardLayout === 'custom' ? 'Open Bento Editor' : 'Customize Home Layout'}</span>
+						</button>
 					</div>
 				</div>
 			</div>
 		</div>
+		{/if}
 
 		<!-- 4b. Sidebar & Navigation -->
-		<div class="panel">
+		<div class="panel" style:order={sec.orderOf('settings-workspace')}>
 			<h2><NavIcon name="sliders" size={15} /> Sidebar &amp; Navigation</h2>
 			<p class="muted only-desktop">Click <strong>Edit size</strong>, then drag the sidebar's right edge (or use ← →). Drag any menu item up or down to reorder. Changes apply instantly.</p>
 			<p class="muted only-mobile">Sidebar resizing and drag-to-reorder are desktop features. The resets below work everywhere.</p>
 			<div class="sidebar-edit-card">
+				<div class="sidebar-edit-row">
+					<div class="sidebar-edit-copy">
+						<b>Sidebar pages</b>
+						<small>
+							{visibleNavCount} of {ALL_NAV_HREFS.length} pages shown{hiddenNavCount ? ` · ${hiddenNavCount} hidden` : ' · all visible'}
+						</small>
+					</div>
+					<div class="sidebar-edit-actions">
+						<button
+							type="button"
+							class="btn"
+							on:click={() => (workspaceBuilderOpen = true)}
+						>Customize pages</button>
+						<button
+							type="button"
+							class="btn"
+							disabled={!hiddenNavCount}
+							on:click={() => updateTracker(s => { delete s.ui.hiddenNav; })}
+						>Show all</button>
+					</div>
+				</div>
 				<div class="sidebar-edit-row">
 					<div class="sidebar-edit-copy">
 						<b>Sidebar width</b>
@@ -1217,6 +1414,7 @@
 			<label class="check" style="margin-top: 1rem;">
 				<input
 					type="checkbox"
+					class="ios-switch"
 					checked={$tracker.ui.sidebarCollapsed ?? false}
 					on:change={(e) => updateTracker(s => { s.ui.sidebarCollapsed = e.currentTarget.checked; })}
 				/>
@@ -1224,22 +1422,25 @@
 			</label>
 		</div>
 
+		{#if sec.has('settings-feedback')}
 		<!-- 5. Feedback & Feel -->
-		<div class="panel">
+		<div class="panel" style:order={sec.orderOf('settings-feedback')}>
 			<h2><NavIcon name="bolt" size={15} /> Feedback & Feel</h2>
 			<p class="sub">Native app interactions and feedback.</p>
 			<label class="check">
-				<input type="checkbox" checked={$tracker.ui.haptics ?? true} on:change={(e) => updateTracker(s => { s.ui.haptics = e.currentTarget.checked; })} />
+				<input type="checkbox" class="ios-switch" checked={$tracker.ui.haptics ?? true} on:change={(e) => updateTracker(s => { s.ui.haptics = e.currentTarget.checked; })} />
 				<span><strong>Haptic Feedback</strong><br/>Physical vibrations on mobile devices</span>
 			</label>
 			<label class="check">
-				<input type="checkbox" checked={$tracker.ui.sounds ?? true} on:change={(e) => updateTracker(s => { s.ui.sounds = e.currentTarget.checked; })} />
+				<input type="checkbox" class="ios-switch" checked={$tracker.ui.sounds ?? true} on:change={(e) => updateTracker(s => { s.ui.sounds = e.currentTarget.checked; })} />
 				<span><strong>Micro-Sounds</strong><br/>Subtle UI audio pops and clicks</span>
 			</label>
 		</div>
+		{/if}
 
+		{#if sec.has('settings-pet')}
 		<!-- 6. Focus Gamification: Evolvable Tamagotchi Companion -->
-		<div class="panel">
+		<div class="panel" style:order={sec.orderOf('settings-pet')}>
 			<h2><NavIcon name="brain" size={15} /> Evolvable Focus Companion (Tamagotchi)</h2>
 			<p class="muted">Your companion evolves through 5 cosmic forms (Spark → Proto-Star → Pulsar → Quasar → Supernova) as you feed it focus hours. Its aura mutates based on the subject you study most this week, and it sleeps if you go 24 hours without studying.</p>
 			
@@ -1264,28 +1465,11 @@
 				</div>
 			</div>
 		</div>
+		{/if}
 
-		<!-- 7. Standalone Web App / PWA -->
-		<div class="panel">
-			<h2><NavIcon name="sparkles" size={15} /> Standalone Web App (PWA)</h2>
-			<p class="muted">Store BTracker as a dedicated app on your device for true full-screen immersion, offline study logs, and one-tap launch.</p>
-			<div class="pwa-settings-card">
-				<div class="pwa-settings-info">
-					<span class="pwa-badge" class:installed={$pwaInstalled}>
-						{$pwaInstalled ? 'ACTIVE STANDALONE APP' : 'WEB BROWSER TAB'}
-					</span>
-					<b>{$pwaInstalled ? 'Running as Dedicated Web App' : 'Running in Web Browser Tab'}</b>
-					<small>{$pwaInstalled ? 'Fullscreen standalone mode active with instant local caching & offline sync.' : 'Add to your Home Screen or Dock to remove browser address bars and tabs.'}</small>
-				</div>
-				<button type="button" class="btn accent" on:click={openPwaModal}>
-					<NavIcon name={$pwaInstalled ? 'sparkles' : 'download'} size={14} />
-					<span>{$pwaInstalled ? 'App Guide & Info' : 'Install / Add to Device'}</span>
-				</button>
-			</div>
-		</div>
-
+		{#if sec.has('settings-data')}
 		<!-- 8. Data & Local Snapshot Vault -->
-		<div class="panel">
+		<div class="panel" style:order={sec.orderOf('settings-data')}>
 			<h2><NavIcon name="shield" size={15} /> Data</h2>
 			<p class="muted">Everything lives locally in your browser (IndexedDB). Backups are plain JSON files.</p>
 			<div class="data-actions">
@@ -1378,6 +1562,7 @@
 				<button type="button" class="btn accent" on:click={importCode}><NavIcon name="download" size={14} /> Import code</button>
 			</div>
 		</div>
+		{/if}
 	</div>
 	</div>
 </section>
@@ -1389,6 +1574,8 @@
 	layout={previewLayout}
 	on:select={(e: CustomEvent<DashboardLayout>) => setLayout(e.detail)}
 />
+
+<WorkspaceBuilderModal bind:open={workspaceBuilderOpen} on:saved={handleWorkspaceSaved} />
 
 <Modal bind:open={confirmClear} title="CLEAR ALL DATA?" width="420px">
 	<p class="warn">This permanently deletes every session, task, goal, revision plan and test record from this browser. Export a backup first if you might want it later.</p>
@@ -1543,8 +1730,13 @@
 	.field { display: grid; gap: .35rem; margin-bottom: .9rem; }
 	.field span, .label { color: var(--text-secondary); font-size: .62rem; font-weight: 800; letter-spacing: .09em; }
 	.label { display: block; margin: 0 0 .5rem; }
-	.field input { padding: .65rem .85rem; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-subtle); color: var(--text-primary); font-size: .85rem; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05); transition: border-color 0.18s var(--ease-ios-spring); }
-	.field input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+	.field input { padding: .65rem .85rem; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-subtle); color: var(--text-primary); font-size: .85rem; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05); transition: border-color 0.18s var(--ease-ios-spring), box-shadow 0.18s var(--ease-ios-spring); }
+	.field input:focus {
+		/* The theme's global input rule outranks scoped box-shadow/border, so the iOS focus ring is drawn with outline. */
+		outline: 3px solid color-mix(in srgb, var(--accent) 28%, transparent);
+		outline-offset: 1px;
+		border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+	}
 
 
 	.row { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; }
@@ -1585,9 +1777,33 @@
 	.unlock-track i { display: block; height: 100%; border-radius: 99px; background: var(--accent); transition: width .3s ease; }
 	.unlock-copy { flex-basis: 100%; margin-top: .1rem; font-size: .6rem; font-weight: 750; letter-spacing: .05em; color: var(--text-secondary); }
 
-	.check { display: grid; grid-template-columns: auto 1fr; gap: .15rem .55rem; align-items: center; font-size: .84rem; }
-	.check input { width: 17px; height: 17px; accent-color: var(--accent); }
-	.check small { grid-column: 2; color: var(--text-secondary); font-size: .7rem; }
+	.check { display: grid; grid-template-columns: 1fr auto; gap: .2rem .9rem; align-items: center; min-height: 44px; padding: .3rem 0; font-size: .84rem; }
+	.check > span { grid-column: 1; grid-row: 1; min-width: 0; }
+	.check input { grid-column: 2; grid-row: 1; justify-self: end; }
+	.check small { grid-column: 1; grid-row: 2; color: var(--text-secondary); font-size: .7rem; }
+
+	.ios-range { -webkit-appearance: none; appearance: none; width: 100%; height: 30px; margin: 0; background: transparent; cursor: pointer; }
+	.ios-range::-webkit-slider-runnable-track {
+		height: 4px; border-radius: 4px;
+		background: linear-gradient(to right, var(--accent) 0 var(--range-fill, 45%), rgba(120, 120, 128, 0.24) var(--range-fill, 45%) 100%);
+	}
+	.ios-range::-webkit-slider-thumb {
+		-webkit-appearance: none; appearance: none;
+		width: 26px; height: 26px; margin-top: -11px; border: none; border-radius: 50%;
+		background: #fff;
+		box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18), 0 1px 1px rgba(0, 0, 0, 0.14), inset 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+		transition: transform 0.15s var(--ease-ios);
+	}
+	.ios-range:active::-webkit-slider-thumb { transform: scale(1.12); }
+	.ios-range:focus-visible { outline: none; }
+	.ios-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent), 0 3px 8px rgba(0, 0, 0, 0.18); }
+	.ios-range::-moz-range-track { height: 4px; border-radius: 4px; background: rgba(120, 120, 128, 0.24); }
+	.ios-range::-moz-range-progress { height: 4px; border-radius: 4px; background: var(--accent); }
+	.ios-range::-moz-range-thumb {
+		width: 26px; height: 26px; border: none; border-radius: 50%;
+		background: #fff;
+		box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18), 0 1px 1px rgba(0, 0, 0, 0.14);
+	}
 
 	.muted { margin: 0 0 1rem; color: var(--text-secondary); font-size: .78rem; line-height: 1.55; }
 	.data-actions { display: grid; gap: .55rem; margin-bottom: 1.2rem; }
@@ -2058,6 +2274,24 @@
 		box-shadow: 0 0 0 1px var(--accent), 0 12px 28px -6px color-mix(in srgb, var(--accent) 24%, transparent);
 	}
 
+	.custom-workspace-card {
+		cursor: default;
+	}
+	.custom-workspace-card:hover {
+		transform: none;
+	}
+	.custom-workspace-foot {
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+	}
+	.workspace-open-btn {
+		padding: 0.45rem 0.85rem;
+		font-size: 0.74rem;
+		border-radius: 10px;
+	}
+
 	.flow-card-head {
 		display: flex;
 		align-items: flex-start;
@@ -2290,17 +2524,21 @@
 		line-height: 1.35;
 		color: var(--text-secondary);
 	}
-	.btn-card-preview {
+	.layout-card-actions {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 0.45rem;
+		margin-top: 0.45rem;
+	}
+	.btn-card-preview,
+	.btn-card-customize {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		gap: 0.35rem;
-		padding: 0.35rem 0.7rem;
-		margin-top: 0.4rem;
+		gap: 0.32rem;
+		padding: 0.36rem 0.6rem;
 		border-radius: 8px;
 		border: 1px solid var(--border-subtle);
-		background: color-mix(in srgb, var(--accent) 8%, var(--surface-panel));
-		color: var(--accent);
 		font-size: 0.72rem;
 		font-weight: 750;
 		cursor: pointer;
@@ -2308,13 +2546,41 @@
 		font-family: inherit;
 		width: 100%;
 	}
+	.btn-card-preview {
+		background: color-mix(in srgb, var(--accent) 8%, var(--surface-panel));
+		color: var(--accent);
+	}
 	.btn-card-preview:hover {
 		background: color-mix(in srgb, var(--accent) 18%, var(--surface-panel));
 		border-color: var(--accent);
 		transform: translateY(-1px);
 	}
-	.btn-card-preview:active {
+	.btn-card-customize {
+		background: var(--surface-panel);
+		color: var(--text-primary);
+	}
+	.btn-card-customize:hover {
+		background: color-mix(in srgb, var(--accent) 12%, var(--surface-panel));
+		border-color: var(--accent);
+		color: var(--accent);
+		transform: translateY(-1px);
+	}
+	.btn-card-preview:active,
+	.btn-card-customize:active {
 		transform: scale(0.97);
+	}
+	.custom-layout-card {
+		transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+	}
+	.custom-layout-card.on {
+		border-color: var(--accent);
+		background: color-mix(in srgb, var(--accent) 10%, var(--surface-subtle));
+		box-shadow: 0 0 0 1px var(--accent), 0 4px 14px color-mix(in srgb, var(--accent) 20%, transparent);
+	}
+	.custom-layout-title-row {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
 	}
 
 	/* Sidebar & Navigation controls */
@@ -2331,9 +2597,10 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		flex-wrap: wrap;
 		gap: 0.75rem;
 	}
-	.sidebar-edit-copy { display: flex; flex-direction: column; gap: 0.12rem; min-width: 0; }
+	.sidebar-edit-copy { display: flex; flex-direction: column; gap: 0.12rem; flex: 1 1 180px; min-width: 0; }
 	.sidebar-edit-copy b { font-size: 0.82rem; color: var(--text-primary); }
 	.sidebar-edit-copy small { font-size: 0.7rem; color: var(--text-secondary); line-height: 1.4; }
 	.sidebar-edit-actions { display: flex; align-items: center; gap: 0.35rem; flex-shrink: 0; }
@@ -2384,57 +2651,6 @@
 		font-weight: 800;
 		color: var(--text-secondary);
 		letter-spacing: 0.05em;
-	}
-
-	.pwa-settings-card {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		padding: 0.9rem 1.1rem;
-		border-radius: 14px;
-		background: var(--surface-subtle);
-		border: 1px solid var(--border-subtle);
-		flex-wrap: wrap;
-	}
-
-	.pwa-settings-info {
-		display: flex;
-		flex-direction: column;
-		gap: 0.25rem;
-		flex: 1;
-		min-width: 200px;
-	}
-
-	.pwa-badge {
-		display: inline-block;
-		font-size: 0.62rem;
-		font-weight: 800;
-		letter-spacing: 0.05em;
-		padding: 0.12rem 0.5rem;
-		border-radius: 99px;
-		width: fit-content;
-		background: color-mix(in srgb, var(--accent) 15%, transparent);
-		color: var(--accent);
-		border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-	}
-
-	.pwa-badge.installed {
-		background: color-mix(in srgb, var(--success, #2f9e6e) 15%, transparent);
-		color: var(--success, #2f9e6e);
-		border-color: color-mix(in srgb, var(--success, #2f9e6e) 30%, transparent);
-	}
-
-	.pwa-settings-info b {
-		font-size: 0.88rem;
-		font-weight: 750;
-		color: var(--text-primary);
-	}
-
-	.pwa-settings-info small {
-		font-size: 0.73rem;
-		color: var(--text-secondary);
-		line-height: 1.35;
 	}
 
 	.prestige-chamber {

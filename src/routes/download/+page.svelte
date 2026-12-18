@@ -728,11 +728,16 @@
 
 		.guide-tabs {
 			width: 100%;
+			box-sizing: border-box;
+			flex-wrap: wrap;
 		}
 
 		.guide-tab {
-			flex: 1;
+			flex: 1 1 auto;
+			min-width: 0;
 			justify-content: center;
+			padding: 8px 10px;
+			font-size: 0.78rem;
 		}
 
 		.cli-box {
@@ -754,6 +759,9 @@
 	}
 
 	@media (max-width: 480px) {
+		.guide-box {
+			padding: 20px 16px;
+		}
 		.dl-nav {
 			padding: 18px 14px;
 			gap: 10px;

@@ -2221,6 +2221,7 @@
 		position: relative;
 		z-index: 1;
 		padding: 148px 0 84px;
+		overflow-x: clip;
 	}
 	.lx-hero-grid {
 		display: grid;
@@ -2327,7 +2328,7 @@
 	}
 	.lx-hero-glow {
 		position: absolute;
-		inset: -12% -8% -16%;
+		inset: -12% 0 -16%;
 		background: radial-gradient(closest-side, rgba(16, 185, 129, 0.16), transparent 70%);
 		filter: blur(20px);
 		pointer-events: none;

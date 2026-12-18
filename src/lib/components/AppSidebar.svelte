@@ -5,7 +5,6 @@
 	import { get } from 'svelte/store';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import AccountMenu from '$lib/components/AccountMenu.svelte';
-	import WorkspaceToolsModal from '$lib/components/WorkspaceToolsModal.svelte';
 	import { tracker, updateTracker } from '$lib/stores/tracker';
 	import { sidebarDragWidth, sidebarResizeMode } from '$lib/stores/sidebar';
 	import { chaptersDueToday } from '$lib/stores/recall-selectors';
@@ -13,16 +12,37 @@
 	import { getLevelData, tierEloOf, SEASON_START_ELO } from '$lib/state/gamification';
 	import { eloTier } from '$lib/state/weekly';
 	import { loadout } from '$lib/stores/cosmetics';
-	import { getDefaultNavForMode } from '$lib/state/defaults';
+	import { clampSidebarWidth, reorderNavHrefs, resolveSidebarOrder, sanitizeHiddenNav } from '$lib/state/sidebar';
 
 	export let collapsed = false;
 	export let mobileOpen = false;
 
+	let lockedBodyOverflow = false;
 	$: if (typeof document !== 'undefined') {
-		document.body.style.overflow = mobileOpen ? 'hidden' : '';
+		if (mobileOpen && !lockedBodyOverflow) {
+			document.body.style.overflow = 'hidden';
+			lockedBodyOverflow = true;
+		} else if (!mobileOpen && lockedBodyOverflow) {
+			document.body.style.overflow = '';
+			lockedBodyOverflow = false;
+		}
+	}
+	$: if (collapsed && $sidebarResizeMode) {
+		sidebarResizeMode.set(false);
 	}
 	onDestroy(() => {
-		if (typeof document !== 'undefined') document.body.style.overflow = '';
+		if (typeof document !== 'undefined') {
+			if (lockedBodyOverflow) {
+				document.body.style.overflow = '';
+				lockedBodyOverflow = false;
+			}
+			document.body.classList.remove('sidebar-resizing');
+		}
+		if (resizing) {
+			resizing = false;
+			sidebarDragWidth.set(null);
+			sidebarResizeMode.set(false);
+		}
 	});
 
 	$: isPreview = $page.url.searchParams.get('preview') === '1';
@@ -47,9 +67,6 @@
 		icon: NavIconName;
 	}
 
-	let toolsModalOpen = false;
-	$: flowMode = $tracker.ui?.studyFlowMode || 'all-features';
-
 	const ALL_TOOLS: readonly NavItem[] = [
 		{ href: '/', label: 'Home', icon: 'home' },
 		{ href: '/log', label: 'Log', icon: 'grid' },
@@ -65,28 +82,18 @@
 		{ href: '/settings', label: 'Settings', icon: 'settings' }
 	] as const;
 
-	$: isGeneric = $tracker.coaching_type === 'GENERIC';
-	$: availableTools = ALL_TOOLS;
-	$: primary = (() => {
-		const savedOrder = $tracker.ui?.navOrder;
-		if (savedOrder && savedOrder.length >= availableTools.length) {
-			const ordered = savedOrder
-				.map((href) => availableTools.find((tool) => tool.href === href))
-				.filter((tool): tool is NavItem => Boolean(tool));
-			const remaining = availableTools.filter((tool) => !savedOrder.includes(tool.href));
-			return [...ordered, ...remaining];
-		}
-		return [...availableTools];
-	})();
-	$: secondary = [] as readonly NavItem[];
+	$: hiddenNav = sanitizeHiddenNav($tracker.ui?.hiddenNav);
+	$: availableTools = ALL_TOOLS.filter((item) => !hiddenNav.includes(item.href));
+	$: primary = resolveSidebarOrder(availableTools, $tracker.ui?.navOrder);
 
-	const isActive = (href: string) => href === '/' ? $page.url.pathname === '/' : $page.url.pathname.startsWith(href);
+	const isActive = (href: string) => href === '/' ? ($page.url.pathname === '/' || $page.url.pathname === '/home') : $page.url.pathname.startsWith(href);
 	const closeMobile = () => mobileOpen = false;
 
 	let touchStartX = 0;
 	let touchStartY = 0;
 
 	function handleTouchStart(e: TouchEvent) {
+		if (!mobileOpen) return;
 		if (e.touches.length > 0) {
 			touchStartX = e.touches[0].clientX;
 			touchStartY = e.touches[0].clientY;
@@ -94,6 +101,7 @@
 	}
 
 	function handleTouchEnd(e: TouchEvent) {
+		if (!mobileOpen) return;
 		if (e.changedTouches.length > 0) {
 			const deltaX = e.changedTouches[0].clientX - touchStartX;
 			const deltaY = Math.abs(e.changedTouches[0].clientY - touchStartY);
@@ -104,28 +112,25 @@
 	}
 
 	function handleToggle() {
-		if (typeof window !== 'undefined' && window.innerWidth <= 760) {
+		if (typeof window !== 'undefined' && window.innerWidth <= 768) {
 			mobileOpen = false;
 		} else {
+			if (!collapsed) sidebarResizeMode.set(false);
 			updateTracker((s) => { s.ui.sidebarCollapsed = !collapsed; });
 		}
 	}
 
 	/* ---- Drag-to-resize (desktop) ---- */
-	const MIN_WIDTH = 200;
-	const MAX_WIDTH = 420;
 	let asideEl: HTMLElement;
 	let resizing = false;
 	let resizeStartX = 0;
 	let resizeStartWidth = 0;
 
-	const clampWidth = (w: number) => Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, w)));
-
 	function startResize(e: PointerEvent) {
 		if (e.button !== undefined && e.button !== 0) return;
 		resizing = true;
 		resizeStartX = e.clientX;
-		resizeStartWidth = asideEl?.getBoundingClientRect().width ?? 280;
+		resizeStartWidth = asideEl?.getBoundingClientRect().width || 280;
 		(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
 		document.body.classList.add('sidebar-resizing');
 		e.preventDefault();
@@ -133,7 +138,7 @@
 
 	function moveResize(e: PointerEvent) {
 		if (!resizing) return;
-		sidebarDragWidth.set(clampWidth(resizeStartWidth + e.clientX - resizeStartX));
+		sidebarDragWidth.set(clampSidebarWidth(resizeStartWidth + e.clientX - resizeStartX));
 	}
 
 	function endResize() {
@@ -147,17 +152,18 @@
 	}
 
 	function nudgeResize(delta: number) {
-		const current = asideEl?.getBoundingClientRect().width ?? resizeStartWidth ?? 280;
-		updateTracker((s) => { s.ui.sidebarWidth = clampWidth(current + delta); });
+		const current = $tracker.ui?.sidebarWidth ?? (asideEl?.getBoundingClientRect().width || resizeStartWidth || 280);
+		updateTracker((s) => { s.ui.sidebarWidth = clampSidebarWidth(current + delta); });
 	}
 
 	/* ---- Drag-to-reorder nav items (desktop) ---- */
 	let dragEnabled = false;
 	let dragHref: string | null = null;
 	let dropHref: string | null = null;
+	let dropPosition: 'before' | 'after' | null = null;
 
 	onMount(() => {
-		const mq = window.matchMedia('(min-width: 761px)');
+		const mq = window.matchMedia('(min-width: 769px)');
 		const sync = () => { dragEnabled = mq.matches; };
 		sync();
 		mq.addEventListener('change', sync);
@@ -167,6 +173,7 @@
 	function onItemDragStart(e: DragEvent, href: string) {
 		dragHref = href;
 		dropHref = null;
+		dropPosition = null;
 		if (e.dataTransfer) {
 			e.dataTransfer.effectAllowed = 'move';
 			e.dataTransfer.setData('text/plain', href);
@@ -178,6 +185,9 @@
 		e.preventDefault();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
 		dropHref = href;
+		const fromIdx = primary.findIndex((item) => item.href === dragHref);
+		const targetIdx = primary.findIndex((item) => item.href === href);
+		dropPosition = fromIdx >= 0 && targetIdx >= 0 && fromIdx < targetIdx ? 'after' : 'before';
 	}
 
 	function onItemDrop(e: DragEvent, href: string) {
@@ -185,18 +195,25 @@
 		const from = dragHref;
 		dragHref = null;
 		dropHref = null;
+		dropPosition = null;
 		if (!from || from === href) return;
-		const hrefs = primary.map((item) => item.href).filter((h) => h !== from);
-		const to = hrefs.indexOf(href);
-		if (to < 0) return;
-		hrefs.splice(to, 0, from);
-		const hidden = ($tracker.ui?.navOrder ?? []).filter((h) => !hrefs.includes(h));
-		updateTracker((s) => { s.ui.navOrder = [...hrefs, ...hidden]; });
+		const nextOrder = reorderNavHrefs(
+			primary.map((item) => item.href),
+			from,
+			href,
+			$tracker.ui?.navOrder
+		);
+		if (!nextOrder) return;
+		updateTracker((s) => {
+			s.ui.navOrder = nextOrder;
+			s.ui.workspaceUpdatedAt = Date.now();
+		});
 	}
 
 	function onItemDragEnd() {
 		dragHref = null;
 		dropHref = null;
+		dropPosition = null;
 	}
 </script>
 
@@ -253,7 +270,8 @@
 			<a
 				class:active={isActive(item.href)}
 				class:dragging={dragHref === item.href}
-				class:drop-target={dropHref === item.href && dragHref !== item.href}
+				class:drop-target={dropHref === item.href && dragHref !== item.href && dropPosition !== 'after'}
+				class:drop-target-after={dropHref === item.href && dragHref !== item.href && dropPosition === 'after'}
 				href={item.href}
 				draggable={dragEnabled}
 				title={dragEnabled ? 'Drag to reorder' : undefined}
@@ -284,7 +302,7 @@
 			<div class="avatar-ring" class:active={frame} class:animated={frame?.id === 'flame' || frame?.id === 'celestial'} style={frame ? `--ring-bg: linear-gradient(135deg, ${frame.colors?.join(', ')})` : undefined}>
 				<AccountMenu showSignIn={false} />
 			</div>
-			<span class="profile-copy">
+			<div class="profile-copy">
 				<div class="user-level-row">
 					<b title={isPreview ? 'Student Aspirant' : ($tracker.meta.name || 'My Account')}>{isPreview ? 'Student Aspirant' : ($tracker.meta.name || 'My Account')}</b>
 					<span class="elo-badge {tier.cls}" title="{tierElo} {stars ? 'season ' : ''}Elo{stars ? ` · Prestige ${stars}` : ''}">{tier.icon} {tier.name}{#if stars}<i class="stars">{stars > 3 ? `★${stars}` : '★'.repeat(stars)}</i>{/if}</span>
@@ -296,11 +314,9 @@
 				<div class="xp-bar" title="{xp} XP / {levelData.nextTierXp} XP">
 					<div class="xp-fill" style="width: {levelData.progress}%"></div>
 				</div>
-			</span>
+			</div>
 		</div>
 	</div>
-
-	<WorkspaceToolsModal bind:open={toolsModalOpen} />
 </aside>
 
 <style>
@@ -479,6 +495,7 @@
 	nav a[draggable='true'] { cursor: grab; }
 	nav a.dragging { opacity: .35; cursor: grabbing; }
 	nav a.drop-target { box-shadow: inset 0 2px 0 0 var(--accent); }
+	nav a.drop-target-after { box-shadow: inset 0 -2px 0 0 var(--accent); }
 	.nav-grip {
 		margin-left: auto;
 		display: grid;
@@ -637,13 +654,15 @@
 	.xp-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2, #38bdf8)); border-radius: 99px; transition: width 0.4s cubic-bezier(0.34, 1.56, 0.64, 1); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent); }
 	
 	aside.collapsed { width: 76px; }
-	aside.collapsed .brand-name, aside.collapsed .nav-text, aside.collapsed .nav-label, aside.collapsed .profile-copy { width: 0; opacity: 0; }
-	aside.collapsed .brand-row { justify-content: center; padding-inline: 0; }
+	aside.collapsed .brand-name, aside.collapsed .nav-text, aside.collapsed .nav-label { width: 0; opacity: 0; }
+	aside.collapsed .profile-copy { width: 0; flex: 0 0 0; min-width: 0; opacity: 0; pointer-events: none; }
+	aside.collapsed .brand-row { flex-direction: column; justify-content: center; gap: 0.45rem; padding-inline: 0; }
 	aside.collapsed .brand { gap: 0; }
-	aside.collapsed .collapse { position: absolute; right: -12px; top: 24px; width: 24px; height: 24px; border: 1px solid var(--border-subtle); background: var(--surface-panel); transform: rotate(0deg); } /* Points Right (>) when closed */
+	aside.collapsed .collapse { position: static; margin-left: 0; width: 28px; height: 24px; border: 1px solid var(--border-subtle); background: var(--surface-panel); transform: rotate(0deg); } /* Points Right (>) when closed */
 	aside.collapsed nav a, aside.collapsed .settings-link { justify-content: center; padding-inline: 0; gap: 0; }
+	aside.collapsed .due-badge { position: absolute; top: 4px; right: 4px; margin-left: 0; padding: 0 5px; font-size: 0.6rem; min-width: 16px; text-align: center; }
 	aside.collapsed .nav-divider { margin-inline: .3rem; }
-	aside.collapsed .profile-container { justify-content: center; padding-inline: 0; }
+	aside.collapsed .profile-container { justify-content: center; padding-inline: 0; gap: 0; }
 	aside.collapsed .nav-grip { display: none; }
 	aside.collapsed :global(.signin span) { width: 0; opacity: 0; overflow: hidden; display: none; }
 	aside.collapsed :global(.signin) { justify-content: center; width: 36px; height: 36px; padding: 0; }
@@ -675,15 +694,25 @@
 			backdrop-filter: var(--glass-filter, blur(36px) saturate(210%)) !important;
 			-webkit-backdrop-filter: var(--glass-filter, blur(36px) saturate(210%)) !important;
 		}
+		:global(:root[data-clear-glass='true']) aside.mobile-open {
+			background: var(--surface-popup, rgba(18, 16, 32, 0.96)) !important;
+			backdrop-filter: blur(28px) saturate(190%) !important;
+			-webkit-backdrop-filter: blur(28px) saturate(190%) !important;
+		}
 		aside.collapsed {
 			width: min(290px, calc(100vw - 44px));
 			padding-top: calc(max(env(safe-area-inset-top), 24px) + 0.9rem);
 			padding-bottom: calc(max(env(safe-area-inset-bottom), 16px) + 1.25rem);
 			border-radius: 0 26px 26px 0;
 		}
-		aside.collapsed .brand-name, aside.collapsed .nav-text, aside.collapsed .nav-label, aside.collapsed .profile-copy { width: auto; opacity: 1; }
+		aside.collapsed .brand-row { flex-direction: row; justify-content: flex-start; gap: .45rem; padding: 0 .25rem .8rem; }
+		aside.collapsed .brand { gap: .65rem; }
+		aside.collapsed .brand-name, aside.collapsed .nav-text, aside.collapsed .nav-label { width: auto; opacity: 1; }
+		aside.collapsed .profile-copy { width: auto; flex: 1 1 auto; opacity: 1; pointer-events: auto; }
 		aside.collapsed .collapse { position: static; transform: none; border: 0; background: transparent; }
-		aside.collapsed nav a, aside.collapsed .settings-link, aside.collapsed .profile-container { justify-content: flex-start; padding-inline: .75rem; }
+		aside.collapsed nav a, aside.collapsed .settings-link { justify-content: flex-start; padding-inline: .75rem; gap: clamp(0.6rem, 1vw, 1rem); }
+		aside.collapsed .due-badge { position: static; margin-left: auto; padding: 1px 7px; font-size: 0.68rem; min-width: 0; }
+		aside.collapsed .profile-container { justify-content: flex-start; padding: .7rem .65rem; gap: .55rem; }
 		.close-mobile-btn {
 			display: grid;
 			place-items: center;
@@ -730,6 +759,31 @@
 .elo-badge.master { background: linear-gradient(135deg, rgba(168, 85, 247, 0.22), rgba(126, 34, 206, 0.12)); border-color: rgba(168, 85, 247, 0.45); color: #c084fc; box-shadow: 0 2px 8px rgba(168, 85, 247, 0.2); }
 .elo-badge.initiate { background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(14, 165, 233, 0.12)); border-color: rgba(56, 189, 248, 0.45); color: #38bdf8; box-shadow: 0 2px 8px rgba(56, 189, 248, 0.2); }
 .elo-badge.bronze { background: linear-gradient(135deg, rgba(205, 127, 50, 0.22), rgba(180, 83, 9, 0.12)); border-color: rgba(205, 127, 50, 0.45); color: #f59e0b; box-shadow: 0 2px 8px rgba(205, 127, 50, 0.2); }
+:global(:root[data-theme='light']) .elo-badge.god,
+:global(:root[data-theme='notion']) .elo-badge.god,
+:global(:root[data-theme='duolingo']) .elo-badge.god,
+:global(:root[data-theme='anki']) .elo-badge.god,
+:global(:root[data-theme='master']) .elo-badge.god { color: #92400e; border-color: rgba(217, 119, 6, 0.4); }
+:global(:root[data-theme='light']) .elo-badge.chal,
+:global(:root[data-theme='notion']) .elo-badge.chal,
+:global(:root[data-theme='duolingo']) .elo-badge.chal,
+:global(:root[data-theme='anki']) .elo-badge.chal,
+:global(:root[data-theme='master']) .elo-badge.chal { color: #c2410c; border-color: rgba(234, 88, 12, 0.35); }
+:global(:root[data-theme='light']) .elo-badge.master,
+:global(:root[data-theme='notion']) .elo-badge.master,
+:global(:root[data-theme='duolingo']) .elo-badge.master,
+:global(:root[data-theme='anki']) .elo-badge.master,
+:global(:root[data-theme='master']) .elo-badge.master { color: #7e22ce; border-color: rgba(147, 51, 234, 0.35); }
+:global(:root[data-theme='light']) .elo-badge.initiate,
+:global(:root[data-theme='notion']) .elo-badge.initiate,
+:global(:root[data-theme='duolingo']) .elo-badge.initiate,
+:global(:root[data-theme='anki']) .elo-badge.initiate,
+:global(:root[data-theme='master']) .elo-badge.initiate { color: #0369a1; border-color: rgba(14, 165, 233, 0.35); }
+:global(:root[data-theme='light']) .elo-badge.bronze,
+:global(:root[data-theme='notion']) .elo-badge.bronze,
+:global(:root[data-theme='duolingo']) .elo-badge.bronze,
+:global(:root[data-theme='anki']) .elo-badge.bronze,
+:global(:root[data-theme='master']) .elo-badge.bronze { color: #9a3412; border-color: rgba(194, 65, 12, 0.35); }
 .stars { margin-left: 3px; font-style: normal; letter-spacing: -1px; }
 
 /* Gradient border via padding-box/border-box layering, so the card keeps its own background. */
@@ -745,6 +799,12 @@
 }
 :global(:root[data-reduced-motion='true']) .avatar-ring.animated,
 :global(:root[data-reduced-motion='true']) .gradient-text { animation: none !important; }
+/* The global 0.01ms duration still holds the old opacity for one frame; reduced motion
+   must drop these fades outright so the drawer's labels are readable immediately. */
+:global(:root[data-reduced-motion='true']) .brand-name,
+:global(:root[data-reduced-motion='true']) .nav-text,
+:global(:root[data-reduced-motion='true']) .nav-label,
+:global(:root[data-reduced-motion='true']) .profile-copy { transition: none !important; }
 @media (prefers-reduced-motion: reduce) { 
 	.avatar-ring.animated, .gradient-text { animation: none !important; }
 }

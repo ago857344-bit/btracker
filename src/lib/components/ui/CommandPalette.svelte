@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { fade, scale } from 'svelte/transition';
 	import { goto } from '$app/navigation';
 	import { isDarkTheme, presetOf, syncThemeWallpaper } from '$lib/state/themes';
@@ -12,6 +12,7 @@
 	import NavIcon from '$lib/components/NavIcon.svelte';
 
 	let open = false;
+	let focusTimer: ReturnType<typeof setTimeout> | undefined;
 	const close = () => {
 		open = false;
 		commandPaletteOpen.set(false);
@@ -19,10 +20,12 @@
 	$: if ($commandPaletteOpen) {
 		open = true;
 		query = '';
-		setTimeout(() => inputRef?.focus(), 50);
+		clearTimeout(focusTimer);
+		focusTimer = setTimeout(() => inputRef?.focus(), 50);
 	} else {
 		open = false;
 	}
+	onDestroy(() => clearTimeout(focusTimer));
 	let query = '';
 	let inputRef: HTMLInputElement;
 	let resultsEl: HTMLElement;
@@ -41,24 +44,24 @@
 	}
 
 	const STATIC_COMMANDS: CommandItem[] = [
-		{ id: 'home', label: 'Go to Home', icon: 'home', category: 'navigation', badge: 'Nav', action: () => { goto('/'); open = false; } },
-		{ id: 'formula', label: 'Open Formula Vault (F)', icon: 'book', category: 'navigation', badge: 'Vault', badgeColor: 'var(--accent)', action: () => { openFormulaVault(); open = false; } },
-		{ id: 'test-day-sheet', label: 'Test Day Paper Sheet: Print Mistakes & Starred Formulas', icon: 'printer', category: 'navigation', badge: 'Exam Day', badgeColor: '#10b981', action: () => { openTestDaySheet(); open = false; } },
-		{ id: 'feynman', label: '🦆 Feynman Duck: Teach to Learn (Socratic AI)', icon: 'bulb', category: 'navigation', badge: 'Socratic', badgeColor: '#f59e0b', action: () => { openFeynmanDuck(); open = false; } },
-		{ id: 'wrapped', label: '🌟 BTracker Season Wrapped Story (Recap)', icon: 'sparkles', category: 'navigation', badge: 'Story', badgeColor: '#8b5cf6', action: () => { openWrappedStory(); open = false; } },
-		{ id: 'customize', label: 'Customize Home Dashboard', icon: 'settings', category: 'navigation', badge: 'Home', action: () => { goto('/'); customizingHome.set(true); open = false; } },
-		{ id: 'log', label: 'Go to Question Log', icon: 'grid', category: 'navigation', badge: 'Nav', action: () => { goto('/log'); open = false; } },
-		{ id: 'tests', label: 'Go to Tests & Mistake Log', icon: 'tests', category: 'navigation', badge: 'Nav', action: () => { goto('/tests'); open = false; } },
-		{ id: 'mocks', label: 'Go to Mock Tests Dashboard', icon: 'trophy', category: 'navigation', badge: 'Tests', badgeColor: '#e17055', action: () => { goto('/tests'); open = false; } },
-		{ id: 'flashcards', label: 'Go to Active Recall Flashcards', icon: 'layers', category: 'navigation', badge: 'Recall', badgeColor: '#6c5ce7', action: () => { goto('/revise?view=flashcards'); open = false; } },
-		{ id: 'todo', label: 'Go to To Do / Brain Dumps', icon: 'list', category: 'navigation', badge: 'Tasks', action: () => { goto('/todo'); open = false; } },
-		{ id: 'plan', label: 'Go to Plan', icon: 'plan', category: 'navigation', badge: 'Nav', action: () => { goto('/plan'); open = false; } },
-		{ id: 'review', label: 'Go to Review', icon: 'target', category: 'navigation', badge: 'Nav', action: () => { goto('/review'); open = false; } },
-		{ id: 'focus', label: 'Go to Focus & Pomodoro', icon: 'focus', category: 'navigation', badge: 'Focus', badgeColor: '#00b894', action: () => { goto('/focus'); open = false; } },
-		{ id: 'revise', label: 'Go to Revise (Active Recall Hub)', icon: 'revise', category: 'navigation', badge: 'Recall', badgeColor: 'var(--accent)', action: () => { goto('/revise'); open = false; } },
-		{ id: 'stats', label: 'Go to Stats & JEE Weightage Matrix', icon: 'stats', category: 'navigation', badge: 'Stats', action: () => { goto('/stats'); open = false; } },
-		{ id: 'reminders', label: 'Go to Reminders', icon: 'reminders', category: 'navigation', badge: 'Alerts', action: () => { goto('/reminders'); open = false; } },
-		{ id: 'settings', label: 'Go to Settings / Snapshot Vault', icon: 'settings', category: 'navigation', badge: 'Config', action: () => { goto('/settings'); open = false; } },
+		{ id: 'home', label: 'Go to Home', icon: 'home', category: 'navigation', badge: 'Nav', action: () => { goto('/'); close(); } },
+		{ id: 'formula', label: 'Open Formula Vault (F)', icon: 'book', category: 'navigation', badge: 'Vault', badgeColor: 'var(--accent)', action: () => { openFormulaVault(); close(); } },
+		{ id: 'test-day-sheet', label: 'Test Day Paper Sheet: Print Mistakes & Starred Formulas', icon: 'printer', category: 'navigation', badge: 'Exam Day', badgeColor: '#10b981', action: () => { openTestDaySheet(); close(); } },
+		{ id: 'feynman', label: '🦆 Feynman Duck: Teach to Learn (Socratic AI)', icon: 'bulb', category: 'navigation', badge: 'Socratic', badgeColor: '#f59e0b', action: () => { openFeynmanDuck(); close(); } },
+		{ id: 'wrapped', label: '🌟 BTracker Season Wrapped Story (Recap)', icon: 'sparkles', category: 'navigation', badge: 'Story', badgeColor: '#8b5cf6', action: () => { openWrappedStory(); close(); } },
+		{ id: 'customize', label: 'Customize Home Dashboard', icon: 'settings', category: 'navigation', badge: 'Home', action: () => { goto('/'); customizingHome.set(true); close(); } },
+		{ id: 'log', label: 'Go to Question Log', icon: 'grid', category: 'navigation', badge: 'Nav', action: () => { goto('/log'); close(); } },
+		{ id: 'tests', label: 'Go to Tests & Mistake Log', icon: 'tests', category: 'navigation', badge: 'Nav', action: () => { goto('/tests'); close(); } },
+		{ id: 'mocks', label: 'Go to Mock Tests Dashboard', icon: 'trophy', category: 'navigation', badge: 'Tests', badgeColor: '#e17055', action: () => { goto('/tests'); close(); } },
+		{ id: 'flashcards', label: 'Go to Active Recall Flashcards', icon: 'layers', category: 'navigation', badge: 'Recall', badgeColor: '#6c5ce7', action: () => { goto('/revise?view=flashcards'); close(); } },
+		{ id: 'todo', label: 'Go to To Do / Brain Dumps', icon: 'list', category: 'navigation', badge: 'Tasks', action: () => { goto('/todo'); close(); } },
+		{ id: 'plan', label: 'Go to Plan', icon: 'plan', category: 'navigation', badge: 'Nav', action: () => { goto('/plan'); close(); } },
+		{ id: 'review', label: 'Go to Review', icon: 'target', category: 'navigation', badge: 'Nav', action: () => { goto('/review'); close(); } },
+		{ id: 'focus', label: 'Go to Focus & Pomodoro', icon: 'focus', category: 'navigation', badge: 'Focus', badgeColor: '#00b894', action: () => { goto('/focus'); close(); } },
+		{ id: 'revise', label: 'Go to Revise (Active Recall Hub)', icon: 'revise', category: 'navigation', badge: 'Recall', badgeColor: 'var(--accent)', action: () => { goto('/revise'); close(); } },
+		{ id: 'stats', label: 'Go to Stats & JEE Weightage Matrix', icon: 'stats', category: 'navigation', badge: 'Stats', action: () => { goto('/stats'); close(); } },
+		{ id: 'reminders', label: 'Go to Reminders', icon: 'reminders', category: 'navigation', badge: 'Alerts', action: () => { goto('/reminders'); close(); } },
+		{ id: 'settings', label: 'Go to Settings / Snapshot Vault', icon: 'settings', category: 'navigation', badge: 'Config', action: () => { goto('/settings'); close(); } },
 		{ id: 'theme', label: 'Toggle Dark / Light Theme', icon: 'sun', category: 'navigation', badge: 'Theme', action: () => {
 			updateTracker((state) => {
 				const goingDark = !isDarkTheme(state.theme);
@@ -67,7 +70,7 @@
 				state.ui.accent = presetOf(target).accent;
 				syncThemeWallpaper(state);
 			});
-			open = false;
+			close();
 		} }
 	];
 
@@ -127,7 +130,7 @@
 				subtitle: 'Browse all JEE Physics, Chemistry & Maths chapter formulas',
 				badge: 'Vault',
 				badgeColor: 'var(--accent)',
-				action: () => { openFormulaVault(); open = false; }
+				action: () => { openFormulaVault(); close(); }
 			});
 		}
 
@@ -149,7 +152,7 @@
 					badgeColor: color,
 					action: () => {
 						openFormulaVault({ chapter: ch.name, subject: ch.subject });
-						open = false;
+						close();
 					}
 				});
 			}
@@ -175,7 +178,7 @@
 						badgeColor: color,
 						action: () => {
 							openFormulaVault({ chapter: f.chapterName, search: f.title, subject: f.subject });
-							open = false;
+							close();
 						}
 					});
 					count++;
@@ -275,7 +278,7 @@
 					badgeColor: color,
 					action: () => {
 						openFormulaVault({ chapter: ch.name, subject: ch.subject });
-						open = false;
+						close();
 					}
 				});
 			}
@@ -395,12 +398,6 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-			e.preventDefault();
-			commandPaletteOpen.update((v) => !v);
-			return;
-		}
-
 		if (!open) return;
 
 		if (e.key === 'Escape') {
@@ -409,6 +406,7 @@
 		}
 
 		const totalOptions = showBrainDump ? 1 : filteredCommands.length;
+		if (totalOptions <= 0) return;
 
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
@@ -424,10 +422,10 @@
 				const text = query.trim();
 				if (text) {
 					addTodo({ title: text, source: 'brain-dump' });
-					open = false;
+					close();
 				}
 			} else if (filteredCommands.length > 0) {
-				filteredCommands[selectedIndex].action();
+				filteredCommands[selectedIndex]?.action();
 			}
 		}
 	}

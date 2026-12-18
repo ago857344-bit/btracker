@@ -18,6 +18,9 @@
 		type QuestionStats
 	} from '$lib/state/questions';
 	import { getEloRank, defaultElo } from '$lib/state/gamification';
+	import { createSectionViewHelper } from '$lib/state/sections';
+
+	$: sec = createSectionViewHelper($tracker.ui, '/log');
 
 	interface View { s: string | null; m: number | null; c: number | null; e: string | null }
 	let view: View = { s: null, m: null, c: null, e: null };
@@ -133,16 +136,20 @@
 			<p class="page-subtitle sub">Tick questions as you solve them, mark the ones that went wrong and why, and watch each chapter fill in.</p>
 		</div>
 	</header>
-	<div class="totalcard">
+	<div class="sec-flow">
+	{#if sec.has('log-summary')}
+	<div class="totalcard" style:order={sec.orderOf('log-summary')}>
 		<span class="pct">{pctOf(total)}%</span>
 		<div>
 			<b>{total.done.toLocaleString()}</b> of {total.n.toLocaleString()} questions solved
 			<small>{total.correct.toLocaleString()} correct · {total.wrong.toLocaleString()} wrong · {total.cant.toLocaleString()} stuck</small>
 		</div>
 	</div>
+	{/if}
 
+	{#if sec.has('log-instant')}
 	<!-- Inline Quick Problem Counter (Strategy 6: Merge Overlapping Features) -->
-	<div class="log-quick-strip glass">
+	<div class="log-quick-strip glass" style:order={sec.orderOf('log-instant')}>
 		<div class="lqs-head">
 			<div class="lqs-title">
 				<NavIcon name="bolt" size={14} />
@@ -187,7 +194,9 @@
 			</div>
 		{/if}
 	</div>
-	<div class="grid g3">
+	{/if}
+	{#if sec.has('log-subjects')}
+	<div class="grid g3" style:order={sec.orderOf('log-subjects')}>
 		{#each SYLLABUS as sub (sub.code)}
 			{@const st = subjectStats($tracker, sub.code)}
 			{@const elo = getEloRank(($tracker.gamification?.elo || defaultElo())[sub.code as "P" | "C" | "M"])}
@@ -208,12 +217,16 @@
 			</button>
 		{/each}
 	</div>
-	<div class="legend">
+	{/if}
+	{#if sec.has('log-legend')}
+	<div class="legend" style:order={sec.orderOf('log-legend')}>
 		<span><i class="c"></i> correct</span>
 		<span><i class="w"></i> wrong</span>
 		<span><i class="x"></i> could not solve</span>
 		<span><i class="d"></i> solved, not marked</span>
 		<span><i class="f"></i> review</span>
+	</div>
+	{/if}
 	</div>
 {:else if !module}
 	<header class="page-header pagehead">
@@ -333,7 +346,8 @@
 	.eyebrow { margin: 0 0 .3rem; color: var(--accent); font-size: .68rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
 	h1 { margin: 0 0 .35rem; font-size: clamp(1.5rem, 3vw, 2.1rem); letter-spacing: -.04em; }
 	.sub { margin: 0; max-width: 62ch; color: var(--text-secondary); font-size: .88rem; line-height: 1.55; }
-	.totalcard { display: flex; align-items: center; gap: .9rem; padding: .95rem 1.1rem; margin-bottom: 1.1rem; border: 1px solid var(--border-subtle); border-radius: 18px; background: var(--surface-panel); box-shadow: var(--shadow-card); }
+	.sec-flow { display: flex; flex-direction: column; gap: .95rem; }
+	.totalcard { display: flex; align-items: center; gap: .9rem; padding: .95rem 1.1rem; border: 1px solid var(--border-subtle); border-radius: 18px; background: var(--surface-panel); box-shadow: var(--shadow-card); }
 	.totalcard .pct { padding: .3rem .7rem; border-radius: 99px; background: var(--accent); color: var(--accent-contrast, white); font-size: .9rem; font-weight: 800; }
 	.totalcard b { font-size: 1.05rem; }
 	.totalcard small { display: block; color: var(--text-secondary); font-size: .74rem; }

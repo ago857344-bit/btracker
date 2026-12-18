@@ -14,7 +14,7 @@
 			if (errorParam) throw new Error(errorParam);
 			if (!code) throw new Error('Invalid sign-in link: missing authorization code.');
 			await handleAuthCallback(code);
-			await goto('/', { replaceState: true });
+			await goto('/home', { replaceState: true });
 		} catch (err) {
 			console.error('Auth callback error:', err);
 			error = err instanceof Error ? err.message : 'Authentication failed';

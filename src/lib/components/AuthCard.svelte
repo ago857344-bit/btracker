@@ -57,7 +57,7 @@
 			You're signed in{#if $syncStatus === 'synced'} and synced{/if}.
 		</p>
 
-		<a class="primary" href="/">Open dashboard <NavIcon name="arrow-right" size={15} /></a>
+		<a class="primary" href="/home">Open dashboard <NavIcon name="arrow-right" size={15} /></a>
 		<button type="button" class="signout" on:click={() => signOut()}>Sign out</button>
 	{:else if !$authConfigured}
 		<div class="head">

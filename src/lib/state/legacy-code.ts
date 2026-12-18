@@ -35,12 +35,19 @@ export function importLegacyCode(raw: string): TrackerState {
 		}
 	}
 	if (fields[3]) for (const segment of fields[3].split(';')) {
-		const equals = segment.indexOf('='); if (equals >= 0) next.n[segment.slice(0, equals)] = decodeURIComponent(segment.slice(equals + 1));
+		const equals = segment.indexOf('=');
+		if (equals >= 0) {
+			const val = segment.slice(equals + 1);
+			try { next.n[segment.slice(0, equals)] = decodeURIComponent(val); }
+			catch { next.n[segment.slice(0, equals)] = val; }
+		}
 	}
 	if (fields[4]) {
 		try {
 			const meta = JSON.parse(decodeURIComponent(fields[4])) as Partial<TrackerState>;
-			Object.assign(next, meta, { d: next.d, n: next.n, stateVersion: 4, savedAt: new Date(Number.parseInt(fields[1], 36)).toISOString() });
+			const ts = Number.parseInt(fields[1], 36);
+			const savedAt = Number.isFinite(ts) ? new Date(ts).toISOString() : new Date().toISOString();
+			Object.assign(next, meta, { d: next.d, n: next.n, stateVersion: 4, savedAt });
 		} catch (err) {
 			console.warn('Failed to parse legacy metadata field:', err);
 		}

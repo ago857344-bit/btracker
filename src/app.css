@@ -17,7 +17,7 @@
 }
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "SF Pro", system-ui, "Helvetica Neue", Inter, sans-serif;
-  --font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", 'Inter', "Helvetica Neue", sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -64,6 +64,8 @@
   --ease-ios-spring: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-ios-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-ios-press: cubic-bezier(0.2, 0.9, 0.3, 1);
+  /* Apple's sheet/tab motion curve (UIKit spring approximation). */
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
   --shadow-card: 0 4px 6px -1px rgb(44 37 92 / 5%), 0 14px 40px -4px rgb(44 37 92 / 12%);
   --shadow-modal: 0 24px 60px -10px rgb(44 37 92 / 25%), 0 12px 24px rgb(44 37 92 / 15%);
   --shadow-hover: 0 10px 15px -3px rgb(44 37 92 / 6%), 0 24px 50px -8px rgb(44 37 92 / 18%);
@@ -357,7 +359,7 @@
 }
 
 * { box-sizing: border-box; }
-html, body { min-height: 100%; margin: 0; overflow-x: hidden; width: 100%; position: relative; }
+html, body { min-height: 100%; margin: 0; overflow-x: clip; width: 100%; position: relative; }
 body { min-width: 320px; }
 /* Layered so Tailwind's font utilities (marketing pages) can override it. */
 @layer base {
@@ -378,6 +380,9 @@ pre { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
 body[data-deep-work="true"] aside { display: none !important; }
 body[data-deep-work="true"] .app-shell { padding-left: 0 !important; }
+/* The dashboard editor is a focused canvas: keep floating chrome out of the way. */
+body.bento-customizing .mentor-wrapper,
+body.bento-customizing .bottom-nav { display: none !important; }
 body[data-deep-work="true"] .page-head,
 body[data-deep-work="true"] .toolbar,
 body[data-deep-work="true"] .tabs,
@@ -588,46 +593,89 @@ button:active:not(:disabled), .tb:active, .ic:active, .btn:active:not(:disabled)
 	transform: scale(0.985);
 }
 
-:root[data-theme='light'] button:hover:not(:disabled), 
+::selection {
+	background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* iOS-style toggle switch. Opt-in via class="ios-switch" on a checkbox input;
+   the thumb is drawn with a background gradient so it animates like UIKit. */
+input[type='checkbox'].ios-switch {
+	appearance: none;
+	-webkit-appearance: none;
+	flex: none;
+	width: 51px;
+	height: 31px;
+	margin: 0;
+	border: none;
+	border-radius: 999px;
+	background-color: rgba(120, 120, 128, 0.24);
+	background-image: radial-gradient(circle closest-side, #fff 98%, transparent 100%);
+	background-size: 27px 27px;
+	background-repeat: no-repeat;
+	background-position: 2px 50%;
+	box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 0.5px 1px rgba(0, 0, 0, 0.08);
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+	transition: background-color 0.3s var(--ease-ios), background-position 0.3s var(--ease-ios), box-shadow 0.2s ease;
+}
+input[type='checkbox'].ios-switch:checked {
+	background-color: var(--accent);
+	background-position: calc(100% - 2px) 50%;
+}
+input[type='checkbox'].ios-switch:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+input[type='checkbox'].ios-switch:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+@media (prefers-reduced-motion: reduce) {
+	input[type='checkbox'].ios-switch {
+		transition: none;
+	}
+}
+
+:root[data-theme='light'] button:hover:not(:disabled):not(.studio *):not(.wb-root *), 
 :root[data-theme='light'] .tb:hover, 
 :root[data-theme='light'] .ic:hover, 
-:root[data-theme='light'] aside a:hover, 
+:root[data-theme='light'] aside nav a:hover, 
 :root[data-theme='light'] .row:hover, 
 :root[data-theme='light'] .item:hover, 
 :root[data-theme='light'] .chip:hover,
 :root[data-theme='light'] .btn:hover:not(:disabled),
 :root[data-theme='light'] .nav-item:hover,
-:root[data-theme='notion'] button:hover:not(:disabled), 
+:root[data-theme='notion'] button:hover:not(:disabled):not(.studio *):not(.wb-root *), 
 :root[data-theme='notion'] .tb:hover, 
 :root[data-theme='notion'] .ic:hover, 
-:root[data-theme='notion'] aside a:hover, 
+:root[data-theme='notion'] aside nav a:hover, 
 :root[data-theme='notion'] .row:hover, 
 :root[data-theme='notion'] .item:hover, 
 :root[data-theme='notion'] .chip:hover,
 :root[data-theme='notion'] .btn:hover:not(:disabled),
 :root[data-theme='notion'] .nav-item:hover,
-:root[data-theme='duolingo'] button:hover:not(:disabled), 
+:root[data-theme='duolingo'] button:hover:not(:disabled):not(.studio *):not(.wb-root *), 
 :root[data-theme='duolingo'] .tb:hover, 
 :root[data-theme='duolingo'] .ic:hover, 
-:root[data-theme='duolingo'] aside a:hover, 
+:root[data-theme='duolingo'] aside nav a:hover, 
 :root[data-theme='duolingo'] .row:hover, 
 :root[data-theme='duolingo'] .item:hover, 
 :root[data-theme='duolingo'] .chip:hover,
 :root[data-theme='duolingo'] .btn:hover:not(:disabled),
 :root[data-theme='duolingo'] .nav-item:hover,
-:root[data-theme='anki'] button:hover:not(:disabled), 
+:root[data-theme='anki'] button:hover:not(:disabled):not(.studio *):not(.wb-root *), 
 :root[data-theme='anki'] .tb:hover, 
 :root[data-theme='anki'] .ic:hover, 
-:root[data-theme='anki'] aside a:hover, 
+:root[data-theme='anki'] aside nav a:hover, 
 :root[data-theme='anki'] .row:hover, 
 :root[data-theme='anki'] .item:hover, 
 :root[data-theme='anki'] .chip:hover,
 :root[data-theme='anki'] .btn:hover:not(:disabled),
 :root[data-theme='anki'] .nav-item:hover,
-:root[data-theme='master'] button:hover:not(:disabled), 
+:root[data-theme='master'] button:hover:not(:disabled):not(.studio *):not(.wb-root *), 
 :root[data-theme='master'] .tb:hover, 
 :root[data-theme='master'] .ic:hover, 
-:root[data-theme='master'] aside a:hover, 
+:root[data-theme='master'] aside nav a:hover, 
 :root[data-theme='master'] .row:hover, 
 :root[data-theme='master'] .item:hover, 
 :root[data-theme='master'] .chip:hover,
@@ -686,6 +734,7 @@ button:active:not(:disabled), .tb:active, .ic:active, .btn:active:not(:disabled)
 /* Signature Apple VisionOS / macOS Specular Rim Highlight */
 .specular-card::before,
 .bento-card::before,
+.bento-block::before,
 .widget::before,
 .panel::before,
 .r-card::before,
@@ -705,11 +754,11 @@ button:active:not(:disabled), .tb:active, .ic:active, .btn:active:not(:disabled)
 	opacity: 0.95;
 }
 
-:root[data-theme='light'] :is(.specular-card, .bento-card, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before,
-:root[data-theme='notion'] :is(.specular-card, .bento-card, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before,
-:root[data-theme='duolingo'] :is(.specular-card, .bento-card, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before,
-:root[data-theme='anki'] :is(.specular-card, .bento-card, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before,
-:root[data-theme='master'] :is(.specular-card, .bento-card, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before {
+:root[data-theme='light'] :is(.specular-card, .bento-card, .bento-block, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before,
+:root[data-theme='notion'] :is(.specular-card, .bento-card, .bento-block, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before,
+:root[data-theme='duolingo'] :is(.specular-card, .bento-card, .bento-block, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before,
+:root[data-theme='anki'] :is(.specular-card, .bento-card, .bento-block, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before,
+:root[data-theme='master'] :is(.specular-card, .bento-card, .bento-block, .widget, .panel, .r-card, .chapter-card, .hero-timer-card, .sub-pocket-card, .pocket-exam-card)::before {
 	background: var(--vision-specular-rim, linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85) 25%, #ffffff 50%, rgba(255, 255, 255, 0.85) 75%, transparent));
 	opacity: 0.98;
 }
@@ -735,12 +784,17 @@ h1 {
 }
 
 @media (hover: hover) and (pointer: fine) {
-	/* Gentle micro-depth 3D tilt exclusively on desktop dashboard widgets */
+	/* Gentle micro-depth 3D tilt on desktop dashboard widgets & Bento blocks */
 	.widget,
-	.bento-card {
+	.bento-card,
+	.bento-block:not(.is-editing):not(.is-dragging):not(.is-resizing) {
 		transform-style: preserve-3d;
 		perspective: 1000px;
 		transform: perspective(1000px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(var(--card-lift, 0px));
+	}
+	.widget:hover,
+	.bento-card:hover,
+	.bento-block:not(.is-editing):not(.is-dragging):not(.is-resizing):hover {
 		will-change: transform;
 	}
 }
@@ -748,7 +802,7 @@ h1 {
 /* Modals, popups, menus, and drawers MUST remain 100% rock-solid and flat */
 .modal-card,
 .modal-backdrop,
-[role="dialog"],
+[role="dialog"]:not(.block-menu):not(.wb-root),
 .menu,
 .goals-drawer,
 .chat-panel,
@@ -761,21 +815,50 @@ h1 {
 	perspective: none !important;
 }
 
-/* VisionOS Real-Time Cursor Specular Surface Sheen (Pillar 2) */
+/* VisionOS Real-Time Cursor Specular Halo (off by default; enabled via Settings -> Cursor Halo Glow) */
+:root[data-cursor-halo='true'] :is(
+	.stat-card,
+	.single-test-card,
+	.trend-chart-card,
+	.diagnostics-card,
+	.mistake-card,
+	.todo-progress-card,
+	.ch-card,
+	.manual-card,
+	.totalcard,
+	.test-card,
+	.dump-card
+) {
+	position: relative;
+	overflow: hidden;
+}
+
 .widget::after,
+.bento-block::after,
 .bento-card::after,
 .specular-card::after,
+.panel::after,
+.card::after,
 .r-card::after,
 .test-card::after,
-.dump-card::after {
+.dump-card::after,
+.stat-card::after,
+.single-test-card::after,
+.trend-chart-card::after,
+.diagnostics-card::after,
+.mistake-card::after,
+.todo-progress-card::after,
+.ch-card::after,
+.manual-card::after,
+.totalcard::after {
 	content: '';
 	position: absolute;
 	inset: 0;
 	border-radius: inherit;
 	background: radial-gradient(
-		420px circle at var(--mouse-x, -500px) var(--mouse-y, -500px),
+		360px circle at var(--mouse-x, -500px) var(--mouse-y, -500px),
 		color-mix(in srgb, var(--accent) 14%, rgba(255, 255, 255, 0.08)),
-		transparent 60%
+		transparent 62%
 	);
 	opacity: 0;
 	transition: opacity 0.25s ease;
@@ -783,24 +866,48 @@ h1 {
 	z-index: 2;
 }
 
-html.specular-cards .widget:hover::after,
-html.specular-cards .bento-card:hover::after,
-html.specular-cards .specular-card:hover::after,
-html.specular-cards .r-card:hover::after,
-html.specular-cards .test-card:hover::after,
-html.specular-cards .dump-card:hover::after,
-.widget:hover::after,
-.bento-card:hover::after,
-.specular-card:hover::after {
+:root[data-cursor-halo='true'] :is(
+	.widget,
+	.bento-block,
+	.bento-card,
+	.specular-card,
+	.panel,
+	.card,
+	.r-card,
+	.test-card,
+	.dump-card,
+	.stat-card,
+	.single-test-card,
+	.trend-chart-card,
+	.diagnostics-card,
+	.mistake-card,
+	.todo-progress-card,
+	.ch-card,
+	.manual-card,
+	.totalcard
+):hover::after {
 	opacity: 1;
 }
 
 @media (hover: hover) and (pointer: fine) {
-	/* Apple VisionOS spring elevation lift & luminous accent highlight */
+	/* Apple VisionOS spring elevation lift, focus ring & luminous shadow across all widgets */
 	.specular-card:hover,
 	.bento-card:hover,
+	.bento-block:not(.is-editing):not(.is-dragging):not(.is-resizing):hover,
 	.widget:hover,
+	.card:hover,
 	.r-card:hover,
+	.test-card:hover,
+	.dump-card:hover,
+	.stat-card:hover,
+	.single-test-card:hover,
+	.trend-chart-card:hover,
+	.diagnostics-card:hover,
+	.mistake-card:hover,
+	.todo-progress-card:hover,
+	.ch-card:hover,
+	.manual-card:hover,
+	.totalcard:hover,
 	.chapter-card:hover,
 	.kpi:hover,
 	.day-detail:hover,
@@ -816,21 +923,29 @@ html.specular-cards .dump-card:hover::after,
 	.pocket-quote-card:hover {
 		border-color: color-mix(in srgb, var(--accent), var(--border-subtle) 45%);
 		--card-lift: -3px;
-		box-shadow: 0 16px 44px -6px rgba(0, 0, 0, 0.38), var(--vision-bevel-inner, inset 0 1px 0 rgba(255, 255, 255, 0.12));
+		box-shadow:
+			0 16px 44px -6px rgba(0, 0, 0, 0.34),
+			0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent),
+			var(--vision-bevel-inner, inset 0 1px 0 rgba(255, 255, 255, 0.12));
 	}
 
-	/* Large layout sections & accordions stay completely grounded */
+	/* Large layout sections & accordions stay grounded while still catching subtle focus shadow */
 	.panel:hover,
 	.sec:hover,
 	.question-list:hover,
 	.flat-pane:hover,
 	.heatmap-flat-pane:hover {
 		border-color: color-mix(in srgb, var(--accent), var(--border-subtle) 40%);
+		box-shadow:
+			0 14px 36px -10px rgba(0, 0, 0, 0.24),
+			0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent),
+			var(--vision-bevel-inner, inset 0 1px 0 rgba(255, 255, 255, 0.1));
 	}
 
 	/* Tactile iOS press feedback */
 	.specular-card:active,
 	.bento-card:active,
+	.bento-block:not(.is-editing):not(.is-dragging):not(.is-resizing):active,
 	.widget:active,
 	.top-widget-slot:active,
 	.flat-pane:active,
@@ -917,8 +1032,8 @@ html.specular-cards .dump-card:hover::after,
 .page-title {
 	font-family: var(--font-display);
 	font-size: clamp(1.65rem, 2.6vw, 2.2rem);
-	font-weight: 800;
-	letter-spacing: -0.035em;
+	font-weight: 700;
+	letter-spacing: -0.022em;
 	line-height: 1.1;
 	color: var(--text-primary);
 	margin: 0;
@@ -963,7 +1078,7 @@ html.specular-cards .dump-card:hover::after,
 	border: none;
 	text-decoration: none;
 	cursor: pointer;
-	transition: all 0.18s ease;
+	transition: color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
 	display: inline-flex;
 	align-items: center;
 	gap: 0.4rem;
@@ -1056,6 +1171,7 @@ html.specular-cards .dump-card:hover::after,
 :root[data-theme="anki"][data-live-wallpaper="true"], 
 :root[data-theme="notion"][data-live-wallpaper="true"], :root[data-theme="master"][data-live-wallpaper="true"] {
 	/* Frosted glass for light modes: 55% white, 45% transparent */
+	--vision-glass-bg: color-mix(in srgb, #ffffff, transparent 12%) !important;
 	--surface-panel: color-mix(in srgb, #ffffff, transparent 12%);
 	--surface-subtle: color-mix(in srgb, #ffffff, transparent 20%);
 	--border-subtle: color-mix(in srgb, #000000, transparent 88%);
@@ -1268,13 +1384,15 @@ html.specular-cards .dump-card:hover::after,
 /* PREMIUM MICRO-INTERACTIONS (SQUISH PHYSICS)                               */
 /* ========================================================================= */
 
-/* Ensure smooth transform transitions on all interactive elements */
-button, .btn, .swatch, .theme, .cta, .targets, .quick-add, .method, .nav-item, aside a, .row, .item, .chip {
+/* Ensure smooth transform transitions on all interactive elements.
+   Bento Studio owns its own spring press physics, so keep the global
+   squish out of .studio to avoid clobbering WAAPI transforms. */
+button:not(.studio *):not(.wb-root *), .btn, .swatch, .theme, .cta, .targets, .quick-add, .method, .nav-item, aside a, .row, .item, .chip {
 	transition: transform 0.15s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease !important;
 }
 
 /* The satisfying click "squish" */
-button:active:not(:disabled), 
+button:not(.studio *):not(.wb-root *):active:not(:disabled), 
 .btn:active:not(:disabled), 
 .swatch:active, 
 .theme:active, 
@@ -1293,6 +1411,16 @@ aside a:active,
 .r-card:active, 
 .chapter-card:active {
 	transform: scale(0.98) !important;
+}
+
+/* Bento Studio & Workspace Builder press physics: iOS-style 0.96 squish on their own spring curve. */
+.studio button,
+.wb-root button {
+	transition: transform 0.18s var(--ease-ios-press), box-shadow 0.2s ease, background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, opacity 0.16s ease;
+}
+.studio button:active:not(:disabled),
+.wb-root button:active:not(:disabled) {
+	transform: scale(0.96);
 }
 
 
@@ -1339,10 +1467,10 @@ aside a:active,
 }
 
 /* We must specifically restore opacity transitions for elements that rely on them for visibility, or just override transforms */
-:root[data-reduced-motion="true"] .sidebar-collapsed .brand-name,
-:root[data-reduced-motion="true"] .sidebar-collapsed .nav-text,
-:root[data-reduced-motion="true"] .sidebar-collapsed .nav-label,
-:root[data-reduced-motion="true"] .sidebar-collapsed .profile-copy {
+:root[data-reduced-motion="true"] .sidebar-collapsed aside:not(.mobile-open) .brand-name,
+:root[data-reduced-motion="true"] .sidebar-collapsed aside:not(.mobile-open) .nav-text,
+:root[data-reduced-motion="true"] .sidebar-collapsed aside:not(.mobile-open) .nav-label,
+:root[data-reduced-motion="true"] .sidebar-collapsed aside:not(.mobile-open) .profile-copy {
 	opacity: 0 !important;
 }
 
@@ -1392,7 +1520,7 @@ input[type="date"]::-webkit-datetime-edit-year-field {
 .menu,
 [role="menu"],
 .popover,
-[role="dialog"]:not(.modal-backdrop),
+[role="dialog"]:not(.block-menu):not(.modal-backdrop):not(.wb-root),
 .vault-drawer,
 .gm-card,
 .overlay .modal,
@@ -1431,11 +1559,11 @@ input[type="date"]::-webkit-datetime-edit-year-field {
 }
 
 /* Light Mode Acrylic Tokens */
-:root[data-theme='light'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.modal-backdrop), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='notion'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.modal-backdrop), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='duolingo'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.modal-backdrop), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='anki'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.modal-backdrop), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='master'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.modal-backdrop), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
+:root[data-theme='light'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.modal-backdrop):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='notion'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.modal-backdrop):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='duolingo'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.modal-backdrop):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='anki'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.modal-backdrop):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='master'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.modal-backdrop):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
 	background: var(--surface-popup, rgba(255, 255, 255, 0.96)) !important;
 	border: 1px solid color-mix(in srgb, var(--border-subtle) 80%, rgba(0, 0, 0, 0.08)) !important;
 	box-shadow:
@@ -1900,64 +2028,64 @@ input[type="date"]::-webkit-datetime-edit-year-field {
 /* UNIVERSAL POPUP, MENU, SIDEBAR & BOTTOM-NAV IMMUNITY                      */
 /* Popups and floating overlays strictly maintain 96% dense smoked acrylic  */
 /* ========================================================================= */
-:root[data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
+:root[data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
 	background: var(--surface-popup, rgba(18, 16, 32, 0.96)) !important;
 	backdrop-filter: blur(36px) saturate(210%) !important;
 	-webkit-backdrop-filter: blur(36px) saturate(210%) !important;
 	border: 1px solid var(--surface-popup-border, color-mix(in srgb, var(--border-subtle) 70%, rgba(255, 255, 255, 0.16))) !important;
 }
 
-:root[data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
+:root[data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
 	background: var(--surface-popup-solid, #121020) !important;
 	backdrop-filter: none !important;
 	-webkit-backdrop-filter: none !important;
 	border: 1px solid var(--surface-popup-border, color-mix(in srgb, var(--border-subtle) 70%, rgba(255, 255, 255, 0.16))) !important;
 }
 
-:root[data-theme='light'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='notion'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='duolingo'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='anki'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='master'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
+:root[data-theme='light'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='notion'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='duolingo'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='anki'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='master'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
 	background: var(--surface-popup, rgba(255, 255, 255, 0.96)) !important;
 }
 
-:root[data-theme='light'][data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='notion'][data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='duolingo'][data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='anki'][data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
-:root[data-theme='master'][data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
+:root[data-theme='light'][data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='notion'][data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='duolingo'][data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='anki'][data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet),
+:root[data-theme='master'][data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
 	background: var(--surface-popup-solid, #ffffff) !important;
 	backdrop-filter: none !important;
 	-webkit-backdrop-filter: none !important;
 }
 
 /* Modal Inner Element Glass Shielding: Prevent clear-glass from making inner cards/inputs transparent */
-:is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) {
+:is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) {
 	--surface-panel: var(--surface-popup-solid, #121020);
 	--surface-subtle: color-mix(in srgb, var(--text-primary) 8%, var(--surface-popup-solid, #121020));
 }
 
-:root[data-theme='light'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet),
-:root[data-theme='notion'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet),
-:root[data-theme='duolingo'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet),
-:root[data-theme='anki'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet),
-:root[data-theme='master'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) {
+:root[data-theme='light'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet),
+:root[data-theme='notion'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet),
+:root[data-theme='duolingo'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet),
+:root[data-theme='anki'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet),
+:root[data-theme='master'] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) {
 	--surface-panel: #ffffff;
 	--surface-subtle: #f8f8fa;
 	--text-primary: #121020;
 	--text-secondary: #585570;
 }
 
-:root[data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element) {
+:root[data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element) {
 	background: color-mix(in srgb, var(--text-primary) 8%, var(--surface-popup-solid, #121020)) !important;
 }
 
-:root[data-theme='light'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element),
-:root[data-theme='notion'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element),
-:root[data-theme='duolingo'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element),
-:root[data-theme='anki'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element),
-:root[data-theme='master'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"], .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element) {
+:root[data-theme='light'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element),
+:root[data-theme='notion'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element),
+:root[data-theme='duolingo'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element),
+:root[data-theme='anki'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element),
+:root[data-theme='master'][data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .mega, .m-sheet) :is(.card, .panel, .glass-element) {
 	background: #f4f4f7 !important;
 }
 
@@ -2145,4 +2273,222 @@ html.tauri-hud body {
 html.tauri-hud body::before,
 html.tauri-hud body::after {
 	display: none !important;
+}
+
+/* ========================================================================= */
+/* BENTO STUDIO: iOS LIQUID GLASS TOKEN HIERARCHY (--lg-*)                   */
+/* Distinct .lg-* namespace; never reuses .modal-card / .menu / .sheet.      */
+/* JS only writes --lg-strength (0–1); every tier derives here so media      */
+/* queries and [data-eco] / [data-reduced-motion] can override cleanly.      */
+/* ========================================================================= */
+:root {
+	--lg-strength: 0.45;
+	--lg-blur-px: clamp(14px, calc(12px + var(--lg-strength) * 24px), 36px);
+	--lg-blur: blur(var(--lg-blur-px)) saturate(210%) brightness(1.06);
+	--lg-refract-filter: none;
+	--lg-sheen-opacity: 1;
+
+	/* Dark default base — light themes and wallpapers override --lg-base. */
+	--lg-base: var(--surface-popup-solid, #14131c);
+	--lg-tint: transparent;
+
+	/* Tier fill shrinks as strength rises (66% → 24% fill); 0 is the most solid. */
+	--lg-chrome-bg: color-mix(in srgb, var(--lg-base) calc(66% - var(--lg-strength) * 42%), transparent);
+	--lg-rail-bg: color-mix(in srgb, var(--lg-base) calc(42% - var(--lg-strength) * 30%), transparent);
+	--lg-popover-bg: color-mix(in srgb, var(--lg-base) calc(22% - var(--lg-strength) * 16%), transparent);
+	--lg-thumb-bg: color-mix(in srgb, var(--accent) 20%, var(--lg-chrome-bg));
+
+	--lg-bevel: inset 0 1px 0.5px rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.18);
+	--lg-bevel-border: color-mix(in srgb, rgba(255, 255, 255, 0.24) 70%, transparent);
+	--lg-lifted-shadow: 0 32px 72px -12px rgba(0, 0, 0, 0.45),
+		0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+	--lg-lifted-rim: inset 0 1.5px 1px rgba(255, 255, 255, 0.48);
+	--lg-insert-pill: linear-gradient(
+		90deg,
+		transparent,
+		var(--accent) 18%,
+		color-mix(in srgb, var(--accent) 55%, #ffffff) 50%,
+		var(--accent) 82%,
+		transparent
+	);
+
+	/* Concentric bento radii so nested controls sit flush with card corners. */
+	--bento-card-radius: var(--radius-card, 20px);
+	--bento-inner-radius: calc(var(--bento-card-radius) - 8px);
+}
+
+/* Light themes: brighter base, denser fill floors. */
+:root[data-theme='light'],
+:root[data-theme='notion'],
+:root[data-theme='duolingo'],
+:root[data-theme='anki'],
+:root[data-theme='master'] {
+	--lg-base: var(--surface-popup-solid, #ffffff);
+	--lg-chrome-bg: color-mix(in srgb, var(--lg-base) calc(54% - var(--lg-strength) * 38%), transparent);
+	--lg-rail-bg: color-mix(in srgb, var(--lg-base) calc(34% - var(--lg-strength) * 24%), transparent);
+	--lg-popover-bg: color-mix(in srgb, var(--lg-base) calc(16% - var(--lg-strength) * 10%), transparent);
+	--lg-bevel: inset 0 1px 0.5px rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(15, 23, 42, 0.06);
+	--lg-bevel-border: color-mix(in srgb, rgba(15, 23, 42, 0.14) 70%, transparent);
+}
+
+/* Wallpaper modes anchor tint + rim to the wallpaper palette. */
+:root[data-wallpaper='true'] {
+	--lg-base: var(--wallpaper-bottom-color, #0b0914);
+	--lg-tint: var(--wallpaper-bottom-color, #0b0914);
+	--lg-bevel-border: color-mix(in srgb, var(--wallpaper-accent, var(--accent)) 28%, rgba(255, 255, 255, 0.24));
+}
+
+:root[data-live-wallpaper='true'] {
+	--lg-blur: blur(calc(var(--lg-blur-px) + 6px)) saturate(225%) brightness(1.06);
+}
+
+:root[data-wallpaper-luminance='bright'] {
+	--lg-base: #f7f5ef;
+	--lg-chrome-bg: color-mix(in srgb, var(--lg-base) calc(44% - var(--lg-strength) * 30%), transparent);
+	--lg-rail-bg: color-mix(in srgb, var(--lg-base) calc(30% - var(--lg-strength) * 22%), transparent);
+	--lg-popover-bg: color-mix(in srgb, var(--lg-base) calc(14% - var(--lg-strength) * 10%), transparent);
+	--lg-bevel: inset 0 1px 0.5px rgba(255, 255, 255, 0.36), inset 0 -1px 0 rgba(15, 23, 42, 0.1);
+}
+
+/* ---- Base material classes ---- */
+.lg-chrome,
+.lg-rail,
+.lg-popover,
+.lg-sheet,
+.lg-thumb {
+	position: relative;
+	isolation: isolate;
+}
+
+.lg-chrome {
+	background: var(--lg-chrome-bg);
+	backdrop-filter: var(--lg-blur);
+	-webkit-backdrop-filter: var(--lg-blur);
+	border: 1px solid var(--lg-bevel-border);
+	box-shadow: var(--lg-bevel);
+}
+
+.lg-rail {
+	background: var(--lg-rail-bg);
+	backdrop-filter: var(--lg-blur);
+	-webkit-backdrop-filter: var(--lg-blur);
+	border: 1px solid var(--lg-bevel-border);
+	box-shadow: var(--lg-bevel);
+}
+
+/* Legacy acrylic rules must never leak into the rail's inner tiles. */
+.lg-rail :where(.lg-tile) {
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
+	background: color-mix(in srgb, var(--lg-base) 24%, transparent);
+	border: 1px solid var(--lg-bevel-border);
+}
+
+.lg-popover,
+.lg-sheet {
+	background: var(--lg-popover-bg);
+	backdrop-filter: var(--lg-blur);
+	-webkit-backdrop-filter: var(--lg-blur);
+	border: 1px solid var(--lg-bevel-border);
+	box-shadow: var(--lg-bevel), 0 24px 64px -16px rgba(0, 0, 0, 0.4);
+}
+
+.lg-thumb {
+	background: var(--lg-thumb-bg);
+	border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+	box-shadow: var(--lg-lifted-rim);
+	filter: var(--lg-refract-filter);
+	will-change: transform, width;
+	transition: transform 300ms var(--ease-ios), width 300ms var(--ease-ios), left 300ms var(--ease-ios);
+}
+@media (prefers-reduced-motion: reduce) {
+	.lg-thumb {
+		transition-duration: 1ms;
+	}
+}
+:root[data-reduced-motion='true'] .lg-thumb {
+	transition-duration: 1ms;
+}
+:root[data-eco='true'] .lg-thumb {
+	transition-duration: 120ms;
+}
+
+.lg-lifted {
+	box-shadow: var(--lg-lifted-shadow), var(--lg-lifted-rim);
+	filter: var(--lg-refract-filter);
+}
+
+.lg-insert-pill {
+	background: var(--lg-insert-pill);
+	box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 55%, transparent);
+	border-radius: 999px;
+	pointer-events: none;
+}
+
+/* Cursor sheen — only on chrome/popovers/sheets; 3D tilt stays off. */
+.lg-chrome::after,
+.lg-popover::after,
+.lg-sheet::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	pointer-events: none;
+	opacity: var(--lg-sheen-opacity);
+	background: radial-gradient(
+		160px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+		rgba(255, 255, 255, 0.14),
+		transparent 65%
+	);
+	transition: opacity 160ms ease;
+}
+
+/* ---- Fidelity / accessibility overrides ---- */
+:root[data-eco='true'] {
+	--lg-blur: none;
+	--lg-refract-filter: none;
+	--lg-sheen-opacity: 0;
+	--lg-chrome-bg: var(--surface-popup-solid, var(--surface-panel));
+	--lg-rail-bg: var(--surface-popup-solid, var(--surface-panel));
+	--lg-popover-bg: var(--surface-popup-solid, var(--surface-panel));
+	--lg-thumb-bg: color-mix(in srgb, var(--accent) 18%, var(--surface-popup-solid, #ffffff));
+}
+
+:root[data-reduced-motion='true'] {
+	--lg-refract-filter: none;
+	--lg-sheen-opacity: 0;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+	/* Theme blocks (:root[data-theme=…]) outrank a bare :root, so the selector
+	   is repeated with the attribute to keep these fills actually winning. */
+	:root,
+	:root[data-theme] {
+		--lg-blur: none;
+		--lg-refract-filter: none;
+		--lg-sheen-opacity: 0;
+		--lg-chrome-bg: var(--surface-popup-solid, var(--surface-panel));
+		--lg-rail-bg: var(--surface-popup-solid, var(--surface-panel));
+		--lg-popover-bg: var(--surface-popup-solid, var(--surface-panel));
+		--lg-thumb-bg: color-mix(in srgb, var(--accent) 18%, var(--surface-popup-solid, #ffffff));
+	}
+}
+
+@media (hover: none), (max-width: 768px) {
+	:root {
+		--lg-refract-filter: none;
+		--lg-sheen-opacity: 0;
+		--lg-blur-px: 22px;
+	}
+}
+
+/* Strength 0 means "no glass": surfaces go fully solid and lose blur. */
+:root[data-lg-solid='true'] {
+	--lg-blur: none;
+	--lg-refract-filter: none;
+	--lg-sheen-opacity: 0;
+	--lg-chrome-bg: var(--surface-popup-solid, var(--surface-panel));
+	--lg-rail-bg: var(--surface-popup-solid, var(--surface-panel));
+	--lg-popover-bg: var(--surface-popup-solid, var(--surface-panel));
+	--lg-thumb-bg: color-mix(in srgb, var(--accent) 18%, var(--surface-popup-solid, #ffffff));
 }

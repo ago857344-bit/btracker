@@ -38,6 +38,11 @@
 			name: 'Pocket Flow (Mobile First)',
 			badge: 'Mobile Native',
 			desc: 'Glanceable KPI rings, segmented tabs, thumb-reachable action dock, and zero wasted vertical space.'
+		},
+		custom: {
+			name: 'Custom Bento Layout',
+			badge: 'Custom',
+			desc: 'Your personalized Bento Studio canvas with custom cards, spans, sections, and views.'
 		}
 	};
 
@@ -143,7 +148,7 @@
 
 					<!-- Scrollable Content Canvas -->
 					<div class="frame-content">
-						{#if layout === 'default'}
+						{#if layout === 'default' || layout === 'custom'}
 							<DefaultLayoutPreview {deviceMode} />
 						{:else if layout === 'minimalist'}
 							<MinimalistLayout {deviceMode} />

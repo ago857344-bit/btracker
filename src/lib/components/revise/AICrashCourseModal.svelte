@@ -39,7 +39,9 @@
 			loading = false;
 			error = '';
 			rawMarkdown = cached;
-			html = await renderMarkdown(cached);
+			const rendered = await renderMarkdown(cached);
+			if (lastLoadedKey !== key) return;
+			html = rendered;
 			return;
 		}
 		await generateCourse(key);
@@ -58,8 +60,11 @@
 			const constraint = buildAcademicConstraintPrompt($tracker);
 			
 			const md = await getAICrashCourse(chName, sName, elo, constraint);
+			if (lastLoadedKey !== key) return;
+			const rendered = await renderMarkdown(md);
+			if (lastLoadedKey !== key) return;
 			rawMarkdown = md;
-			html = await renderMarkdown(md);
+			html = rendered;
 
 			// Cache back into tracker
 			updateTracker(t => {
@@ -72,9 +77,12 @@
 				t.rev.chapters[key].crashCourseUpdatedAt = Date.now();
 			});
 		} catch (err: any) {
+			if (lastLoadedKey !== key) return;
 			error = err.message || 'Failed to generate crash course.';
 		} finally {
-			loading = false;
+			if (lastLoadedKey === key) {
+				loading = false;
+			}
 		}
 	}
 

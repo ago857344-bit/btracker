@@ -43,6 +43,7 @@
 	const voiceDictation = new VoiceDictation();
 	let voiceSupported = false;
 	let voiceError = '';
+	let sessionGen = 0;
 	let soundEnabled = true;
 
 	// Scorecard state
@@ -103,6 +104,11 @@
 		}
 	});
 
+	$: if (!$feynmanDuckOpen) {
+		sessionGen += 1;
+		loading = false;
+	}
+
 	// Subscribe to initial topic passed via store
 	$: if ($feynmanDuckOpen && $feynmanDuckTopic) {
 		const t = $feynmanDuckTopic;
@@ -115,6 +121,9 @@
 	}
 
 	function resetSession() {
+		sessionGen += 1;
+		loading = false;
+		evaluating = false;
 		conversation = [];
 		scorecard = null;
 		cardSaved = false;
@@ -126,11 +135,13 @@
 	}
 
 	async function startIntro() {
+		const gen = sessionGen;
 		const introText = `Quack! 🦆 I'm your Socratic Feynman Duck! I'm trying to master **${concept}** for JEE Advanced. Teach me like I'm a complete novice. 
 		
 Explain what happens from **first principles**—avoid reciting formulas without explaining what the physics or math actually means. I'm listening!`;
 
 		const html = await renderMarkdown(introText);
+		if (gen !== sessionGen) return;
 		conversation = [
 			{
 				role: 'duck',
@@ -189,6 +200,7 @@ Explain what happens from **first principles**—avoid reciting formulas without
 			isRecording = false;
 		}
 
+		const gen = sessionGen;
 		const userMsg = draft.trim();
 		draft = '';
 		loading = true;
@@ -216,6 +228,10 @@ Explain what happens from **first principles**—avoid reciting formulas without
 
 		try {
 			const response = await askFeynmanDuck(history, subjectName(subject), chapter, concept, academicConstraintPrompt);
+			if (gen !== sessionGen) return;
+			const html = await renderMarkdown(response.text);
+			if (gen !== sessionGen) return;
+
 			currentMood = response.mood;
 
 			if (currentMood === 'enlightened') {
@@ -225,8 +241,6 @@ Explain what happens from **first principles**—avoid reciting formulas without
 			} else {
 				playQuack('curious');
 			}
-
-			const html = await renderMarkdown(response.text);
 
 			conversation = [
 				...conversation,
@@ -239,12 +253,17 @@ Explain what happens from **first principles**—avoid reciting formulas without
 				}
 			];
 		} catch (err: any) {
+			if (gen !== sessionGen) return;
+			conversation = conversation.filter((t) => t !== userTurn);
+			if (!draft) draft = userMsg;
 			error = err.message || 'Failed to get Duck response.';
 			currentMood = 'curious';
 		} finally {
-			loading = false;
-			await tick();
-			scrollToBottom();
+			if (gen === sessionGen) {
+				loading = false;
+				await tick();
+				scrollToBottom();
+			}
 		}
 	}
 
@@ -254,6 +273,7 @@ Explain what happens from **first principles**—avoid reciting formulas without
 			return;
 		}
 
+		const gen = sessionGen;
 		evaluating = true;
 		error = '';
 		currentMood = 'thinking';
@@ -266,14 +286,18 @@ Explain what happens from **first principles**—avoid reciting formulas without
 				concept,
 				academicConstraintPrompt
 			);
+			if (gen !== sessionGen) return;
 			scorecard = res;
 			currentMood = res.score >= 4.0 ? 'mastered' : 'enlightened';
 			playFanfare();
 		} catch (err: any) {
+			if (gen !== sessionGen) return;
 			error = err.message || 'Failed to generate scorecard.';
 			currentMood = 'curious';
 		} finally {
-			evaluating = false;
+			if (gen === sessionGen) {
+				evaluating = false;
+			}
 		}
 	}
 

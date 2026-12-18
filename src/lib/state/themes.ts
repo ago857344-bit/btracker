@@ -71,6 +71,14 @@ export const resolveEcoMode = (pref: boolean | undefined): boolean => {
 };
 
 /**
+ * Resolves whether the site-wide cursor halo glow is enabled.
+ * Default: false (off as standard). User preference in Settings turns it on.
+ */
+export const resolveCursorHalo = (pref: boolean | undefined): boolean => {
+	return pref === true;
+};
+
+/**
  * Checks if a wallpaper string represents a video file or video stream.
  */
 export const isVideoWallpaper = (url: string | null | undefined): boolean => {

@@ -1,5 +1,6 @@
 import { derived, get, writable } from 'svelte/store';
 import { createInitialTrackerState, getWidgetsForStudyFlow, getDefaultNavForMode } from '$lib/state/defaults';
+import { createDashboardDoc, isDashboardCustomized } from '$lib/dashboard/doc';
 import {
 	saveTrackerState,
 	loadTrackerState,
@@ -67,6 +68,8 @@ export function updateTracker(mutator: (draft: TrackerState) => void) {
 			lectureNotes: current.lectureNotes ? { ...current.lectureNotes } : undefined,
 			chapterGrids: current.chapterGrids ? { ...current.chapterGrids } : {},
 			d: current.d ? { ...current.d } : {},
+			n: current.n ? { ...current.n } : {},
+			r: current.r ? { ...current.r } : {},
 			stat: current.stat ? { ...current.stat } : {},
 			ui: current.ui ? { ...current.ui } : ({} as any),
 			meta: current.meta ? { ...current.meta } : ({} as any),
@@ -120,7 +123,7 @@ export async function flushSave(): Promise<void> {
 	}
 	try {
 		await saveTrackerState(snapshot);
-		saveStatus.set('saved');
+		if (!pendingSave) saveStatus.set('saved');
 		signalLocalWrite(snapshot.meta?.updatedAt ?? Date.now());
 		const notice = consumeStorageNotice();
 		if (notice) triggerToast(notice);
@@ -369,13 +372,13 @@ const sumSolved = (bucket: Partial<Record<string, number>> | undefined) =>
 	Object.values(bucket ?? {}).reduce<number>((total, value) => total + (Number(value) || 0), 0);
 
 /** Solved-question counts keyed by subject for the current day. */
-export const todayStat = derived(tracker, ($tracker) => $tracker.stat[todayKey()] ?? {});
+export const todayStat = derived(tracker, ($tracker) => $tracker?.stat?.[todayKey()] ?? {});
 export const todaySolved = derived(todayStat, sumSolved);
-export const todayFocusMinutes = derived(tracker, ($tracker) => focusMinutesOn($tracker.log, todayKey()));
+export const todayFocusMinutes = derived(tracker, ($tracker) => focusMinutesOn($tracker?.log || [], todayKey()));
 
 /** Today's progress against the daily goal target. */
 export const dailyProgress = derived([tracker, todaySolved, todayFocusMinutes], ([$tracker, solved, minutes]) => {
-	const goal = $tracker.goals.day;
+	const goal = $tracker?.goals?.day ?? { q: 30, h: 6 };
 	return {
 		solved, minutes,
 		questionGoal: goal.q, hourGoal: goal.h,
@@ -387,15 +390,15 @@ export const dailyProgress = derived([tracker, todaySolved, todayFocusMinutes], 
 /** Per-day solved totals for the trailing seven days, oldest first. */
 export const weeklyStanding = derived(tracker, ($tracker) => {
 	const days = lastNDays(7);
-	const solved = days.map((key) => sumSolved($tracker.stat[key]));
-	const minutes = days.map((key) => focusMinutesOn($tracker.log, key));
+	const solved = days.map((key) => sumSolved($tracker?.stat?.[key]));
+	const minutes = days.map((key) => focusMinutesOn($tracker?.log || [], key));
 	const totalSolved = solved.reduce((a, b) => a + b, 0);
-	const goal = $tracker.goals.week;
+	const goal = $tracker?.goals?.week ?? { q: 200, h: 40 };
 	// Week-to-date uses the Monday-based week so the target reads correctly mid-week.
 	const weekStart = startOfWeek();
 	let weekToDate = 0;
 	for (let d = new Date(weekStart); d <= new Date(); d.setDate(d.getDate() + 1)) {
-		weekToDate += sumSolved($tracker.stat[dayKeyOf(d)]);
+		weekToDate += sumSolved($tracker?.stat?.[dayKeyOf(d)]);
 	}
 	return {
 		days, solved, minutes, totalSolved, weekToDate,
@@ -408,7 +411,7 @@ export const weeklyStanding = derived(tracker, ($tracker) => {
 /** Homework that is due today or overdue, soonest first. */
 export const dueHomework = derived(tracker, ($tracker) => {
 	const today = todayKey();
-	return $tracker.h
+	return ($tracker?.h || [])
 		.filter((item) => !item.done && item.due && item.due <= today)
 		.sort((a, b) => (a.due! < b.due! ? -1 : a.due! > b.due! ? 1 : 0));
 });
@@ -484,18 +487,21 @@ export function splitSessionAtMidnight(session: StudySession): StudySession[] {
 
 /** Append a completed focus session to the study log. */
 export function logStudySession(session: StudySession) {
-	const parts = splitSessionAtMidnight(session);
+	const safeMins = Number.isFinite(session[1]) ? Math.max(0, Math.round(session[1])) : 0;
+	const normalized: StudySession = [session[0], safeMins, ...session.slice(2)] as StudySession;
+	const parts = splitSessionAtMidnight(normalized);
 	updateTracker((state) => {
+		if (!state.log) state.log = [];
 		for (const part of parts) state.log.push(part);
 		if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } };
-		state.gamification.xp += session[1] * 10;
+		state.gamification.xp = (Number.isFinite(state.gamification.xp) ? state.gamification.xp : 0) + safeMins * 10;
 		// Level calculation will be derived dynamically, or we can update it here.
 	});
-	const sub = session[7];
-	const ch = session[8];
+	const sub = normalized[7];
+	const ch = normalized[8];
 	const validSubs = new Set(['P', 'C', 'M']);
-	if (sub && validSubs.has(sub) && ch && ch.trim()) {
-		applySessionBoost(sub, ch.trim(), session[1]);
+	if (sub && validSubs.has(sub) && ch && ch.trim() && safeMins > 0) {
+		applySessionBoost(sub, ch.trim(), safeMins);
 	}
 }
 
@@ -511,11 +517,12 @@ export function triggerAscend(): boolean {
 
 /** Convenience wrapper that builds a StudySession tuple from timer results. */
 export function recordFocus(opts: { startedEpochMinutes: number; durationMinutes: number; activity: string; deadlineId: string | null; speedrun?: number; target?: number; completed?: number; subject?: string | null; chapter?: string | null }) {
-	const dur = Math.max(1, Math.round(opts.durationMinutes));
-	logStudySession([opts.startedEpochMinutes, dur, opts.activity, opts.deadlineId, opts.speedrun, opts.target, opts.completed, opts.subject ?? undefined, opts.chapter ?? undefined]);
+	const dur = Number.isFinite(opts.durationMinutes) ? Math.max(1, Math.round(opts.durationMinutes)) : 1;
+	const startMin = Number.isFinite(opts.startedEpochMinutes) ? opts.startedEpochMinutes : Math.floor(Date.now() / 60000) - dur;
+	logStudySession([startMin, dur, opts.activity, opts.deadlineId, opts.speedrun, opts.target, opts.completed, opts.subject ?? undefined, opts.chapter ?? undefined]);
 }
 
-export const sessionsToday = derived(tracker, ($tracker) => $tracker.log.filter((session) => sessionDayKey(session) === todayKey()));
+export const sessionsToday = derived(tracker, ($tracker) => ($tracker?.log || []).filter((session) => sessionDayKey(session) === todayKey()));
 
 /* ------------------------------------------------------------------ *
  * Midnight rollover
@@ -530,7 +537,6 @@ function focusSessionBlocksRollover(): boolean {
 }
 
 function applyDayRollover(today: string) {
-	const yesterday = addDaysKey(today, -1);
 	let carried = 0;
 	const previousDue = new Map<string, string>();
 
@@ -543,7 +549,9 @@ function applyDayRollover(today: string) {
 		}
 		const now = Date.now();
 		for (const task of s.h) {
-			if (task.due !== yesterday) continue;
+			// Carry every overdue task, not just yesterday's: a multi-day gap would
+			// otherwise strand work from the days the app was closed.
+			if (!task.due || task.due >= today) continue;
 			if (task.done || task.locked || task.isClass || task.kind === 'class') continue;
 			if (task.title && task.title.toLowerCase().startsWith('[class]')) continue;
 			previousDue.set(task.id, task.due);
@@ -634,6 +642,10 @@ export type { RecoverySnapshotMeta };
  * ------------------------------------------------------------------ */
 
 const uid = () => Math.random().toString(36).slice(2, 10);
+const makeId = (prefix = 'id') =>
+	typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+		? crypto.randomUUID()
+		: `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 /** Transient UI signals (not persisted). */
 export type ToastPayload = string | {
@@ -1032,7 +1044,7 @@ export function removeSubtask(id: string, index: number) {
 
 export interface TodoDraft { title: string; sub?: string; ch?: number; source?: 'manual' | 'btest' | 'brain-dump' }
 
-export const openTodos = derived(tracker, ($t) => $t.todos.filter((item) => !item.done));
+export const openTodos = derived(tracker, ($t) => ($t?.todos || []).filter((item) => !item.done));
 
 export function addTodo(draft: TodoDraft) {
 	const title = draft.title.trim();
@@ -1169,6 +1181,25 @@ export function toggleTodoSubtask(todoId: string, subtaskId: string) {
 				todo.done = false;
 			}
 			todo.updated = Date.now();
+
+			const linkedTask = s.h.find((t) => t.todoId === todoId) ?? s.hd.find((t) => t.todoId === todoId);
+			if (linkedTask) {
+				linkedTask.subs = todo.subtasks.map((st) => ({ id: st.id, title: st.title, done: Boolean(st.done) }));
+				linkedTask.updated = Date.now();
+				if (linkedTask.done !== todo.done) {
+					linkedTask.done = todo.done;
+					linkedTask.fin = todo.done ? Date.now() : undefined;
+					if (todo.done) {
+						s.h = s.h.filter((i) => i.id !== linkedTask.id);
+						s.hd = s.hd.filter((i) => i.id !== linkedTask.id);
+						s.hd.push(linkedTask);
+					} else {
+						s.hd = s.hd.filter((i) => i.id !== linkedTask.id);
+						s.h = s.h.filter((i) => i.id !== linkedTask.id);
+						s.h.push(linkedTask);
+					}
+				}
+			}
 		}
 	});
 	return parentCompleted;
@@ -1269,12 +1300,23 @@ export function clearDoneTodos() {
 	updateTracker((s) => {
 		s.deletedTodos ??= {};
 		const now = Date.now();
-		for (const t of s.todos) {
+		const clearedIds = new Set<string>();
+		for (const t of s.todos || []) {
 			if (t.done) {
 				s.deletedTodos[t.id] = now;
+				markDeleted(s, t.id);
+				clearedIds.add(t.id);
 			}
 		}
-		s.todos = s.todos.filter((t) => !t.done);
+		if (clearedIds.size > 0) {
+			for (const task of [...(s.h || []), ...(s.hd || [])]) {
+				if (task.todoId && clearedIds.has(task.todoId)) {
+					delete task.todoId;
+					task.updated = now;
+				}
+			}
+		}
+		s.todos = (s.todos || []).filter((t) => !t.done);
 	});
 }
 
@@ -1318,7 +1360,9 @@ export function removeChecklistColumn(sub: string, colIdx: number) {
 	updateTracker((s) => {
 		const grid = checklistGrid(s, sub);
 		grid.cols.splice(colIdx, 1);
-		for (const row of Object.values(grid.data)) row.splice(colIdx, 1);
+		for (const row of Object.values(grid.data || {})) {
+			if (Array.isArray(row)) row.splice(colIdx, 1);
+		}
 	});
 }
 
@@ -1456,8 +1500,10 @@ export function deleteUniversalSession(id: string) {
 export const deleteSession = deleteUniversalSession;
 
 export function logManualMinutes(minutes: number, subject: string | null, chapter?: string | null) {
-	const start = Math.floor(Date.now() / 60000) - minutes;
-	logStudySession([start, minutes, 'Manual', null, undefined, undefined, undefined, subject ?? undefined, chapter ?? undefined]);
+	if (!Number.isFinite(minutes) || minutes <= 0) return;
+	const dur = Math.max(1, Math.round(minutes));
+	const start = Math.floor(Date.now() / 60000) - dur;
+	logStudySession([start, dur, 'Manual', null, undefined, undefined, undefined, subject ?? undefined, chapter ?? undefined]);
 }
 
 /* Spaced revision ----------------------------------------------------- */
@@ -1465,6 +1511,7 @@ export function logManualMinutes(minutes: number, subject: string | null, chapte
 export function addRevisionPlan(input: { sub: string; ch: string; method: 'steady' | 'fast' | 'smart' }) {
 	updateTracker((s) => {
 		const key = `${input.sub}:${input.ch}`;
+		if (s.deletedIds) delete s.deletedIds[key];
 		s.rev.items[key] = {
 			weight: 1, last: null, method: input.method, step: 1, sub: input.sub, ch: input.ch,
 			ef: 2.5, remindDate: todayKey(), remindDone: false, userAdded: true
@@ -1516,7 +1563,12 @@ export function completeRevision(key: string, rating?: number) {
 	});
 }
 
-export function deleteRevision(key: string) { updateTracker((s) => { delete s.rev.items[key]; }); }
+export function deleteRevision(key: string) {
+	updateTracker((s) => {
+		markDeleted(s, key);
+		delete s.rev.items[key];
+	});
+}
 
 /** Postpone a due revision by one day without advancing its spacing step. */
 export function snoozeRevision(key: string) {
@@ -1526,13 +1578,13 @@ export function snoozeRevision(key: string) {
 	});
 }
 
-export const revisedToday = derived(tracker, ($t) => Object.values($t.rev.items).filter((item) => item.last && dayKeyOf(new Date(item.last)) === todayKey()).length);
+export const revisedToday = derived(tracker, ($t) => Object.values($t?.rev?.items || {}).filter((item) => item.last && dayKeyOf(new Date(item.last)) === todayKey()).length);
 
 /* Feed selectors ------------------------------------------------------ */
 
 export const upNextTasks = derived(tracker, ($t) => {
 	const today = todayKey();
-	return $t.h
+	return ($t?.h || [])
 		.filter(
 			(item) =>
 				!item.done &&
@@ -1564,16 +1616,18 @@ function resolveActivityTitle(sub: string | null | undefined, ch: string | undef
 }
 
 export const recentActivity = derived(tracker, ($t): ActivityEntry[] => {
-	const fromSessions: ActivityEntry[] = $t.sess.map((entry) => ({
+	const fromSessions: ActivityEntry[] = ($t?.sess || []).map((entry) => ({
 		id: entry.id, kind: 'questions', title: resolveActivityTitle(entry.sub, entry.ch), sub: entry.sub,
 		meta: `${entry.att} QS`, right: `${entry.att ? Math.round((entry.cor / entry.att) * 100) : 0}%`,
 		at: entry.at, color: subjectColor(entry.sub)
 	}));
-	const fromLog: ActivityEntry[] = $t.log.map((session, index) => ({
-		id: `log-${index}`, kind: 'focus', title: session[7] ? `${subjectName(session[7])} Focus` : 'Focus Session', sub: session[7] ?? null,
-		meta: `${session[1]}M`, right: `${session[1]}M`, badge: session[2] === 'Manual' ? 'MANUAL' : undefined,
-		at: session[0] * 60000, color: session[7] ? subjectColor(session[7]) : '#6d5dfc'
-	}));
+	const fromLog: ActivityEntry[] = ($t?.log || [])
+		.filter((session) => Array.isArray(session) && Number.isFinite(session[0]))
+		.map((session, index) => ({
+			id: `log-${index}`, kind: 'focus', title: session[7] ? `${subjectName(session[7])} Focus` : 'Focus Session', sub: session[7] ?? null,
+			meta: `${Number(session[1]) || 0}M`, right: `${Number(session[1]) || 0}M`, badge: session[2] === 'Manual' ? 'MANUAL' : undefined,
+			at: session[0] * 60000, color: session[7] ? subjectColor(session[7]) : '#6d5dfc'
+		}));
 	return [...fromSessions, ...fromLog].sort((a, b) => b.at - a.at).slice(0, 60);
 });
 
@@ -1613,7 +1667,7 @@ export const subjectSolvedTotals = derived(tracker, ($t) => {
 	return out;
 });
 
-export const weeklyFocusMinutes = derived(tracker, ($t) => lastNDays(7).reduce((sum, key) => sum + focusMinutesOn($t.log, key), 0));
+export const weeklyFocusMinutes = derived(tracker, ($t) => lastNDays(7).reduce((sum, key) => sum + focusMinutesOn($t?.log || [], key), 0));
 
 export { isStreakDayMet, calculateStreakDays };
 
@@ -1651,12 +1705,11 @@ export function useStreakFreeze(targetDateKey?: string) {
 		const target = targetDateKey || addDaysKey(todayKey(), -1);
 		if (state.streakFreezes.usedDates.includes(target)) return;
 
-		const need = (state.meta?.streakGoalH || 1) * 60;
-		if (focusMinutesOn(state.log, target) >= need) return;
+		if (isStreakDayMet(state, target)) return;
 
-		// Day before target MUST have been studied (single day skip rule)
+		// Day before target MUST have met the daily goal (single day skip rule)
 		const dayBefore = addDaysKey(target, -1);
-		if (focusMinutesOn(state.log, dayBefore) < need) return;
+		if (!isStreakDayMet(state, dayBefore)) return;
 
 		if (state.streakFreezes.available <= 0) return;
 		state.streakFreezes.usedDates.push(target);
@@ -1681,10 +1734,13 @@ export function earnStreakFreeze(): boolean {
 export const peakProductivity = derived(tracker, ($t) => {
 	const buckets: Record<string, number> = { Morning: 0, Afternoon: 0, Evening: 0, Night: 0 };
 	let total = 0;
-	for (const session of $t.log) {
+	for (const session of $t?.log || []) {
+		if (!session || !Number.isFinite(session[0])) continue;
+		const mins = Number(session[1]) || 0;
+		if (mins <= 0) continue;
 		const part = dayPartOf(new Date(session[0] * 60000).getHours());
-		buckets[part] += session[1];
-		total += session[1];
+		buckets[part] += mins;
+		total += mins;
 	}
 	const [label, minutes] = Object.entries(buckets).sort((a, b) => b[1] - a[1])[0];
 	return { label, minutes, pct: total ? Math.round((minutes / total) * 100) : 0, has: total > 0 };
@@ -1692,8 +1748,16 @@ export const peakProductivity = derived(tracker, ($t) => {
 
 export const subjectHealth = derived(tracker, ($t) => SUBJECTS.map((meta) => {
 	let last: number | null = null;
-	for (const session of $t.log) if (session[7] === meta.code) last = Math.max(last ?? 0, session[0] * 60000);
-	for (const entry of $t.sess) if (entry.sub === meta.code) last = Math.max(last ?? 0, entry.at);
+	for (const session of $t?.log || []) {
+		if (session && Number.isFinite(session[0]) && session[7] === meta.code) {
+			last = Math.max(last ?? 0, session[0] * 60000);
+		}
+	}
+	for (const entry of $t?.sess || []) {
+		if (entry?.sub === meta.code && Number.isFinite(entry.at)) {
+			last = Math.max(last ?? 0, entry.at);
+		}
+	}
 	let badge = 'NEVER';
 	if (last) {
 		const hours = (Date.now() - last) / 3600000;
@@ -1710,7 +1774,11 @@ export interface ActivityWindow { cells: ActivityCell[]; total: number; caption:
 
 const minutesByDay = (log: StudySession[]) => {
 	const out: Record<string, number> = {};
-	for (const session of log) { const key = sessionDayKey(session); out[key] = (out[key] ?? 0) + session[1]; }
+	for (const session of log) {
+		const key = sessionDayKey(session);
+		if (!key) continue;
+		out[key] = (out[key] ?? 0) + (Number(session[1]) || 0);
+	}
 	return out;
 };
 
@@ -1723,7 +1791,7 @@ export function activityWindow(state: TrackerState, gran: MapGranularity, offset
 			let minutes = 0;
 			for (const session of log) {
 				if (sessionDayKey(session) !== base) continue;
-				if (new Date(session[0] * 60000).getHours() === hour) minutes += session[1];
+				if (new Date(session[0] * 60000).getHours() === hour) minutes += Number(session[1]) || 0;
 			}
 			return { key: `${base}-${hour}`, label: `${hour}`, minutes, today: base === today };
 		});
@@ -1780,9 +1848,9 @@ export function analysisSummary(state: TrackerState, gran: MapGranularity, offse
 	const perSubject: Record<string, number> = {};
 	for (const session of sessions) {
 		const code = session[7] ?? 'X';
-		perSubject[code] = (perSubject[code] ?? 0) + session[1];
+		perSubject[code] = (perSubject[code] ?? 0) + (Number(session[1]) || 0);
 	}
-	const total = sessions.reduce((sum, session) => sum + session[1], 0);
+	const total = sessions.reduce((sum, session) => sum + (Number(session[1]) || 0), 0);
 	const bySubject = SUBJECTS.map((meta) => ({
 		code: meta.code, name: meta.name, color: meta.color,
 		minutes: perSubject[meta.code] ?? 0, pct: total ? Math.round(((perSubject[meta.code] ?? 0) / total) * 100) : 0
@@ -1792,9 +1860,10 @@ export function analysisSummary(state: TrackerState, gran: MapGranularity, offse
 		if (gran === 'weekly' || gran === 'daily') {
 			for (const session of state.log) {
 				if (sessionDayKey(session) !== cell.key) continue;
+				const mins = Number(session[1]) || 0;
 				const code = session[7] ?? 'X';
 				const found = parts.find((part) => part.code === code);
-				if (found) found.minutes += session[1]; else parts.push({ code, minutes: session[1] });
+				if (found) found.minutes += mins; else parts.push({ code, minutes: mins });
 			}
 		}
 		return { label: cell.label, minutes: cell.minutes, parts };
@@ -1805,9 +1874,11 @@ export function analysisSummary(state: TrackerState, gran: MapGranularity, offse
 /** Hour-of-day minutes for the 24h distribution strip. */
 export function hourDistribution(state: TrackerState, key: string): number[] {
 	const out = Array.from({ length: 24 }, () => 0);
+	if (!key) return out;
 	for (const session of state.log) {
 		if (sessionDayKey(session) !== key) continue;
-		out[new Date(session[0] * 60000).getHours()] += session[1];
+		const hour = new Date(session[0] * 60000).getHours();
+		if (hour >= 0 && hour < 24) out[hour] += Number(session[1]) || 0;
 	}
 	return out;
 }
@@ -1853,15 +1924,23 @@ export const momentum = derived([tracker, streakDays], ([$t, streak]): MomentumS
 });
 
 export const intelligence = derived(tracker, ($t) => {
-	const byDay = minutesByDay($t.log);
+	const log = $t?.log || [];
+	const sess = $t?.sess || [];
+	const byDay = minutesByDay(log);
 	const days = Object.keys(byDay);
-	const lifetime = $t.log.reduce((sum, session) => sum + session[1], 0);
+	const lifetime = log.reduce((sum, session) => sum + (Number.isFinite(session?.[1]) ? Math.max(0, Number(session[1])) : 0), 0);
 	const now = new Date();
 	const monthDays = days.filter((key) => key.startsWith(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)).length;
 	const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
 	let bestKey = ''; let bestMinutes = 0;
 	for (const [key, minutes] of Object.entries(byDay)) if (minutes > bestMinutes) { bestMinutes = minutes; bestKey = key; }
-	const span = days.length ? Math.max(1, Math.round((Date.now() / 60000 - Math.min(...$t.log.map((s) => s[0]))) / 1440)) : 0;
+	let minStartMin = Infinity;
+	for (const s of log) {
+		if (s && Number.isFinite(s[0]) && s[0] < minStartMin) minStartMin = s[0];
+	}
+	const span = days.length && Number.isFinite(minStartMin)
+		? Math.max(1, Math.round((Date.now() / 60000 - minStartMin) / 1440))
+		: 0;
 	let maxStreak = 0;
 	if (days.length) {
 		const sorted = [...days].sort();
@@ -1880,12 +1959,12 @@ export const intelligence = derived(tracker, ($t) => {
 			maxStreak = Math.max(maxStreak, run);
 		}
 	}
-	const chapters = new Set($t.sess.map((entry) => `${entry.sub}:${entry.ch}`));
+	const chapters = new Set(sess.map((entry) => `${entry.sub}:${entry.ch}`));
 	const hours = lifetime / 60;
 	const rank = hours >= 150 ? 'ELITE' : hours >= 50 ? 'ADVANCED' : hours >= 10 ? 'INTERMEDIATE' : 'NOVICE';
 	return {
 		monthDays, daysInMonth, avgDaily: span ? Math.round(lifetime / span) : lifetime, bestKey, bestMinutes,
-		lifetimeHours: Math.round(hours * 10) / 10, sessions: $t.log.length, chaptersHit: chapters.size, maxStreak, rank
+		lifetimeHours: Math.round(hours * 10) / 10, sessions: log.length, chaptersHit: chapters.size, maxStreak, rank
 	};
 });
 
@@ -2160,6 +2239,7 @@ export function batchLogQuestions(
 
 export function setQuestionNote(loc: QuestionLoc, i: number, text: string) {
 	updateTracker((s) => {
+		s.n ??= {};
 		const qk = questionKey(loc.sc, loc.ch, loc.ex, i);
 		if (text.trim()) s.n[qk] = text; else delete s.n[qk];
 	});
@@ -2167,6 +2247,7 @@ export function setQuestionNote(loc: QuestionLoc, i: number, text: string) {
 
 export function setQuestionReasons(loc: QuestionLoc, i: number, tags: string[]) {
 	updateTracker((s) => {
+		s.r ??= {};
 		const qk = questionKey(loc.sc, loc.ch, loc.ex, i);
 		const rec = s.r[qk] ?? (s.r[qk] = { d: todayKey(), t: [] });
 		rec.t = tags;
@@ -2174,8 +2255,12 @@ export function setQuestionReasons(loc: QuestionLoc, i: number, tags: string[]) 
 }
 
 export function addWrongTag(name: string): string {
-	const id = `u${Date.now().toString(36)}`;
-	updateTracker((s) => { s.x.tags.push({ id, n: name }); });
+	const id = `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+	updateTracker((s) => {
+		if (!s.x) s.x = { exs: {}, cnt: {}, tags: [] } as any;
+		s.x.tags ??= [];
+		s.x.tags.push({ id, n: name });
+	});
 	return id;
 }
 
@@ -2194,69 +2279,78 @@ export function bulkExercise(loc: QuestionLoc, action: 'done' | 'correct' | 'cle
 
 
 export function logBulkQuestions(sc: string, ch: number, count: number, name = 'AI Logged') {
+	const safeCount = Math.min(2000, Math.max(0, Math.round(Number(count) || 0)));
+	if (safeCount <= 0) return;
+
 	updateTracker((state) => {
 		const ckey = `${sc}${ch}`;
 		if (!state.x) state.x = { exs: {}, cnt: {} } as any;
 		if (!state.x.exs[ckey]) state.x.exs[ckey] = [];
-		const code = `AI${Date.now().toString(36).slice(-4)}`;
+		const code = `AI${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 4)}`;
 		state.x.exs[ckey].push({ code, name });
-		state.x.cnt[cellKey(sc, ch, code)] = Math.max(1, Math.round(count));
+		state.x.cnt[cellKey(sc, ch, code)] = safeCount;
 		
 		const k = cellKey(sc, ch, code);
-		state.d[k] = Array(count).fill(0);
-		for(let i=0; i<count; i++) {
+		state.d[k] = Array(safeCount).fill(0);
+		for (let i = 0; i < safeCount; i++) {
 			state.d[k][i] = setResult(setDone(0, true), 1);
 		}
 		
-		const delta = count;
+		const delta = safeCount;
 		const day = todayKey();
 		const bucket = state.stat[day] ?? (state.stat[day] = {});
 		bucket[sc] = Math.max(0, (Number(bucket[sc]) || 0) + delta);
 
 		if (!state.sess) state.sess = [];
 		state.sess.push({
-			id: crypto.randomUUID(),
+			id: makeId('sess'),
 			day,
 			sub: sc,
 			ch: String(ch),
-			att: count,
-			cor: count,
+			att: safeCount,
+			cor: safeCount,
 			at: Date.now()
 		});
 		
-		if (state.gamification) {
-			state.gamification.xp += 10 * delta;
-			for (let i = 0; i < delta; i++) {
-				applyEloResult(state.gamification, sc, 90, 100, 0.01); 
-			}
+		if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } };
+		state.gamification.xp += 10 * delta;
+		for (let i = 0; i < delta; i++) {
+			applyEloResult(state.gamification, sc, 90, 100, 0.01); 
 		}
 	});
 }
 
 export function logMockTestScore(score: number, total: number, subjectScores: Record<string, {c: number, w: number, s: number}>) {
 	updateTracker((t) => {
-		if(!t.mocks) t.mocks = [];
+		if (!t.mocks) t.mocks = [];
+		const safeScore = Number(score) || 0;
+		const safeTotal = Math.max(1, Number(total) || 300);
 		const test = {
-			id: crypto.randomUUID(),
+			id: makeId('test'),
 			date: Date.now(),
+			updated: Date.now(),
 			name: 'AI Logged Mock Test',
-			score,
-			totalMarks: total,
+			score: safeScore,
+			totalMarks: safeTotal,
 			correct: 0, incorrect: 0, unattempted: 0,
 			subjects: {} as any
 		};
-		for(const code of Object.keys(subjectScores)) {
+		for (const code of Object.keys(subjectScores || {})) {
 			const sInfo = subjectScores[code];
-			test.subjects[code] = { score: sInfo.s, correct: sInfo.c, incorrect: sInfo.w };
+			if (!sInfo) continue;
+			test.subjects[code] = {
+				score: Number(sInfo.s) || 0,
+				correct: Math.max(0, Number(sInfo.c) || 0),
+				incorrect: Math.max(0, Number(sInfo.w) || 0)
+			};
 		}
 		t.mocks.push(test);
 		
-		const accuracy = total > 0 ? (score / total) * 100 : 0;
+		if (!t.gamification) t.gamification = { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } };
+		const accuracy = safeTotal > 0 ? Math.max(0, Math.min(100, (safeScore / safeTotal) * 100)) : 0;
 		for (const code of ['P', 'C', 'M']) {
-			if(test.subjects[code]) {
-				if (t.gamification) {
-					applyEloResult(t.gamification, code, accuracy, 100);
-				}
+			if (test.subjects[code]) {
+				applyEloResult(t.gamification, code, accuracy, 100);
 			}
 		}
 	});
@@ -2266,7 +2360,7 @@ export function logMockTestScore(score: number, total: number, subjectScores: Re
 
 export function setCoachingTimetable(timetable: CoachingTimetable) {
 	updateTracker((s) => {
-		s.timetable = timetable;
+		s.timetable = { ...timetable, updatedAt: timetable.updatedAt || Date.now() };
 	});
 }
 
@@ -2311,7 +2405,10 @@ export function deleteCustomReminder(id: string) {
 
 export function clearCoachingTimetable() {
 	updateTracker((s) => {
-		s.timetable = { batchName: '', periods: [] };
+		for (const p of s.timetable?.periods || []) {
+			markDeleted(s, p.id);
+		}
+		s.timetable = { batchName: '', periods: [], updatedAt: Date.now() };
 	});
 }
 
@@ -2341,12 +2438,22 @@ export function addPeriodToPlanner(period: TimetablePeriod, targetDayKey: string
 	});
 }
 
-/** Sets the active study flow experience mode and applies its curated widget preset */
-export function applyStudyFlowMode(mode: StudyFlowMode) {
+/**
+ * Sets the active study flow experience mode and applies its curated widget preset.
+ * A customized Bento Studio dashboard is preserved unless `applyPreset: true` is
+ * passed explicitly (the UI offers this as "Apply preset as a new tab").
+ */
+export function applyStudyFlowMode(mode: StudyFlowMode, options: { applyPreset?: boolean } = {}) {
 	updateTracker((s) => {
 		s.ui.studyFlowMode = mode;
-		s.ui.widgets = getWidgetsForStudyFlow(mode);
 		s.ui.pinnedNav = undefined; // Syncs navigation to the new mode
+		s.ui.workspaceUpdatedAt = Date.now();
+		if (mode === 'custom') return;
+		// Leaving a custom workspace restores the full preset sidebar.
+		delete s.ui.hiddenNav;
+		if (options.applyPreset === false || isDashboardCustomized(s.ui.dashboard)) return;
+		s.ui.widgets = getWidgetsForStudyFlow(mode);
+		s.ui.dashboard = { ...createDashboardDoc(s.ui.widgets), updatedAt: Date.now() };
 	});
 }
 
@@ -2362,6 +2469,7 @@ export function togglePinnedNavTool(href: string) {
 		} else {
 			s.ui.pinnedNav = [...currentPinned, href];
 		}
+		s.ui.workspaceUpdatedAt = Date.now();
 	});
 }
 
@@ -2369,5 +2477,6 @@ export function togglePinnedNavTool(href: string) {
 export function resetPinnedNavToDefault() {
 	updateTracker((s) => {
 		s.ui.pinnedNav = undefined;
+		s.ui.workspaceUpdatedAt = Date.now();
 	});
 }

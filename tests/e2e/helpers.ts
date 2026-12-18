@@ -16,22 +16,11 @@ export function trackPageErrors(page: Page): string[] {
 	return errors;
 }
 
-/** Opt out of the auto-opening install prompt so it never covers the UI under test. */
-export async function suppressInstallPrompt(page: Page) {
-	await page.addInitScript(() => {
-		try {
-			localStorage.setItem('btracker_pwa_opt_out', 'true');
-		} catch {}
-	});
-}
-
 /** The app supports a documented local-only guest mode; this makes it work on every navigation. */
 export async function useGuestMode(page: Page) {
 	await page.addInitScript(() => {
 		try {
 			sessionStorage.setItem('btracker_skip_login', '1');
-			// The install prompt auto-opens after 3.5s and would cover the UI under test.
-			localStorage.setItem('btracker_pwa_opt_out', 'true');
 		} catch {}
 	});
 }

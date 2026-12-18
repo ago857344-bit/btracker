@@ -9,16 +9,41 @@
 	let examInput = '';
 	let showCustomInput = false;
 	let now = Date.now();
+	let tick: ReturnType<typeof setInterval> | undefined;
+
+	function syncTick() {
+		const shouldTick = Boolean($tracker.meta?.exam) && (typeof document === 'undefined' || !document.hidden);
+		if (shouldTick && !tick) {
+			now = Date.now();
+			tick = setInterval(() => {
+				if (!document.hidden) now = Date.now();
+			}, 1000);
+		} else if (!shouldTick && tick) {
+			clearInterval(tick);
+			tick = undefined;
+		}
+	}
+
 	onMount(() => {
-		const tick = setInterval(() => (now = Date.now()), 1000);
-		return () => clearInterval(tick);
+		syncTick();
+		document.addEventListener('visibilitychange', syncTick);
+		return () => {
+			if (tick) clearInterval(tick);
+			document.removeEventListener('visibilitychange', syncTick);
+		};
 	});
+
+	$: if (typeof document !== 'undefined') {
+		$tracker.meta?.exam;
+		syncTick();
+	}
 
 	const presets = getExamPresets();
 
 	$: exam = $tracker.meta.exam;
 	$: matchedPreset = findMatchingPreset(exam, presets);
-	$: remaining = exam ? Math.max(0, new Date(`${exam}T09:00:00`).getTime() - now) : 0;
+	$: parsedExamMs = exam ? new Date(exam.includes('T') ? exam : `${exam}T09:00:00`).getTime() : 0;
+	$: remaining = Number.isFinite(parsedExamMs) && parsedExamMs > 0 ? Math.max(0, parsedExamMs - now) : 0;
 	$: dd = Math.floor(remaining / 86400000);
 	$: hh = Math.floor((remaining % 86400000) / 3600000);
 	$: mm = Math.floor((remaining % 3600000) / 60000);

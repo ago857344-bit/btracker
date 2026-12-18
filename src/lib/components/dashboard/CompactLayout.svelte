@@ -8,8 +8,11 @@
 	import {
 		tracker, streakDays, dailyProgress, subjectSolvedTotals,
 		recentActivity, toggleTask, updateTracker, logManualMinutes,
-		logBulkQuestions, celebration, formulaVaultOpen, openQuickLog
+		logBulkQuestions, celebration, formulaVaultOpen, openQuickLog, customizingHome
 	} from '$lib/stores/tracker';
+	import PremadeCustomizeBar from '$lib/components/dashboard/PremadeCustomizeBar.svelte';
+	import PremadeSectionControls from '$lib/components/dashboard/PremadeSectionControls.svelte';
+	import { resolvePremadeSections, setCompactDefaultTab } from '$lib/dashboard/premade';
 	import { globalTimer } from '$lib/stores/timerState';
 	import { SUBJECTS, subjectName, subjectColor, SUBJECT_TARGETS } from '$lib/state/subjects';
 	import { universalBySubject, universalEntries } from '$lib/state/universal';
@@ -23,7 +26,11 @@
 
 	// Tab navigation & swipe
 	const TABS: Array<'tasks' | 'subjects' | 'activity' | 'target'> = ['tasks', 'subjects', 'activity', 'target'];
-	let activeTab: 'tasks' | 'subjects' | 'activity' | 'target' = 'tasks';
+	const savedDefaultTab = $tracker.ui?.premadeCustomizations?.compact?.defaultTab;
+	let activeTab: 'tasks' | 'subjects' | 'activity' | 'target' =
+		savedDefaultTab && TABS.includes(savedDefaultTab as typeof TABS[number])
+			? (savedDefaultTab as typeof TABS[number])
+			: 'tasks';
 
 	function setTab(tab: typeof activeTab) {
 		activeTab = tab;
@@ -32,29 +39,78 @@
 
 	let touchStartX = 0;
 	let touchStartY = 0;
+	let touchStartTime = 0;
+	let startScrollY = 0;
 	let isSwiping = false;
 
 	function handleTouchStart(e: TouchEvent) {
+		// Reject multi-touch (e.g. 2 fingers or palm)
+		if (e.touches.length !== 1) {
+			isSwiping = false;
+			return;
+		}
+
 		const target = e.target as HTMLElement | null;
-		if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.closest('button'))) {
+		if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.closest('button, a, [role="button"], .slider, [role="slider"]'))) {
 			isSwiping = false;
 			return;
 		}
 		isSwiping = true;
 		touchStartX = e.touches[0].clientX;
 		touchStartY = e.touches[0].clientY;
+		touchStartTime = Date.now();
+		startScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+	}
+
+	function handleTouchMove(e: TouchEvent) {
+		if (!isSwiping || e.touches.length !== 1) {
+			isSwiping = false;
+			return;
+		}
+
+		const currentX = e.touches[0].clientX;
+		const currentY = e.touches[0].clientY;
+		const dy = Math.abs(currentY - touchStartY);
+		const dx = Math.abs(currentX - touchStartX);
+
+		// If vertical scrolling movement is detected, cancel swipe tracking immediately
+		if (dy > 20 || (dy > 10 && dy > dx)) {
+			isSwiping = false;
+			return;
+		}
+
+		if (typeof window !== 'undefined' && Math.abs(window.scrollY - startScrollY) > 6) {
+			isSwiping = false;
+		}
+	}
+
+	function handleTouchCancel() {
+		isSwiping = false;
+		touchStartX = 0;
+		touchStartY = 0;
+		touchStartTime = 0;
 	}
 
 	function handleTouchEnd(e: TouchEvent) {
 		if (!isSwiping) return;
 		isSwiping = false;
+
+		if (e.changedTouches.length !== 1) return;
+
+		// Deliberate quick flick: 50ms - 350ms
+		const elapsed = Date.now() - touchStartTime;
+		if (elapsed < 50 || elapsed > 350) return;
+
+		// Ensure page did not scroll vertically
+		if (typeof window !== 'undefined' && Math.abs(window.scrollY - startScrollY) > 6) return;
+
 		const touchEndX = e.changedTouches[0].clientX;
 		const touchEndY = e.changedTouches[0].clientY;
 		const dx = touchEndX - touchStartX;
 		const dy = touchEndY - touchStartY;
 
-		// Require horizontal swipe > 55px and 1.5x greater than vertical movement
-		if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+		// Require deliberate horizontal swipe > 75px and at least 2.5x greater than vertical movement, with vertical drift < 35px
+		if (Math.abs(dx) > 75 && Math.abs(dx) > Math.abs(dy) * 2.5 && Math.abs(dy) < 35) {
 			const idx = TABS.indexOf(activeTab);
 			if (dx < 0 && idx < TABS.length - 1) {
 				// Swipe left -> next tab
@@ -249,9 +305,10 @@
 		const upcoming = candidates.find((t) => t > Date.now());
 		return upcoming ?? new Date(`${currentYear + 1}-01-24T09:00:00`).getTime();
 	}
-	$: examTarget = $tracker.meta.exam
+	$: rawExamTarget = $tracker.meta.exam
 		? new Date($tracker.meta.exam.includes('T') ? $tracker.meta.exam : $tracker.meta.exam + 'T09:00:00').getTime()
 		: getUpcomingExamTarget();
+	$: examTarget = Number.isFinite(rawExamTarget) ? rawExamTarget : getUpcomingExamTarget();
 	$: diffDays = Math.max(0, Math.floor((examTarget - now) / (1000 * 60 * 60 * 24)));
 
 	// 14-Day Mini Cadence Dots & Interactive Inspector
@@ -274,12 +331,60 @@
 		quoteIndex = (quoteIndex + 1) % QUOTES.length;
 		haptic(10);
 	}
+
+	$: isEditing = deviceMode === 'auto' && $customizingHome;
+	$: sections = resolvePremadeSections('compact', $tracker.ui?.premadeCustomizations?.compact);
+	$: sectionById = Object.fromEntries(sections.map((s) => [s.id, s]));
+	$: isSecVisible = (id: string) => sectionById[id]?.visible ?? true;
+	$: secOrder = (id: string) => sectionById[id]?.order ?? 0;
+	$: canMoveSec = (id: string, dir: -1 | 1) => {
+		const idx = sections.findIndex((s) => s.id === id);
+		return idx !== -1 && idx + dir >= 0 && idx + dir < sections.length;
+	};
+	$: compactDefaultTab = ($tracker.ui?.premadeCustomizations?.compact?.defaultTab as typeof activeTab | undefined) ?? 'tasks';
 </script>
 
 <div class="pocket-dashboard" class:mode-mobile={deviceMode === 'mobile'}>
+	{#if isEditing}
+		<PremadeCustomizeBar layout="compact" label="Pocket Flow" {sections}>
+			<label class="compact-default-tab">
+				<span>Default tab</span>
+				<select
+					value={compactDefaultTab}
+					on:change={(e) => {
+						const next = e.currentTarget.value as typeof activeTab;
+						setCompactDefaultTab(next);
+						activeTab = next;
+					}}
+				>
+					<option value="tasks">Tasks</option>
+					<option value="subjects">Subjects</option>
+					<option value="activity">Activity</option>
+					<option value="target">Cadence</option>
+				</select>
+			</label>
+		</PremadeCustomizeBar>
+	{/if}
+
 	<!-- ========================================================= -->
 	<!-- 1. GLANCEABLE KPI HERO POD (COLLAPSIBLE EXECUTION VIEW)   -->
 	<!-- ========================================================= -->
+	{#if isEditing || isSecVisible('kpi-hero')}
+	<div
+		class="compact-sec-wrap"
+		class:is-hidden-edit={isEditing && !isSecVisible('kpi-hero')}
+		style:order={secOrder('kpi-hero')}
+	>
+		{#if isEditing}
+			<PremadeSectionControls
+				layout="compact"
+				sectionId="kpi-hero"
+				label="KPI Hero Pod"
+				visible={isSecVisible('kpi-hero')}
+				canMoveUp={canMoveSec('kpi-hero', -1)}
+				canMoveDown={canMoveSec('kpi-hero', 1)}
+			/>
+		{/if}
 	<section class="kpi-hero-card specular-card" class:compact-strip={collapsedHero}>
 		{#if !collapsedHero}
 			<div class="ring-column">
@@ -368,10 +473,28 @@
 			</div>
 		{/if}
 	</section>
+	</div>
+	{/if}
 
 	<!-- ========================================================= -->
 	<!-- 1.5 CONTEXTUAL NEXT BEST ACTION CHIP                      -->
 	<!-- ========================================================= -->
+	{#if isEditing || (isSecVisible('next-action') && !dismissedTip)}
+	<div
+		class="compact-sec-wrap"
+		class:is-hidden-edit={isEditing && !isSecVisible('next-action')}
+		style:order={secOrder('next-action')}
+	>
+		{#if isEditing}
+			<PremadeSectionControls
+				layout="compact"
+				sectionId="next-action"
+				label="Next Best Action"
+				visible={isSecVisible('next-action')}
+				canMoveUp={canMoveSec('next-action', -1)}
+				canMoveDown={canMoveSec('next-action', 1)}
+			/>
+		{/if}
 	{#if !dismissedTip}
 		<div class="next-action-chip" in:fade={{ duration: 160 }}>
 			<div class="chip-content">
@@ -393,10 +516,28 @@
 			</div>
 		</div>
 	{/if}
+	</div>
+	{/if}
 
 	<!-- ========================================================= -->
 	<!-- 2. THUMB-ZONE RAPID ACTION DOCK                           -->
 	<!-- ========================================================= -->
+	{#if isEditing || isSecVisible('action-dock')}
+	<div
+		class="compact-sec-wrap"
+		class:is-hidden-edit={isEditing && !isSecVisible('action-dock')}
+		style:order={secOrder('action-dock')}
+	>
+		{#if isEditing}
+			<PremadeSectionControls
+				layout="compact"
+				sectionId="action-dock"
+				label="Rapid Action Dock"
+				visible={isSecVisible('action-dock')}
+				canMoveUp={canMoveSec('action-dock', -1)}
+				canMoveDown={canMoveSec('action-dock', 1)}
+			/>
+		{/if}
 	<nav class="action-dock" aria-label="Rapid Quick Actions">
 		<button
 			type="button"
@@ -443,10 +584,28 @@
 			<span>Formulas</span>
 		</button>
 	</nav>
+	</div>
+	{/if}
 
 	<!-- ========================================================= -->
 	<!-- 3. SEGMENTED MOBILE TABS                                  -->
 	<!-- ========================================================= -->
+	{#if isEditing || isSecVisible('tabs-deck')}
+	<div
+		class="compact-sec-wrap compact-tabs-wrap"
+		class:is-hidden-edit={isEditing && !isSecVisible('tabs-deck')}
+		style:order={secOrder('tabs-deck')}
+	>
+		{#if isEditing}
+			<PremadeSectionControls
+				layout="compact"
+				sectionId="tabs-deck"
+				label="Tabbed Workspace"
+				visible={isSecVisible('tabs-deck')}
+				canMoveUp={canMoveSec('tabs-deck', -1)}
+				canMoveDown={canMoveSec('tabs-deck', 1)}
+			/>
+		{/if}
 	<div class="tabs-container">
 		<div class="segmented-control" role="tablist">
 			<button
@@ -504,7 +663,9 @@
 	<div
 		class="tab-content-deck"
 		on:touchstart={handleTouchStart}
+		on:touchmove={handleTouchMove}
 		on:touchend={handleTouchEnd}
+		on:touchcancel={handleTouchCancel}
 		role="region"
 		aria-label="Swipeable tab content"
 	>
@@ -755,6 +916,17 @@
 			</div>
 		{/if}
 	</div>
+	</div>
+	{/if}
+
+	{#if deviceMode === 'auto' && !isEditing}
+		<div class="premade-customize-footer" style:order={99}>
+			<button type="button" class="customize-pill lg-chrome" on:click={() => customizingHome.set(true)}>
+				<NavIcon name="sliders" size={14} />
+				<span>Customize</span>
+			</button>
+		</div>
+	{/if}
 </div>
 
 <!-- ========================================================= -->
@@ -1142,7 +1314,7 @@
 	/* 2. Rapid Action Dock */
 	.action-dock {
 		display: grid;
-		grid-template-columns: repeat(4, 1fr);
+		grid-template-columns: repeat(4, minmax(0, 1fr));
 		gap: 0.6rem;
 	}
 	.dock-btn {
@@ -1150,6 +1322,7 @@
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
+		min-width: 0;
 		gap: 0.45rem;
 		padding: 0.85rem 0.45rem;
 		border-radius: 18px;
@@ -1193,7 +1366,7 @@
 	}
 	.segmented-control {
 		display: grid;
-		grid-template-columns: repeat(4, 1fr);
+		grid-template-columns: repeat(4, minmax(0, 1fr));
 		gap: 0.35rem;
 		padding: 0.35rem;
 		border-radius: 16px;
@@ -1206,6 +1379,7 @@
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
+		min-width: 0;
 		gap: 0.4rem;
 		padding: 0.6rem 0.35rem;
 		border-radius: 12px;
@@ -1256,6 +1430,8 @@
 	}
 	.task-input {
 		flex: 1;
+		min-width: 0;
+		width: 100%;
 		height: 38px;
 		padding: 0 0.75rem;
 		border: none;
@@ -1994,5 +2170,60 @@
 			grid-template-columns: 1fr;
 			gap: 0.35rem;
 		}
+	}
+
+	.compact-sec-wrap {
+		display: flex;
+		flex-direction: column;
+	}
+	.compact-tabs-wrap {
+		gap: 0.75rem;
+	}
+	.compact-sec-wrap.is-hidden-edit {
+		opacity: 0.55;
+		padding: 0.5rem;
+		border-radius: 14px;
+		border: 1px dashed var(--border-subtle);
+	}
+	.compact-default-tab {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		font-size: 0.7rem;
+		font-weight: 700;
+		color: var(--text-secondary);
+	}
+	.compact-default-tab select {
+		padding: 0.25rem 0.5rem;
+		border-radius: 8px;
+		border: 1px solid var(--border-subtle);
+		background: var(--surface-subtle);
+		color: var(--text-primary);
+		font-size: 0.72rem;
+		font-weight: 700;
+		font-family: inherit;
+	}
+	.premade-customize-footer {
+		display: flex;
+		justify-content: flex-end;
+	}
+	.customize-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.45rem 0.9rem;
+		border-radius: 999px;
+		border: 1px solid var(--border-subtle);
+		background: var(--surface-panel);
+		color: var(--text-secondary);
+		font-size: 0.76rem;
+		font-weight: 700;
+		cursor: pointer;
+		font-family: inherit;
+		transition: all 0.16s ease;
+	}
+	.customize-pill:hover {
+		border-color: var(--accent);
+		color: var(--accent);
 	}
 </style>

@@ -3,11 +3,13 @@
 	import { quintOut } from 'svelte/easing';
 	import { tracker, updateTracker, targetsModalOpen, celebration } from '$lib/stores/tracker';
 	import { createGoals, getWidgetsForStudyFlow } from '$lib/state/defaults';
+	import { createDashboardDoc } from '$lib/dashboard/doc';
 	import { currentUser } from '$lib/stores/auth';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import type { DashboardLayout, StudyFlowMode } from '$lib/types/tracker';
 	import { isMobileDevice } from '$lib/state/themes';
 	import DashboardPreviewModal from '$lib/components/dashboard/DashboardPreviewModal.svelte';
+	import WorkspaceBuilderModal from '$lib/components/workspace/WorkspaceBuilderModal.svelte';
 
 	const TOTAL_STEPS = 10;
 	let step = 1;
@@ -86,32 +88,32 @@
 			emoji: '🧘',
 			title: 'Deep Work & Study Tracker',
 			badge: 'Minimalist',
-			desc: 'Clean focus timers, question logging, and distraction-free study flow without clutter.',
-			features: ['Deep Work Timer', 'Question Log & Stats', 'Daily To-Do', 'Streaks & Soundscapes']
+			desc: 'Focus timers, question log, and daily to-do.',
+			features: ['Focus Timer', 'Question Log', 'Daily To-Do']
 		},
 		{
 			id: 'planner-routine',
 			emoji: '📅',
 			title: 'Routine & Schedule Master',
 			badge: 'Discipline',
-			desc: 'Master coaching timetable periods, balance homework backlogs, and auto-plan daily routines.',
-			features: ['Daily Planner', 'Coaching Timetable', 'Backlog & Substeps', 'AI Auto-Balancing']
+			desc: 'Coaching timetable, backlogs, and daily planner.',
+			features: ['Daily Planner', 'Timetable', 'Backlog']
 		},
 		{
 			id: 'revision-mocks',
 			emoji: '🎯',
 			title: 'Revision & Mock Optimizer',
 			badge: 'Score Booster',
-			desc: 'Never forget concepts again. Active recall flashcards, spaced repetition decay, and mock test analysis.',
-			features: ['Spaced Repetition Decay', 'Formula Flashcards', 'Mock Test Analytics', 'JEE Weightage Matrix']
+			desc: 'Flashcards, recall decay, and mock analytics.',
+			features: ['Recall Decay', 'Flashcards', 'Mock Analytics']
 		},
 		{
 			id: 'all-features',
 			emoji: '⚡',
 			title: 'Complete Command Center',
 			badge: 'Power User',
-			desc: 'Unlock every weapon: Planning, Focus, Revision, Flashcards, Mocks, Question Log, and AI Mentor.',
-			features: ['All Features Unlocked', 'Bento Dashboard Widgets', 'Full Navigation Arsenal', 'AI Study Mentor']
+			desc: 'Every tool, bento widget, and AI mentor.',
+			features: ['All Tools', 'Bento Canvas', 'AI Mentor']
 		}
 	];
 
@@ -123,6 +125,16 @@
 			selectedLayout = 'default';
 		}
 	}
+
+	let workspaceBuilderOpen = false;
+	function handleWorkspaceSaved() {
+		selectedStudyFlow = 'custom';
+		selectedLayout = 'custom';
+	}
+	$: selectedFlowLabel =
+		selectedStudyFlow === 'custom'
+			? 'Build Your Own Workspace'
+			: STUDY_FLOW_OPTIONS.find((option) => option.id === selectedStudyFlow)?.title || 'All Features';
 
 	// Step 7: Study Hours & Daily Questions
 	let weekdayHours = savedMeta?.weekdayHours ?? 6;
@@ -331,7 +343,10 @@
 			s.coaching_name = coachingName;
 			if (!s.ui.dashboardLayout) s.ui.dashboardLayout = selectedLayout || 'default';
 			if (!s.ui.studyFlowMode) s.ui.studyFlowMode = 'all-features';
-			if (!s.ui.widgets || s.ui.widgets.length === 0) s.ui.widgets = getWidgetsForStudyFlow('all-features');
+			if (!s.ui.widgets || s.ui.widgets.length === 0) {
+				s.ui.widgets = getWidgetsForStudyFlow('all-features');
+				s.ui.dashboard = createDashboardDoc(s.ui.widgets);
+			}
 		});
 		targetsModalOpen.set(false);
 		celebration.set('Setup skipped. You can configure goals & layout anytime in Settings.');
@@ -365,9 +380,22 @@
 			s.goals.day.q = dailyQuestions;
 			s.goals.week.h = Math.round(weekdayHours * 5 + weekendHours * 2);
 			s.goals.week.q = dailyQuestions * 7;
-			s.ui.dashboardLayout = selectedLayout;
-			s.ui.studyFlowMode = selectedStudyFlow;
-			s.ui.widgets = getWidgetsForStudyFlow(selectedStudyFlow);
+			if (selectedStudyFlow === 'custom') {
+				s.ui.dashboardLayout = 'custom';
+				s.ui.studyFlowMode = 'custom';
+				s.ui.workspaceUpdatedAt = Date.now();
+				if (!s.ui.dashboard) {
+					s.ui.widgets = getWidgetsForStudyFlow('all-features');
+					s.ui.dashboard = createDashboardDoc(s.ui.widgets);
+				}
+			} else {
+				s.ui.dashboardLayout = selectedLayout;
+				s.ui.studyFlowMode = selectedStudyFlow;
+				s.ui.workspaceUpdatedAt = Date.now();
+				delete s.ui.hiddenNav;
+				s.ui.widgets = getWidgetsForStudyFlow(selectedStudyFlow);
+				s.ui.dashboard = createDashboardDoc(s.ui.widgets);
+			}
 			s.onboarded = true;
 		});
 		targetsModalOpen.set(false);
@@ -662,18 +690,19 @@
 
 					<!-- STEP 6: How do you want to use BTracker? -->
 					{:else if step === 6}
-						<div class="card-header">
+						<div class="card-header compact-header">
 							<h1>How do you want to use BTracker?</h1>
-							<p class="subtitle">Choose the experience tailored to your study priority. Your navigation and home bento widgets will adapt instantly.</p>
+							<p class="subtitle">Pick a preset or build your own — sidebar &amp; home widgets adapt instantly.</p>
 						</div>
 
 						<div class="study-flow-grid">
 							{#each STUDY_FLOW_OPTIONS as opt}
+								{@const isActive = selectedStudyFlow === opt.id}
 								<div
 									role="button"
 									tabindex="0"
 									class="flow-card"
-									class:active={selectedStudyFlow === opt.id}
+									class:active={isActive}
 									on:click={() => selectStudyFlow(opt.id)}
 									on:keydown={(e) => {
 										if (e.key === 'Enter' || e.key === ' ') {
@@ -687,7 +716,10 @@
 										<div class="flow-meta">
 											<div class="flow-title-row">
 												<span class="flow-title">{opt.title}</span>
-												<span class="flow-badge" class:active-badge={selectedStudyFlow === opt.id}>{opt.badge}</span>
+												<span class="flow-badge" class:active-badge={isActive}>
+													{#if isActive}<NavIcon name="check" size={10} />{/if}
+													{opt.badge}
+												</span>
 											</div>
 											<p class="flow-desc">{opt.desc}</p>
 										</div>
@@ -695,29 +727,45 @@
 
 									<div class="flow-features">
 										{#each opt.features as feat}
-											<span class="feature-chip">
-												<NavIcon name="check" size={11} />
-												<span>{feat}</span>
-											</span>
+											<span class="feature-chip">{feat}</span>
 										{/each}
-									</div>
-
-									<div class="flow-select-indicator">
-										{#if selectedStudyFlow === opt.id}
-											<span class="selected-pill"><NavIcon name="check" size={12} /> Active Preset</span>
-										{:else}
-											<span class="unselected-pill">Select Experience</span>
-										{/if}
 									</div>
 								</div>
 							{/each}
-						</div>
 
-						<div class="step-action-bar" style="margin-top: 1rem;">
-							<span class="selection-count">Selected: {STUDY_FLOW_OPTIONS.find(o => o.id === selectedStudyFlow)?.title}</span>
-							<button type="button" class="btn-step-continue" on:click={next}>
-								Continue <NavIcon name="chevron-right" size={14} />
-							</button>
+							<div
+								role="button"
+								tabindex="0"
+								class="flow-card flow-card-custom"
+								class:active={selectedStudyFlow === 'custom'}
+								on:click={() => (workspaceBuilderOpen = true)}
+								on:keydown={(e) => {
+									if (e.key === 'Enter' || e.key === ' ') {
+										e.preventDefault();
+										workspaceBuilderOpen = true;
+									}
+								}}
+							>
+								<div class="flow-custom-row">
+									<div class="flow-card-head">
+										<span class="flow-emoji">🧩</span>
+										<div class="flow-meta">
+											<div class="flow-title-row">
+												<span class="flow-title">Build Your Own Workspace</span>
+												<span class="flow-badge" class:active-badge={selectedStudyFlow === 'custom'}>Custom</span>
+											</div>
+											<p class="flow-desc">Hand-pick sidebar pages, order, and home bento widgets.</p>
+										</div>
+									</div>
+									<span class="custom-cta-pill" class:active={selectedStudyFlow === 'custom'}>
+										{#if selectedStudyFlow === 'custom'}
+											<NavIcon name="check" size={11} /> Edit Custom
+										{:else}
+											Open Builder →
+										{/if}
+									</span>
+								</div>
+							</div>
 						</div>
 
 					<!-- STEP 7: Study Hours & Daily Questions -->
@@ -1043,7 +1091,7 @@
 										</div>
 										<div class="pass-item">
 											<small>EXPERIENCE FLOW</small>
-											<span>{STUDY_FLOW_OPTIONS.find(o => o.id === selectedStudyFlow)?.title || 'All Features'}</span>
+											<span>{selectedFlowLabel}</span>
 										</div>
 									</div>
 								</div>
@@ -1101,6 +1149,13 @@
 	on:select={handlePreviewSelect}
 />
 
+<WorkspaceBuilderModal
+	bind:open={workspaceBuilderOpen}
+	zIndex={10050}
+	openEditorOption={false}
+	on:saved={handleWorkspaceSaved}
+/>
+
 <style>
 	.onboarding-overlay {
 		position: fixed;
@@ -1112,7 +1167,7 @@
 		background: color-mix(in srgb, var(--surface-canvas), rgba(0, 0, 0, 0.7) 60%);
 		backdrop-filter: blur(14px);
 		-webkit-backdrop-filter: blur(14px);
-		padding: clamp(1rem, 3vw, 2.5rem);
+		padding: clamp(0.75rem, 2.5vh, 1.5rem) clamp(1rem, 3vw, 2rem);
 		overflow-y: auto;
 	}
 
@@ -1121,12 +1176,14 @@
 		flex-direction: column;
 		width: 100%;
 		max-width: 660px;
-		min-height: 580px;
+		min-height: 0;
+		max-height: calc(100dvh - 2rem);
+		overflow-y: auto;
 		background: var(--surface-panel);
 		border: 1px solid var(--border-subtle);
-		border-radius: 28px;
+		border-radius: 26px;
 		box-shadow: 0 28px 70px -15px rgba(0, 0, 0, 0.5);
-		padding: 2.25rem clamp(1.5rem, 4vw, 3rem);
+		padding: 1.5rem clamp(1.25rem, 3.5vw, 2.25rem);
 		position: relative;
 	}
 
@@ -1135,7 +1192,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		margin-bottom: 1.75rem;
+		margin-bottom: 1.05rem;
 	}
 
 	.dots-track {
@@ -1220,7 +1277,7 @@
 		grid-template-columns: 1fr;
 		grid-template-rows: 1fr;
 		position: relative;
-		min-height: 420px;
+		min-height: 330px;
 		align-items: center;
 		overflow-x: hidden;
 	}
@@ -1235,23 +1292,26 @@
 
 	.card-header {
 		text-align: left;
-		margin-bottom: 1.4rem;
+		margin-bottom: 1rem;
+	}
+	.card-header.compact-header {
+		margin-bottom: 0.75rem;
 	}
 
 	.card-header h1 {
-		margin: 0 0 0.35rem;
-		font-size: 1.45rem;
+		margin: 0 0 0.25rem;
+		font-size: 1.32rem;
 		font-weight: 800;
 		letter-spacing: -0.035em;
 		color: var(--text-primary);
-		line-height: 1.25;
+		line-height: 1.2;
 	}
 
 	.subtitle {
 		margin: 0;
-		font-size: 0.88rem;
+		font-size: 0.82rem;
 		color: var(--text-secondary);
-		line-height: 1.45;
+		line-height: 1.4;
 	}
 
 	/* Hero Avatar for Step 1 */
@@ -1981,8 +2041,8 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		margin-top: 1.8rem;
-		padding-top: 1.25rem;
+		margin-top: 1.15rem;
+		padding-top: 0.9rem;
 		border-top: 1px solid color-mix(in srgb, var(--border-subtle), transparent 40%);
 	}
 
@@ -2135,18 +2195,18 @@
 		}
 	}
 
-	/* Step 5 Study Flow Experience Picker */
+	/* Step 6 Study Flow Experience Picker */
 	.study-flow-grid {
 		display: grid;
-		grid-template-columns: repeat(2, 1fr);
-		gap: 0.85rem;
-		margin-top: 0.5rem;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0.6rem;
+		margin-top: 0.15rem;
 	}
 
-	@media (max-width: 680px) {
+	@media (max-width: 640px) {
 		.study-flow-grid {
 			grid-template-columns: 1fr;
-			gap: 0.7rem;
+			gap: 0.5rem;
 		}
 	}
 
@@ -2154,41 +2214,72 @@
 		display: flex;
 		flex-direction: column;
 		justify-content: space-between;
-		gap: 0.75rem;
-		padding: 1rem 1.1rem;
-		border-radius: 16px;
+		gap: 0.45rem;
+		padding: 0.72rem 0.85rem;
+		border-radius: 14px;
 		background: color-mix(in srgb, var(--surface-subtle) 65%, transparent);
 		border: 1.5px solid var(--border-subtle);
 		cursor: pointer;
-		transition: all 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+		transition: all 0.2s cubic-bezier(0.32, 0.72, 0, 1);
 		text-align: left;
+		min-width: 0;
 	}
 
 	.flow-card:hover {
 		border-color: color-mix(in srgb, var(--accent) 50%, var(--border-subtle));
 		background: color-mix(in srgb, var(--surface-panel) 90%, transparent);
-		transform: translateY(-2px);
-		box-shadow: 0 12px 28px -6px rgba(0, 0, 0, 0.18);
+		transform: translateY(-1px);
+		box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.16);
 	}
 
 	.flow-card.active {
 		border-color: var(--accent);
 		background: color-mix(in srgb, var(--accent) 8%, var(--surface-panel));
-		box-shadow: 0 0 0 1px var(--accent), 0 16px 36px -8px color-mix(in srgb, var(--accent) 28%, transparent);
+		box-shadow: 0 0 0 1px var(--accent), 0 10px 24px -8px color-mix(in srgb, var(--accent) 26%, transparent);
+	}
+	.flow-card-custom {
+		grid-column: 1 / -1;
+		padding: 0.65rem 0.85rem;
+	}
+	.flow-custom-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+	.custom-cta-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		flex-shrink: 0;
+		padding: 0.32rem 0.68rem;
+		border-radius: 9px;
+		border: 1px solid var(--border-subtle);
+		background: color-mix(in srgb, var(--surface-panel) 90%, transparent);
+		color: var(--text-primary);
+		font-size: 0.7rem;
+		font-weight: 750;
+		white-space: nowrap;
+	}
+	.custom-cta-pill.active {
+		border-color: var(--accent);
+		background: color-mix(in srgb, var(--accent) 14%, transparent);
+		color: var(--accent);
 	}
 
 	.flow-card-head {
 		display: flex;
 		align-items: flex-start;
-		gap: 0.75rem;
+		gap: 0.6rem;
+		min-width: 0;
 	}
 
 	.flow-emoji {
-		font-size: 1.6rem;
+		font-size: 1.25rem;
 		line-height: 1;
 		flex: 0 0 auto;
-		padding: 0.35rem;
-		border-radius: 12px;
+		padding: 0.28rem;
+		border-radius: 10px;
 		background: color-mix(in srgb, var(--surface-panel) 90%, transparent);
 		border: 1px solid var(--border-subtle);
 	}
@@ -2196,34 +2287,41 @@
 	.flow-meta {
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
+		gap: 0.16rem;
 		flex: 1;
+		min-width: 0;
 	}
 
 	.flow-title-row {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 0.5rem;
+		gap: 0.4rem;
 	}
 
 	.flow-title {
-		font-size: 0.95rem;
+		font-size: 0.84rem;
 		font-weight: 800;
 		color: var(--text-primary);
 		letter-spacing: -0.02em;
+		line-height: 1.2;
 	}
 
 	.flow-badge {
-		font-size: 0.6rem;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.2rem;
+		flex-shrink: 0;
+		font-size: 0.56rem;
 		font-weight: 800;
 		text-transform: uppercase;
-		letter-spacing: 0.05em;
-		padding: 0.15rem 0.5rem;
+		letter-spacing: 0.04em;
+		padding: 0.12rem 0.42rem;
 		border-radius: 99px;
 		background: var(--surface-subtle);
 		color: var(--text-secondary);
 		border: 1px solid var(--border-subtle);
+		white-space: nowrap;
 	}
 
 	.flow-badge.active-badge {
@@ -2233,8 +2331,8 @@
 	}
 
 	.flow-desc {
-		font-size: 0.73rem;
-		line-height: 1.4;
+		font-size: 0.69rem;
+		line-height: 1.35;
 		color: var(--text-secondary);
 		margin: 0;
 	}
@@ -2242,47 +2340,25 @@
 	.flow-features {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.35rem;
+		gap: 0.28rem;
 	}
 
 	.feature-chip {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.3rem;
-		font-size: 0.65rem;
+		font-size: 0.6rem;
 		font-weight: 700;
-		padding: 0.2rem 0.5rem;
-		border-radius: 6px;
+		padding: 0.12rem 0.42rem;
+		border-radius: 5px;
 		background: color-mix(in srgb, var(--surface-panel) 85%, transparent);
 		color: var(--text-secondary);
 		border: 1px solid color-mix(in srgb, var(--border-subtle) 80%, transparent);
+		white-space: nowrap;
 	}
 
 	.flow-card.active .feature-chip {
 		color: var(--text-primary);
 		border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-	}
-
-	.flow-select-indicator {
-		display: flex;
-		justify-content: flex-end;
-		margin-top: 0.1rem;
-	}
-
-	.selected-pill {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.3rem;
-		font-size: 0.68rem;
-		font-weight: 800;
-		color: var(--accent);
-	}
-
-	.unselected-pill {
-		font-size: 0.68rem;
-		font-weight: 700;
-		color: var(--text-secondary);
-		opacity: 0.7;
 	}
 
 	/* Step 8 Layout Picker */
@@ -2676,17 +2752,21 @@
 
 	@media (max-width: 600px) {
 		.flow-card {
-			padding: 0.85rem 0.95rem;
-			gap: 0.55rem;
+			padding: 0.65rem 0.75rem;
+			gap: 0.38rem;
+		}
+		.flow-custom-row {
+			flex-direction: column;
+			align-items: flex-start;
 		}
 
 		.flow-emoji {
-			font-size: 1.35rem;
-			padding: 0.25rem;
+			font-size: 1.1rem;
+			padding: 0.22rem;
 		}
 
 		.flow-title {
-			font-size: 0.88rem;
+			font-size: 0.82rem;
 		}
 
 		.step-action-bar {

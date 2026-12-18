@@ -34,7 +34,7 @@
 	$: headY = center + radius * Math.sin(headAngle);
 </script>
 
-<div class="stat-ring skin-{skin}" style="width:{size}px;height:{size}px;--ring-color:{color}">
+<div class="stat-ring skin-{skin}" style="width:{size}px;height:auto;max-width:100%;aspect-ratio:1;--ring-color:{color}">
 	<svg width={size} height={size} viewBox="0 0 {size} {size}" aria-hidden="true">
 		<defs>
 			{#if stops}
@@ -83,6 +83,8 @@
 	svg {
 		position: absolute;
 		inset: 0;
+		width: 100%;
+		height: 100%;
 		overflow: visible;
 		max-width: 100%;
 		max-height: 100%;
