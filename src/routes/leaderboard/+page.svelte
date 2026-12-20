@@ -17,6 +17,7 @@
 		formatMetricValue,
 		formatVerifiedDuration,
 		initialsOf,
+		sanitizeDisplayName,
 		type LeaderboardMetric,
 		type LeaderboardPayload,
 		type LeaderboardRow,
@@ -61,9 +62,19 @@
 	let editingName = false;
 	let draftName = '';
 	let savingProfile = false;
+	let loadSeq = 0;
+	let lastAuthUid: string | null | undefined = undefined;
+	let mounted = false;
 
 	$: sec = createSectionViewHelper($tracker.ui, '/leaderboard');
 	$: isSignedIn = Boolean($currentUser);
+	$: authUid = $currentUser?.id ?? null;
+	$: if (mounted && lastAuthUid !== undefined && authUid !== lastAuthUid) {
+		lastAuthUid = authUid;
+		editingName = false;
+		void load(true);
+	}
+	$: cleanDraftName = sanitizeDisplayName(draftName);
 	$: metricOptions = scope === 'overall' ? OVERALL_METRICS : SUBJECT_METRICS;
 	$: if (!metricOptions.some((m) => m.id === metric)) {
 		metric = metricOptions[0].id;
@@ -80,9 +91,11 @@
 	$: taperZone = todayMins >= HEALTHY_FOCUS_FULL_MINS && !capHit;
 
 	async function load(force = false) {
+		const seq = ++loadSeq;
 		loading = true;
 		errorMsg = '';
 		const res = await fetchLeaderboard(scope, timeWindow, metric, force);
+		if (seq !== loadSeq) return;
 		payload = res.data;
 		if (res.error) errorMsg = res.error;
 		if (payload?.me?.display_name && !editingName) {
@@ -92,6 +105,8 @@
 	}
 
 	onMount(() => {
+		mounted = true;
+		lastAuthUid = authUid;
 		void load();
 	});
 
@@ -135,14 +150,19 @@
 	}
 
 	async function saveDisplayName() {
-		const trimmed = draftName.trim();
-		if (!isSignedIn || trimmed.length < 2 || savingProfile) return;
+		const cleaned = sanitizeDisplayName(draftName);
+		if (!isSignedIn || cleaned.length < 2 || savingProfile) {
+			if (isSignedIn && cleaned.length < 2) {
+				celebration.set('Handle must have at least 2 letters or numbers.');
+			}
+			return;
+		}
 		savingProfile = true;
-		const res = await updateLeaderboardProfile({ displayName: trimmed });
+		const res = await updateLeaderboardProfile({ displayName: cleaned });
 		savingProfile = false;
 		if (res.ok) {
 			editingName = false;
-			celebration.set(`Leaderboard handle updated to "${res.profile?.display_name ?? trimmed}".`);
+			celebration.set(`Leaderboard handle updated to "${res.profile?.display_name ?? cleaned}".`);
 			await load(true);
 		} else if (res.error) {
 			celebration.set(res.error);
@@ -192,7 +212,7 @@
 							placeholder="Public handle"
 							aria-label="Public leaderboard display name"
 						/>
-						<button type="submit" class="lb-save-btn" disabled={savingProfile || draftName.trim().length < 2}>
+						<button type="submit" class="lb-save-btn" disabled={savingProfile || cleanDraftName.length < 2}>
 							Save
 						</button>
 						<button type="button" class="lb-cancel-btn" on:click={() => (editingName = false)}>
@@ -306,6 +326,13 @@
 			<div class="panel lb-guest-banner">
 				<NavIcon name="sparkles" size={16} />
 				<span>Viewing public rankings as a guest. <strong>Sign in</strong> to join the board and log server-verified focus sessions.</span>
+			</div>
+		{/if}
+
+		{#if isSignedIn && !showOnBoard}
+			<div class="panel lb-guest-banner">
+				<NavIcon name="lock" size={15} />
+				<span><strong>Ghost Mode is active.</strong> Your name and stats are hidden from public rankings until you toggle visibility back on.</span>
 			</div>
 		{/if}
 
@@ -443,6 +470,7 @@
 		align-items: flex-end;
 		gap: 1rem;
 		flex-wrap: wrap;
+		order: -10;
 	}
 	.lb-eyebrow {
 		display: inline-flex;
@@ -575,11 +603,13 @@
 		align-items: center;
 		gap: 0.75rem;
 		flex-wrap: wrap;
+		order: -9;
 	}
 	.lb-metrics {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.42rem;
+		order: -8;
 	}
 	.lb-pill {
 		padding: 0.38rem 0.78rem;
@@ -774,6 +804,7 @@
 		border-radius: 14px;
 		font-size: 0.78rem;
 		color: var(--text-secondary);
+		order: -7;
 	}
 	.lb-guest-banner.warn {
 		border-color: color-mix(in srgb, #f59e0b 45%, var(--border-subtle));
@@ -811,6 +842,7 @@
 	.lb-sticky-me {
 		position: sticky;
 		bottom: 1rem;
+		order: 99;
 		display: flex;
 		justify-content: space-between;
 		align-items: center;

@@ -81,3 +81,87 @@ test('leaderboard renders hybrid Overall/Subject boards, podium, and zero overfl
 	await expectNoHorizontalOverflow(page);
 	expect(errors).toEqual([]);
 });
+
+test('handles rapid tab switches without stale overwrites, shows SQL setup guide on missing RPC, and fits mobile', async ({
+	page
+}) => {
+	const errors = trackPageErrors(page);
+
+	await page.route('**/rest/v1/rpc/get_leaderboard', async (route) => {
+		const body = route.request().postDataJSON() as { p_scope?: string };
+		const scope = body?.p_scope ?? 'overall';
+		if (scope === 'P') {
+			// Slow response that should be discarded if user already switched to Maths.
+			await new Promise((r) => setTimeout(r, 350));
+		}
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				week_start: '2026-12-14',
+				total_players: 1,
+				rows: [
+					{
+						rank: 1,
+						user_id: scope,
+						display_name: scope === 'P' ? 'Stale_Physics' : scope === 'M' ? 'Fresh_Maths' : 'Overall_Lead',
+						avatar_seed: scope,
+						prestige_count: 0,
+						level: 5,
+						metric_value: scope === 'M' ? 1550 : 900,
+						avg_elo: 1200,
+						elo_p: 1100,
+						elo_c: 1200,
+						elo_m: 1550,
+						verified_focus_mins: 180,
+						today_verified_mins: 60,
+						questions: 80,
+						best_streak: 7,
+						active_days: 4,
+						is_me: false
+					}
+				],
+				me: null
+			})
+		});
+	});
+
+	await openAppRoute(page, '/leaderboard');
+	await expect(page.getByText('Overall_Lead').first()).toBeVisible();
+
+	await page.getByRole('button', { name: 'Physics' }).click();
+	await page.getByRole('button', { name: 'Maths' }).click();
+	await expect(page.getByText('Fresh_Maths').first()).toBeVisible();
+	// Wait past the slow Physics response and verify it never overwrote Maths.
+	await page.waitForTimeout(450);
+	await expect(page.getByText('Fresh_Maths').first()).toBeVisible();
+	await expect(page.getByText('Stale_Physics')).toHaveCount(0);
+
+	// Mobile overflow check
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expectNoHorizontalOverflow(page);
+
+	// Settings Leaderboard & Privacy panel check
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await openAppRoute(page, '/settings');
+	await expect(page.getByRole('heading', { name: /Leaderboard & Privacy/i })).toBeVisible();
+
+	expect(errors).toEqual([]);
+});
+
+test('shows friendly setup guidance when get_leaderboard RPC is missing', async ({ page }) => {
+	await page.route('**/rest/v1/rpc/get_leaderboard', async (route) => {
+		await route.fulfill({
+			status: 404,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				code: 'PGRST202',
+				message: 'Could not find the function public.get_leaderboard(p_metric, p_scope, p_window) in the schema cache'
+			})
+		});
+	});
+
+	await openAppRoute(page, '/leaderboard');
+	await expect(page.getByText('Leaderboard Ready to Activate')).toBeVisible();
+	await expect(page.getByText(/supabase\/leaderboard\.sql/i)).toBeVisible();
+});

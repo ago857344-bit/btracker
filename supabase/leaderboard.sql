@@ -20,6 +20,39 @@ as $$
   select date_trunc('week', ts at time zone 'Asia/Kolkata')::date;
 $$;
 
+create or replace function public.btracker_safe_int(p_val text, p_default int default 0)
+returns int
+language plpgsql
+immutable
+as $$
+begin
+  if p_val is null or trim(p_val) = '' then
+    return p_default;
+  end if;
+  if trim(p_val) !~ '^-?\d+(\.\d+)?$' then
+    return p_default;
+  end if;
+  return round(trim(p_val)::numeric)::int;
+exception when others then
+  return p_default;
+end;
+$$;
+
+create or replace function public.btracker_safe_date(p_val text)
+returns date
+language plpgsql
+immutable
+as $$
+begin
+  if p_val is null or p_val !~ '^\d{4}-\d{2}-\d{2}$' then
+    return null;
+  end if;
+  return p_val::date;
+exception when others then
+  return null;
+end;
+$$;
+
 -- Helper: compute healthy-study credited minutes for a single session given
 -- minutes already credited earlier on the same IST day.
 -- Full credit (1.0x): 0-480 min (8h)
@@ -63,12 +96,21 @@ create policy "profiles read opted-in or own" on public.profiles
   for select using (auth.uid() = user_id or show_on_leaderboard = true);
 
 drop policy if exists "profiles update own" on public.profiles;
-create policy "profiles update own" on public.profiles
-  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
-
 drop policy if exists "profiles insert own" on public.profiles;
-create policy "profiles insert own" on public.profiles
-  for insert with check (auth.uid() = user_id);
+
+-- Direct client writes to profiles are revoked; mutations go through set_leaderboard_profile().
+revoke insert, update, delete on public.profiles from anon, authenticated;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'profiles_display_name_len_chk'
+  ) then
+    alter table public.profiles
+      add constraint profiles_display_name_len_chk
+      check (char_length(trim(display_name)) between 2 and 28);
+  end if;
+end $$;
 
 -- ── 2. Server-Verified Focus Sessions Ledger ────────────────────────────────
 create table if not exists public.focus_sessions (
@@ -125,18 +167,23 @@ create table if not exists public.leaderboard_current (
   solved_p            int not null default 0,
   solved_c            int not null default 0,
   solved_m            int not null default 0,
-  verified_focus_mins int not null default 0,
-  verified_focus_p    int not null default 0,
-  verified_focus_c    int not null default 0,
-  verified_focus_m    int not null default 0,
-  today_verified_mins int not null default 0,
-  today_ist_day       date not null default public.btracker_ist_date(now()),
-  season_score        int not null default 0,
-  flagged             boolean not null default false,
-  last_q_sync_at      timestamptz,
-  last_q_snapshot     int not null default 0,
-  updated_at          timestamptz not null default now()
+  verified_focus_mins  int not null default 0,
+  verified_focus_score numeric not null default 0,
+  verified_focus_p     int not null default 0,
+  verified_focus_c     int not null default 0,
+  verified_focus_m     int not null default 0,
+  today_verified_mins  int not null default 0,
+  today_ist_day        date not null default public.btracker_ist_date(now()),
+  season_score         int not null default 0,
+  flagged              boolean not null default false,
+  last_q_sync_at       timestamptz,
+  last_q_snapshot      int not null default 0,
+  updated_at           timestamptz not null default now()
 );
+
+-- Safe idempotent migration for databases created before verified_focus_score existed.
+alter table public.leaderboard_current
+  add column if not exists verified_focus_score numeric not null default 0;
 
 create index if not exists idx_lb_current_score on public.leaderboard_current (season_score desc) where not flagged;
 create index if not exists idx_lb_current_elo   on public.leaderboard_current (avg_elo desc) where not flagged and total_questions >= 30;
@@ -207,11 +254,63 @@ set search_path = public
 as $$
 declare
   v_clean text;
+  v_default text := 'Aspirant_' || substr(replace(p_user_id::text, '-', ''), 1, 4);
 begin
-  v_clean := left(trim(coalesce(nullif(p_fallback_name, ''), 'Aspirant_' || substr(replace(p_user_id::text, '-', ''), 1, 4))), 28);
+  v_clean := left(regexp_replace(trim(coalesce(p_fallback_name, '')), '[^a-zA-Z0-9 _.-]', '', 'g'), 28);
+  if char_length(v_clean) < 2 then
+    v_clean := v_default;
+  end if;
   insert into public.profiles (user_id, display_name, avatar_seed, show_on_leaderboard)
   values (p_user_id, v_clean, substr(replace(p_user_id::text, '-', ''), 1, 8), true)
   on conflict (user_id) do nothing;
+end;
+$$;
+
+create or replace function public.btracker_recalc_week_active_days(p_week date, p_user_id uuid)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_today date := public.btracker_ist_date(now());
+  v_data jsonb;
+  v_stat jsonb;
+  v_days date[] := array[]::date[];
+  v_key text;
+  v_obj jsonb;
+  v_day date;
+  v_q int;
+  v_count int := 0;
+begin
+  select data into v_data from public.tracker_state where user_id = p_user_id;
+  v_stat := case when v_data is not null and jsonb_typeof(v_data->'stat') = 'object' then v_data->'stat' else '{}'::jsonb end;
+
+  for v_key, v_obj in select key, value from jsonb_each(v_stat) loop
+    v_day := public.btracker_safe_date(v_key);
+    if v_day is not null and v_day >= p_week and v_day <= v_today and jsonb_typeof(v_obj) = 'object' then
+      v_q := greatest(0, public.btracker_safe_int(v_obj->>'P', 0))
+           + greatest(0, public.btracker_safe_int(v_obj->>'C', 0))
+           + greatest(0, public.btracker_safe_int(v_obj->>'M', 0));
+      if v_q > 0 then
+        v_days := array_append(v_days, v_day);
+      end if;
+    end if;
+  end loop;
+
+  select count(distinct d) into v_count
+  from (
+    select unnest(v_days) as d
+    union
+    select ist_day as d
+      from public.focus_sessions
+     where user_id = p_user_id
+       and week_start = p_week
+       and verified_mins > 0
+       and ist_day <= v_today
+  ) active;
+
+  return least(7, coalesce(v_count, 0));
 end;
 $$;
 
@@ -270,7 +369,13 @@ begin
 
   v_day := s.ist_day;
   v_week := s.week_start;
-  v_eff_end := least(now(), s.last_heartbeat_at + interval '15 minutes');
+  -- Tight heartbeat grace window: 2m for abandoned/auto-closed stale sessions,
+  -- 3m for normal stop/completion (3x the 60s client heartbeat interval).
+  if p_abandoned then
+    v_eff_end := least(now(), s.last_heartbeat_at + interval '2 minutes');
+  else
+    v_eff_end := least(now(), s.last_heartbeat_at + interval '3 minutes');
+  end if;
   if s.status = 'paused' and s.paused_at is not null then
     v_paused_extra := greatest(0, floor(extract(epoch from (v_eff_end - s.paused_at)))::int);
   end if;
@@ -308,27 +413,42 @@ begin
   if v_credit.credited_mins > 0 then
     perform public.btracker_ensure_profile(s.user_id);
 
-    insert into public.leaderboard_current (user_id, verified_focus_mins, today_verified_mins, today_ist_day, updated_at)
-    values (s.user_id, v_credit.credited_mins, v_credit.credited_mins, v_day, now())
+    insert into public.leaderboard_current (
+      user_id,
+      verified_focus_mins, verified_focus_score,
+      verified_focus_p, verified_focus_c, verified_focus_m,
+      today_verified_mins, today_ist_day, season_score, updated_at
+    )
+    values (
+      s.user_id,
+      v_credit.credited_mins, v_credit.weighted_score,
+      case when s.subject = 'P' then v_credit.credited_mins else 0 end,
+      case when s.subject = 'C' then v_credit.credited_mins else 0 end,
+      case when s.subject = 'M' then v_credit.credited_mins else 0 end,
+      v_credit.credited_mins, v_day, round(v_credit.weighted_score)::int, now()
+    )
     on conflict (user_id) do update
       set verified_focus_mins = leaderboard_current.verified_focus_mins + v_credit.credited_mins,
+          verified_focus_score = leaderboard_current.verified_focus_score + v_credit.weighted_score,
           verified_focus_p = leaderboard_current.verified_focus_p + case when s.subject = 'P' then v_credit.credited_mins else 0 end,
           verified_focus_c = leaderboard_current.verified_focus_c + case when s.subject = 'C' then v_credit.credited_mins else 0 end,
           verified_focus_m = leaderboard_current.verified_focus_m + case when s.subject = 'M' then v_credit.credited_mins else 0 end,
           today_verified_mins = case when leaderboard_current.today_ist_day = v_day then leaderboard_current.today_verified_mins + v_credit.credited_mins else v_credit.credited_mins end,
           today_ist_day = v_day,
-          season_score = leaderboard_current.season_score + round(v_credit.weighted_score)::int,
+          season_score = round(leaderboard_current.verified_focus_score + v_credit.weighted_score)::int + (leaderboard_current.total_questions * 2),
           updated_at = now();
 
     insert into public.leaderboard_weekly (
       week_start, user_id, week_verified_mins, week_focus_score,
-      week_focus_p, week_focus_c, week_focus_m, daily_cap_hit_at, updated_at
+      week_focus_p, week_focus_c, week_focus_m, week_active_days,
+      daily_cap_hit_at, updated_at
     )
     values (
       v_week, s.user_id, v_credit.credited_mins, v_credit.weighted_score,
       case when s.subject = 'P' then v_credit.credited_mins else 0 end,
       case when s.subject = 'C' then v_credit.credited_mins else 0 end,
       case when s.subject = 'M' then v_credit.credited_mins else 0 end,
+      public.btracker_recalc_week_active_days(v_week, s.user_id),
       case when v_credit.cap_hit then now() else null end,
       now()
     )
@@ -338,6 +458,7 @@ begin
           week_focus_p = leaderboard_weekly.week_focus_p + case when s.subject = 'P' then v_credit.credited_mins else 0 end,
           week_focus_c = leaderboard_weekly.week_focus_c + case when s.subject = 'C' then v_credit.credited_mins else 0 end,
           week_focus_m = leaderboard_weekly.week_focus_m + case when s.subject = 'M' then v_credit.credited_mins else 0 end,
+          week_active_days = public.btracker_recalc_week_active_days(v_week, s.user_id),
           daily_cap_hit_at = coalesce(leaderboard_weekly.daily_cap_hit_at, case when v_credit.cap_hit then now() else null end),
           updated_at = now();
 
@@ -501,7 +622,9 @@ begin
   v_name := null;
   if p_display_name is not null then
     v_name := left(regexp_replace(trim(p_display_name), '[^a-zA-Z0-9 _.-]', '', 'g'), 28);
-    if length(v_name) < 2 then v_name := null; end if;
+    if char_length(v_name) < 2 then
+      return jsonb_build_object('ok', false, 'error', 'Display name must be 2–28 letters, numbers, spaces, _, ., or -.');
+    end if;
   end if;
 
   update public.profiles
@@ -511,7 +634,7 @@ begin
    where user_id = v_uid
    returning * into v_row;
 
-  return to_jsonb(v_row);
+  return to_jsonb(v_row) || jsonb_build_object('ok', true);
 end;
 $$;
 
@@ -523,53 +646,101 @@ security definer
 set search_path = public
 as $$
 declare
-  d jsonb := coalesce(new.data, '{}'::jsonb);
-  g jsonb := coalesce(d->'gamification', '{}'::jsonb);
-  v_name text := nullif(trim(coalesce(d->'meta'->>'name', '')), '');
-  v_elo_p int := greatest(100, least(3000, coalesce((g->'elo'->>'P')::numeric, 300)::int));
-  v_elo_c int := greatest(100, least(3000, coalesce((g->'elo'->>'C')::numeric, 300)::int));
-  v_elo_m int := greatest(100, least(3000, coalesce((g->'elo'->>'M')::numeric, 300)::int));
+  d jsonb := case when new.data is not null and jsonb_typeof(new.data) = 'object' then new.data else '{}'::jsonb end;
+  g jsonb := case when jsonb_typeof(d->'gamification') = 'object' then d->'gamification' else '{}'::jsonb end;
+  v_elo_obj jsonb := case when jsonb_typeof(g->'elo') = 'object' then g->'elo' else '{}'::jsonb end;
+  v_prestige_obj jsonb := case when jsonb_typeof(g->'prestige') = 'object' then g->'prestige' else '{}'::jsonb end;
+  v_meta_obj jsonb := case when jsonb_typeof(d->'meta') = 'object' then d->'meta' else '{}'::jsonb end;
+  v_stat_obj jsonb := case when jsonb_typeof(d->'stat') = 'object' then d->'stat' else '{}'::jsonb end;
+  v_name text := nullif(trim(coalesce(v_meta_obj->>'name', '')), '');
+  v_elo_p int := greatest(100, least(3000, public.btracker_safe_int(v_elo_obj->>'P', 300)));
+  v_elo_c int := greatest(100, least(3000, public.btracker_safe_int(v_elo_obj->>'C', 300)));
+  v_elo_m int := greatest(100, least(3000, public.btracker_safe_int(v_elo_obj->>'M', 300)));
   v_avg_elo int := round((v_elo_p + v_elo_c + v_elo_m) / 3.0)::int;
-  v_xp int := greatest(0, coalesce((g->>'xp')::numeric, 0)::int);
-  v_level int := greatest(1, coalesce((g->>'level')::numeric, 1)::int);
-  v_prestige int := jsonb_array_length(coalesce(g->'prestige'->'history', '[]'::jsonb));
-  v_best_streak int := greatest(0, coalesce((d->'meta'->>'bestStreak')::numeric, 0)::int);
+  v_xp int := greatest(0, public.btracker_safe_int(g->>'xp', 0));
+  v_level int := greatest(1, public.btracker_safe_int(g->>'level', 1));
+  v_prestige_hist int := case when jsonb_typeof(v_prestige_obj->'history') = 'array' then jsonb_array_length(v_prestige_obj->'history') else 0 end;
+  v_prestige int := greatest(greatest(0, public.btracker_safe_int(v_prestige_obj->>'count', 0)), v_prestige_hist);
+  v_best_streak int := greatest(0, public.btracker_safe_int(v_meta_obj->>'bestStreak', 0));
+  v_today date := public.btracker_ist_date(now());
   v_week date := public.btracker_ist_week_start(now());
   v_solved_p int := 0;
   v_solved_c int := 0;
   v_solved_m int := 0;
   v_total_q int := 0;
   v_week_q int := 0;
+  v_week_sp int := 0;
+  v_week_sc int := 0;
+  v_week_sm int := 0;
   v_week_days int := 0;
+  v_streak_days int := 0;
+  v_cursor date;
+  v_day_p int;
+  v_day_c int;
+  v_day_m int;
+  v_day_sum int;
+  v_day_cap int;
+  v_scale numeric;
   v_prev_q int := 0;
   v_prev_sync timestamptz;
   v_flagged boolean := false;
   v_day_key text;
   v_day_obj jsonb;
+  v_parsed_day date;
+  v_active_dates date[] := array[]::date[];
 begin
   perform public.btracker_ensure_profile(new.user_id, v_name);
 
   -- Aggregate solved counts per subject from stat map (per day: { P, C, M })
-  for v_day_key, v_day_obj in select key, value from jsonb_each(coalesce(d->'stat', '{}'::jsonb)) loop
+  for v_day_key, v_day_obj in select key, value from jsonb_each(v_stat_obj) loop
     if jsonb_typeof(v_day_obj) = 'object' then
-      v_solved_p := v_solved_p + greatest(0, coalesce((v_day_obj->>'P')::numeric, 0)::int);
-      v_solved_c := v_solved_c + greatest(0, coalesce((v_day_obj->>'C')::numeric, 0)::int);
-      v_solved_m := v_solved_m + greatest(0, coalesce((v_day_obj->>'M')::numeric, 0)::int);
+      v_day_p := greatest(0, public.btracker_safe_int(v_day_obj->>'P', 0));
+      v_day_c := greatest(0, public.btracker_safe_int(v_day_obj->>'C', 0));
+      v_day_m := greatest(0, public.btracker_safe_int(v_day_obj->>'M', 0));
+      v_day_sum := v_day_p + v_day_c + v_day_m;
 
-      if v_day_key ~ '^\d{4}-\d{2}-\d{2}$' and v_day_key::date >= v_week then
-        v_week_days := v_week_days + 1;
-        -- Per-day healthy cap of 250 questions credited toward weekly leaderboard
-        v_week_q := v_week_q + least(
-          250,
-          greatest(0, coalesce((v_day_obj->>'P')::numeric, 0)::int) +
-          greatest(0, coalesce((v_day_obj->>'C')::numeric, 0)::int) +
-          greatest(0, coalesce((v_day_obj->>'M')::numeric, 0)::int)
-        );
+      v_solved_p := v_solved_p + v_day_p;
+      v_solved_c := v_solved_c + v_day_c;
+      v_solved_m := v_solved_m + v_day_m;
+
+      v_parsed_day := public.btracker_safe_date(v_day_key);
+      if v_parsed_day is not null and v_parsed_day <= v_today and v_day_sum > 0 then
+        v_active_dates := array_append(v_active_dates, v_parsed_day);
+
+        if v_parsed_day >= v_week then
+          -- Per-day healthy cap of 250 questions credited toward weekly leaderboard
+          v_day_cap := least(250, v_day_sum);
+          v_week_q := v_week_q + v_day_cap;
+          if v_day_sum <= 250 then
+            v_week_sp := v_week_sp + v_day_p;
+            v_week_sc := v_week_sc + v_day_c;
+            v_week_sm := v_week_sm + v_day_m;
+          else
+            v_scale := 250.0 / v_day_sum;
+            v_week_sp := v_week_sp + floor(v_day_p * v_scale)::int;
+            v_week_sc := v_week_sc + floor(v_day_c * v_scale)::int;
+            v_week_sm := v_week_sm + floor(v_day_m * v_scale)::int;
+          end if;
+        end if;
       end if;
     end if;
   end loop;
 
+  -- Compute current consecutive question-active streak ending today or yesterday (IST)
+  if v_today = any(v_active_dates) then
+    v_cursor := v_today;
+  elsif (v_today - 1) = any(v_active_dates) then
+    v_cursor := v_today - 1;
+  else
+    v_cursor := null;
+  end if;
+  while v_cursor is not null and v_cursor = any(v_active_dates) and v_streak_days < 3650 loop
+    v_streak_days := v_streak_days + 1;
+    v_cursor := v_cursor - 1;
+  end loop;
+
   v_total_q := v_solved_p + v_solved_c + v_solved_m;
+  v_best_streak := greatest(v_best_streak, v_streak_days);
 
   select last_q_snapshot, last_q_sync_at, flagged
     into v_prev_q, v_prev_sync, v_flagged
@@ -585,13 +756,13 @@ begin
 
   insert into public.leaderboard_current (
     user_id, avg_elo, elo_p, elo_c, elo_m, prestige_count,
-    total_xp, level, best_streak, total_questions,
+    total_xp, level, streak_days, best_streak, total_questions,
     solved_p, solved_c, solved_m, season_score,
     flagged, last_q_sync_at, last_q_snapshot, updated_at
   )
   values (
     new.user_id, v_avg_elo, v_elo_p, v_elo_c, v_elo_m, v_prestige,
-    v_xp, v_level, v_best_streak, v_total_q,
+    v_xp, v_level, v_streak_days, v_best_streak, v_total_q,
     v_solved_p, v_solved_c, v_solved_m, (v_total_q * 2),
     coalesce(v_flagged, false), now(), v_total_q, now()
   )
@@ -603,29 +774,44 @@ begin
         prestige_count = excluded.prestige_count,
         total_xp = excluded.total_xp,
         level = excluded.level,
+        streak_days = excluded.streak_days,
         best_streak = greatest(leaderboard_current.best_streak, excluded.best_streak),
         total_questions = excluded.total_questions,
         solved_p = excluded.solved_p,
         solved_c = excluded.solved_c,
         solved_m = excluded.solved_m,
-        season_score = leaderboard_current.verified_focus_mins + (excluded.total_questions * 2),
+        -- Preserve tapered 0.5x weighting via verified_focus_score!
+        season_score = round(leaderboard_current.verified_focus_score)::int + (excluded.total_questions * 2),
         flagged = coalesce(leaderboard_current.flagged, false) or excluded.flagged,
         last_q_sync_at = now(),
         last_q_snapshot = excluded.total_questions,
         updated_at = now();
 
+  v_week_days := public.btracker_recalc_week_active_days(v_week, new.user_id);
+
   insert into public.leaderboard_weekly (
-    week_start, user_id, week_questions, week_active_days, updated_at
+    week_start, user_id, week_questions,
+    week_solved_p, week_solved_c, week_solved_m,
+    week_active_days, updated_at
   )
   values (
-    v_week, new.user_id, v_week_q, least(7, v_week_days), now()
+    v_week, new.user_id, v_week_q,
+    v_week_sp, v_week_sc, v_week_sm,
+    least(7, v_week_days), now()
   )
   on conflict (week_start, user_id) do update
     set week_questions = excluded.week_questions,
-        week_active_days = greatest(leaderboard_weekly.week_active_days, excluded.week_active_days),
+        week_solved_p = excluded.week_solved_p,
+        week_solved_c = excluded.week_solved_c,
+        week_solved_m = excluded.week_solved_m,
+        week_active_days = excluded.week_active_days,
         updated_at = now();
 
   perform public.btracker_recalc_week_score(v_week, new.user_id);
+  return new;
+exception when others then
+  -- Never block a user's core tracker_state cloud save due to leaderboard projection issues.
+  raise warning 'btracker_sync_leaderboard_from_state skipped for %: %', new.user_id, sqlerrm;
   return new;
 end;
 $$;
@@ -676,6 +862,9 @@ as $$
       coalesce(w.week_score, 0) as week_score,
       coalesce(w.week_verified_mins, 0) as week_verified_mins,
       coalesce(w.week_questions, 0) as week_questions,
+      coalesce(w.week_solved_p, 0) as week_solved_p,
+      coalesce(w.week_solved_c, 0) as week_solved_c,
+      coalesce(w.week_solved_m, 0) as week_solved_m,
       coalesce(w.week_active_days, 0) as week_active_days,
       coalesce(w.week_focus_p, 0) as week_focus_p,
       coalesce(w.week_focus_c, 0) as week_focus_c,
@@ -694,25 +883,37 @@ as $$
       case
         when p_scope = 'P' and p_metric = 'elo' then elo_p
         when p_scope = 'P' and p_metric = 'focus' then case when p_window = 'week' then week_focus_p else verified_focus_p end
-        when p_scope = 'P' and p_metric = 'solved' then solved_p
+        when p_scope = 'P' and p_metric = 'solved' then case when p_window = 'week' then week_solved_p else solved_p end
         when p_scope = 'C' and p_metric = 'elo' then elo_c
         when p_scope = 'C' and p_metric = 'focus' then case when p_window = 'week' then week_focus_c else verified_focus_c end
-        when p_scope = 'C' and p_metric = 'solved' then solved_c
+        when p_scope = 'C' and p_metric = 'solved' then case when p_window = 'week' then week_solved_c else solved_c end
         when p_scope = 'M' and p_metric = 'elo' then elo_m
         when p_scope = 'M' and p_metric = 'focus' then case when p_window = 'week' then week_focus_m else verified_focus_m end
-        when p_scope = 'M' and p_metric = 'solved' then solved_m
+        when p_scope = 'M' and p_metric = 'solved' then case when p_window = 'week' then week_solved_m else solved_m end
         when p_metric = 'elo' then avg_elo
         when p_metric = 'focus' then case when p_window = 'week' then week_verified_mins else verified_focus_mins end
-        when p_metric = 'questions' then case when p_window = 'week' then week_questions else total_questions end
+        when p_metric = 'questions' or p_metric = 'solved' then case when p_window = 'week' then week_questions else total_questions end
         when p_metric = 'streak' then best_streak
         else case when p_window = 'week' then week_score else season_score end
-      end as metric_value
+      end as metric_value,
+      case
+        when p_scope = 'P' then case when p_window = 'week' then week_focus_p else verified_focus_p end
+        when p_scope = 'C' then case when p_window = 'week' then week_focus_c else verified_focus_c end
+        when p_scope = 'M' then case when p_window = 'week' then week_focus_m else verified_focus_m end
+        else case when p_window = 'week' then week_verified_mins else verified_focus_mins end
+      end as display_focus_mins,
+      case
+        when p_scope = 'P' then case when p_window = 'week' then week_solved_p else solved_p end
+        when p_scope = 'C' then case when p_window = 'week' then week_solved_c else solved_c end
+        when p_scope = 'M' then case when p_window = 'week' then week_solved_m else solved_m end
+        else case when p_window = 'week' then week_questions else total_questions end
+      end as display_questions
     from joined
     where (p_metric <> 'elo' or total_questions >= 30)
   ),
   ranked as (
     select
-      row_number() over (order by metric_value desc, updated_at asc) as rank,
+      row_number() over (order by metric_value desc, updated_at asc, user_id asc) as rank,
       *
     from (select s.*, c2.updated_at from scored s join public.leaderboard_current c2 on c2.user_id = s.user_id) x
   )
@@ -732,9 +933,9 @@ as $$
         'elo_p', elo_p,
         'elo_c', elo_c,
         'elo_m', elo_m,
-        'verified_focus_mins', case when p_window = 'week' then week_verified_mins else verified_focus_mins end,
+        'verified_focus_mins', display_focus_mins,
         'today_verified_mins', today_verified_mins,
-        'questions', case when p_window = 'week' then week_questions else total_questions end,
+        'questions', display_questions,
         'best_streak', best_streak,
         'active_days', week_active_days,
         'is_me', user_id = auth.uid()
@@ -756,6 +957,22 @@ as $$
     )
   );
 $$;
+
+-- Lock down internal SECURITY DEFINER helpers so clients cannot invoke them directly.
+revoke execute on function public.btracker_ensure_profile(uuid, text) from public, anon, authenticated;
+revoke execute on function public.btracker_recalc_week_active_days(date, uuid) from public, anon, authenticated;
+revoke execute on function public.btracker_recalc_week_score(date, uuid) from public, anon, authenticated;
+revoke execute on function public.btracker_finalize_session(uuid, boolean) from public, anon, authenticated;
+revoke execute on function public.btracker_sync_leaderboard_from_state() from public, anon, authenticated;
+
+-- Explicitly grant only intended client-facing RPCs.
+revoke execute on function public.start_focus_session(text, text) from public, anon;
+revoke execute on function public.heartbeat_focus_session(uuid) from public, anon;
+revoke execute on function public.pause_focus_session(uuid) from public, anon;
+revoke execute on function public.resume_focus_session(uuid) from public, anon;
+revoke execute on function public.end_focus_session(uuid) from public, anon;
+revoke execute on function public.set_leaderboard_profile(text, boolean) from public, anon;
+revoke execute on function public.get_leaderboard(text, text, text) from public;
 
 grant execute on function public.start_focus_session(text, text) to authenticated;
 grant execute on function public.heartbeat_focus_session(uuid) to authenticated;

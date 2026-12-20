@@ -10,6 +10,7 @@ import {
 	beginVerifiedFocusSession,
 	endVerifiedFocusSession,
 	pauseVerifiedFocusSession,
+	restoreVerifiedFocusHeartbeat,
 	resumeVerifiedFocusSession
 } from '$lib/services/leaderboard';
 
@@ -137,6 +138,7 @@ function loadSavedSession(): ActiveTimerSession {
 					s.phase = 'break';
 					s.remaining = s.shortLen * 60;
 					queueMicrotask(() => {
+						finishVerifiedWithToast();
 						if (get(hydration) === 'ready') {
 							logSession(completedLen, activity, snap);
 						} else {
@@ -315,6 +317,7 @@ function onCountdownComplete() {
 				s.countdownEndsAt = Date.now() + s.focusLen * 60 * 1000;
 				s.running = true;
 				startTicking();
+				void beginVerifiedFocusSession(s.subject, 'pomodoro');
 			}
 		} else {
 			if (shouldChime('break')) playChime('down');
@@ -378,6 +381,9 @@ function initTimer() {
 	if (initSession.running) {
 		startTicking();
 	}
+	if (initSession.tab === 'stopwatch' || (initSession.tab === 'focus' && initSession.phase === 'focus')) {
+		void restoreVerifiedFocusHeartbeat(initSession.running);
+	}
 
 	if (typeof document !== 'undefined') {
 		document.addEventListener('visibilitychange', () => {
@@ -408,7 +414,7 @@ export function primaryTimerAction() {
 	const holder: {
 		action:
 			| { kind: 'start'; subject: string | null; mode: 'pomodoro' | 'stopwatch' }
-			| { kind: 'resume' }
+			| { kind: 'resume'; subject: string | null; mode: 'pomodoro' | 'stopwatch' }
 			| { kind: 'pause' }
 			| null;
 	} = { action: null };
@@ -427,7 +433,7 @@ export function primaryTimerAction() {
 				startTicking();
 				holder.action = isFresh
 					? { kind: 'start', subject: s.subject, mode: 'stopwatch' }
-					: { kind: 'resume' };
+					: { kind: 'resume', subject: s.subject, mode: 'stopwatch' };
 			}
 		} else {
 			if (s.running) {
@@ -445,7 +451,7 @@ export function primaryTimerAction() {
 				if (s.tab === 'focus' && s.phase === 'focus') {
 					holder.action = isFresh
 						? { kind: 'start', subject: s.subject, mode: 'pomodoro' }
-						: { kind: 'resume' };
+						: { kind: 'resume', subject: s.subject, mode: 'pomodoro' };
 				}
 			}
 		}
@@ -456,7 +462,7 @@ export function primaryTimerAction() {
 	const action = holder.action;
 	if (action) {
 		if (action.kind === 'start') void beginVerifiedFocusSession(action.subject, action.mode);
-		else if (action.kind === 'resume') void resumeVerifiedFocusSession();
+		else if (action.kind === 'resume') void resumeVerifiedFocusSession(action.subject, action.mode);
 		else void pauseVerifiedFocusSession();
 	}
 }
@@ -565,7 +571,8 @@ export function stopSessionAction() {
 
 export function resetTimerAction(skipLog = false) {
 	stopTicking();
-	finishVerifiedWithToast();
+	if (skipLog) void endVerifiedFocusSession();
+	else finishVerifiedWithToast();
 	timerSession.update((s) => {
 		s.running = false;
 		s.countdownEndsAt = null;
@@ -621,11 +628,19 @@ export function aiStart(subject: string, seconds: number, chapter: string, mode:
 		saveSession(s);
 		return s;
 	});
+	void beginVerifiedFocusSession(subject, mode === 'stopwatch' ? 'stopwatch' : 'deep-work');
 }
 
 export function switchTimerTab(next: TimerTab) {
+	let endedFocus = false;
 	timerSession.update((s) => {
 		if (next === s.tab) return s;
+		if (
+			(s.tab === 'stopwatch' && (s.running || s.elapsed > 0 || s.sessionStartedEpochMin > 0)) ||
+			(s.tab === 'focus' && s.phase === 'focus' && (s.running || s.sessionStartedEpochMin > 0))
+		) {
+			endedFocus = true;
+		}
 		if (s.running) {
 			s.running = false;
 			stopTicking();
@@ -650,6 +665,7 @@ export function switchTimerTab(next: TimerTab) {
 		saveSession(s);
 		return s;
 	});
+	if (endedFocus) finishVerifiedWithToast();
 }
 
 export function setTimerSubject(sub: string | null) {

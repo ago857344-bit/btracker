@@ -49,14 +49,17 @@
 	import { createSectionViewHelper } from '$lib/state/sections';
 	import { currentUser } from '$lib/stores/auth';
 	import { fetchLeaderboard, updateLeaderboardProfile } from '$lib/services/leaderboard';
+	import { sanitizeDisplayName } from '$lib/state/leaderboard';
 
 	let lbHandle = '';
 	let lbVisible = true;
 	let lbSaving = false;
+	let lbLoadedUid: string | null = null;
+	$: lbCleanHandle = sanitizeDisplayName(lbHandle);
 
-	async function loadLeaderboardPrivacy() {
-		if (!$currentUser) return;
+	async function loadLeaderboardPrivacy(uid: string) {
 		const res = await fetchLeaderboard('overall', 'week', 'score');
+		if ($currentUser?.id !== uid) return;
 		if (res.data?.me) {
 			lbHandle = res.data.me.display_name || '';
 			lbVisible = res.data.me.show_on_leaderboard ?? true;
@@ -78,21 +81,34 @@
 	}
 
 	async function saveLeaderboardHandle() {
-		const trimmed = lbHandle.trim();
-		if (!$currentUser || trimmed.length < 2) return;
+		const cleaned = sanitizeDisplayName(lbHandle);
+		if (!$currentUser || cleaned.length < 2 || lbSaving) {
+			if ($currentUser && cleaned.length < 2) {
+				celebration.set('Handle must have at least 2 letters or numbers.');
+			}
+			return;
+		}
 		lbSaving = true;
-		const res = await updateLeaderboardProfile({ displayName: trimmed });
+		const res = await updateLeaderboardProfile({ displayName: cleaned });
 		lbSaving = false;
 		if (res.ok) {
-			lbHandle = res.profile?.display_name ?? trimmed;
+			lbHandle = res.profile?.display_name ?? cleaned;
 			celebration.set(`Leaderboard handle updated to "${lbHandle}".`);
 		} else if (res.error) {
 			celebration.set(res.error);
 		}
 	}
 
-	$: if ($currentUser && browser) {
-		void loadLeaderboardPrivacy();
+	$: if (browser) {
+		const uid = $currentUser?.id ?? null;
+		if (uid && uid !== lbLoadedUid) {
+			lbLoadedUid = uid;
+			void loadLeaderboardPrivacy(uid);
+		} else if (!uid && lbLoadedUid !== null) {
+			lbLoadedUid = null;
+			lbHandle = '';
+			lbVisible = true;
+		}
 	}
 
 	$: sec = createSectionViewHelper($tracker.ui, '/settings');
@@ -1519,7 +1535,7 @@
 					<button
 						type="button"
 						class="btn ghost"
-						disabled={lbSaving || lbHandle.trim().length < 2}
+						disabled={lbSaving || lbCleanHandle.length < 2}
 						on:click={saveLeaderboardHandle}
 					>
 						Save handle

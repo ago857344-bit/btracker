@@ -113,6 +113,20 @@
 				<span class="mp-cell l-{(idx * 7 + (idx % 3)) % 5}"></span>
 			{/each}
 		</div>
+	{:else if type === 'leaderboard-rank'}
+		<div class="mp-list">
+			<div class="mp-list-row">
+				<span class="mp-chip accent">#1</span>
+				<span class="mp-line w-65"></span>
+			</div>
+			<div class="mp-list-row">
+				<span class="mp-chip">#2</span>
+				<span class="mp-line w-55"></span>
+			</div>
+			{#if size !== '1x1'}
+				<div class="mp-bar"><i style="width: 62%"></i></div>
+			{/if}
+		</div>
 	{:else}
 		<!-- custom-card -->
 		<div class="mp-custom">

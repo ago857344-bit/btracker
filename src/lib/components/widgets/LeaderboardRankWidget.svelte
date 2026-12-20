@@ -5,6 +5,7 @@
 	import { fetchLeaderboard } from '$lib/services/leaderboard';
 	import {
 		HEALTHY_FOCUS_CAP_MINS,
+		HEALTHY_FOCUS_FULL_MINS,
 		formatVerifiedDuration,
 		type LeaderboardPayload
 	} from '$lib/state/leaderboard';
@@ -12,6 +13,21 @@
 	let loading = true;
 	let payload: LeaderboardPayload | null = null;
 	let error = '';
+	let mounted = false;
+	let lastUid: string | null | undefined = undefined;
+	let loadSeq = 0;
+
+	$: authUid = $currentUser?.id ?? null;
+	$: if (mounted && lastUid !== undefined && authUid !== lastUid) {
+		lastUid = authUid;
+		if (authUid) {
+			void loadWidget(true);
+		} else {
+			payload = null;
+			error = '';
+			loading = false;
+		}
+	}
 
 	$: rows = payload?.rows ?? [];
 	$: meRow = rows.find((r) => r.is_me) ?? null;
@@ -19,12 +35,24 @@
 	$: below = meRow ? rows.find((r) => r.rank === meRow.rank + 1) ?? null : null;
 	$: todayMins = payload?.me?.today_verified_mins ?? meRow?.today_verified_mins ?? 0;
 	$: capPct = Math.min(100, Math.round((todayMins / HEALTHY_FOCUS_CAP_MINS) * 100));
+	$: capHit = todayMins >= HEALTHY_FOCUS_CAP_MINS;
+	$: taper = todayMins >= HEALTHY_FOCUS_FULL_MINS && !capHit;
 
-	onMount(async () => {
-		const res = await fetchLeaderboard('overall', 'week', 'score');
+	async function loadWidget(force = false) {
+		const seq = ++loadSeq;
+		loading = true;
+		const res = await fetchLeaderboard('overall', 'week', 'score', force);
+		if (seq !== loadSeq) return;
 		payload = res.data;
 		error = res.error ?? '';
 		loading = false;
+	}
+
+	onMount(() => {
+		mounted = true;
+		lastUid = authUid;
+		if (authUid) void loadWidget();
+		else loading = false;
 	});
 </script>
 
@@ -77,7 +105,7 @@
 				<span>{formatVerifiedDuration(todayMins)} / 10h</span>
 			</div>
 			<div class="lb-w-track">
-				<div class="lb-w-fill" style="width: {capPct}%"></div>
+				<div class="lb-w-fill" class:taper class:cap-hit={capHit} style="width: {capPct}%"></div>
 			</div>
 		</div>
 
@@ -176,6 +204,12 @@
 		height: 100%;
 		border-radius: inherit;
 		background: linear-gradient(90deg, var(--accent), #10b981);
+	}
+	.lb-w-fill.taper {
+		background: linear-gradient(90deg, #f59e0b, #eab308);
+	}
+	.lb-w-fill.cap-hit {
+		background: #10b981;
 	}
 	.lb-w-empty {
 		display: flex;

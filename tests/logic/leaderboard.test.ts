@@ -42,6 +42,27 @@ describe('creditDailyFocusMins (healthy study caps)', () => {
 		expect(beyond.weightedScore).toBe(0);
 		expect(beyond.capHit).toBe(true);
 	});
+
+	it('handles exact boundaries, zero, negative, and non-finite inputs safely', () => {
+		expect(creditDailyFocusMins(HEALTHY_FOCUS_FULL_MINS, 0)).toEqual({
+			creditedMins: 0,
+			weightedScore: 0,
+			capHit: false,
+			remainingMins: 120
+		});
+		expect(creditDailyFocusMins(0, HEALTHY_FOCUS_CAP_MINS)).toEqual({
+			creditedMins: 600,
+			weightedScore: 480 + 60,
+			capHit: true,
+			remainingMins: 0
+		});
+		expect(creditDailyFocusMins(-50, Number.NaN)).toEqual({
+			creditedMins: 0,
+			weightedScore: 0,
+			capHit: false,
+			remainingMins: HEALTHY_FOCUS_CAP_MINS
+		});
+	});
 });
 
 describe('weekly score & formatting', () => {
@@ -50,6 +71,7 @@ describe('weekly score & formatting', () => {
 		expect(weeklyConsistencyMultiplier(3)).toBe(1.1);
 		expect(weeklyConsistencyMultiplier(5)).toBe(1.25);
 		expect(computeWeeklyScore(100, 50, 5)).toBe(Math.round((100 + 100) * 1.25));
+		expect(computeWeeklyScore(Number.NaN, -10, 0)).toBe(0);
 	});
 
 	it('formats durations, metrics, handles, and initials cleanly', () => {
@@ -60,7 +82,10 @@ describe('weekly score & formatting', () => {
 		expect(formatMetricValue('score', 342)).toBe('342 pts');
 		expect(formatMetricValue('streak', 12)).toBe('12d');
 		expect(sanitizeDisplayName('  Aarav_P <script>  ')).toBe('Aarav_P script');
+		expect(sanitizeDisplayName('!!!@@@###')).toBe('');
+		expect(sanitizeDisplayName('A'.repeat(40)).length).toBe(28);
 		expect(initialsOf('Aarav Sharma')).toBe('AS');
 		expect(initialsOf('Zen')).toBe('ZE');
+		expect(initialsOf('   ...  ')).toBe('A');
 	});
 });

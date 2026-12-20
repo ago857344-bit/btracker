@@ -1296,10 +1296,13 @@ function handleFocus() {
 	}
 }
 
+import { resetLeaderboardOnSignOut } from '$lib/services/leaderboard';
+
 function onSignOut() {
 	activeUserId = null;
 	clearTimeout(pushTimer);
 	syncStatus.set('idle');
+	resetLeaderboardOnSignOut();
 }
 
 /** Immediately flushes any pending cloud push without waiting for the debounce timer. */

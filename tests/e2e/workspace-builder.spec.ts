@@ -74,6 +74,7 @@ test('desktop: cancel discards changes and saving applies a custom workspace tha
 		'Focus',
 		'Revise',
 		'Stats',
+		'Leaderboard',
 		'Reminders',
 		'Settings'
 	]);
@@ -103,7 +104,7 @@ test('desktop: cancel discards changes and saving applies a custom workspace tha
 	const applied = await sidebarHrefs(page);
 	expect(applied).not.toContain('/review');
 	expect(applied).not.toContain('/dump');
-	expect(applied).toHaveLength(10);
+	expect(applied).toHaveLength(11);
 	await expect(page.getByText('Custom Workspace Active')).toBeVisible();
 	await expect(page.getByText(/Custom workspace saved/)).toBeVisible();
 
