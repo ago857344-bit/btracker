@@ -46,7 +46,17 @@ export type WorkspaceAiOperation =
 	| { op: 'resize_block'; href?: string; id: string; size: WidgetSizePreset }
 	| { op: 'move_block'; href?: string; id: string; position: 'top' | 'bottom' | number }
 	| { op: 'clear_section'; href?: string }
-	| { op: 'reset_section'; href?: string };
+	| { op: 'reset_section'; href?: string }
+	| { op: 'set_all_columns'; columns: 1 | 2 | 3 | 4; includeHome?: boolean }
+	| { op: 'remove_widget_everywhere'; id: string }
+	| {
+			op: 'pin_widget_to_sections';
+			id: string;
+			hrefs: string[];
+			size?: WidgetSizePreset;
+			position?: 'top' | 'bottom';
+	  }
+	| { op: 'reset_all_sections' };
 
 export interface WorkspaceAiTurn {
 	role: 'user' | 'assistant';
@@ -65,6 +75,7 @@ export interface ApplyAiResult {
 	draft: WorkspaceDraft;
 	activeSectionHref: string;
 	changes: string[];
+	sectionsTouched: string[];
 }
 
 function clampColumns(value: unknown, fallback: 1 | 2 | 3 | 4 = 3): 1 | 2 | 3 | 4 {
@@ -218,9 +229,104 @@ export function applyWorkspaceAiOperations(
 	let nextDraft: WorkspaceDraft = structuredClone(currentDraft);
 	let activeHref = resolveHref(explicitFocusSection) ?? currentSectionHref;
 	const changes: string[] = [];
+	const touched = new Set<string>();
+	const touch = (href: string) => {
+		if (ALL_NAV_HREFS.includes(href)) touched.add(href);
+	};
 
 	for (const op of operations) {
 		if (!op || typeof op !== 'object') continue;
+
+		if (op.op === 'reset_all_sections') {
+			const baseHome = initialWorkspaceDraft();
+			const resetSections: WorkspaceDraft['sections'] = {};
+			for (const href of Object.keys(SECTION_DEFINITIONS)) {
+				resetSections[href] = defaultSectionLayout(href);
+				touch(href);
+			}
+			touch('/');
+			nextDraft = {
+				...nextDraft,
+				visibleNav: [...ALL_NAV_HREFS],
+				hiddenNav: [],
+				columns: baseHome.columns,
+				widgets: baseHome.widgets,
+				sections: resetSections
+			};
+			changes.push('Reset all 12 pages to defaults');
+			continue;
+		}
+
+		if (op.op === 'set_all_columns') {
+			const cols = clampColumns(op.columns, 2);
+			const nextSections = { ...(nextDraft.sections ?? {}) };
+			if (op.includeHome !== false) {
+				nextDraft = { ...nextDraft, columns: cols };
+				touch('/');
+			}
+			for (const href of Object.keys(SECTION_DEFINITIONS)) {
+				const cur = normalizeSectionLayout(href, nextSections[href]);
+				nextSections[href] = { ...cur, columns: cols };
+				touch(href);
+			}
+			nextDraft = { ...nextDraft, sections: nextSections };
+			changes.push(`All pages: ${cols}-col grid`);
+			continue;
+		}
+
+		if (op.op === 'remove_widget_everywhere') {
+			const widgetId = resolveBlockIdentity('/', op.id, 'widget')?.id;
+			if (!widgetId) continue;
+			let count = 0;
+			const nextWidgets = nextDraft.widgets.filter((w) => w.type !== widgetId);
+			if (nextWidgets.length !== nextDraft.widgets.length) {
+				nextDraft = { ...nextDraft, widgets: nextWidgets };
+				touch('/');
+				count += 1;
+			}
+			const nextSections = { ...(nextDraft.sections ?? {}) };
+			for (const href of Object.keys(SECTION_DEFINITIONS)) {
+				const cur = normalizeSectionLayout(href, nextSections[href]);
+				const filtered = cur.blocks.filter((b) => !(b.kind === 'widget' && b.id === widgetId));
+				if (filtered.length !== cur.blocks.length) {
+					nextSections[href] = { ...cur, blocks: filtered };
+					touch(href);
+					count += 1;
+				}
+			}
+			nextDraft = { ...nextDraft, sections: nextSections };
+			if (count > 0) {
+				const title = NATIVE_WIDGET_REGISTRY[widgetId]?.title ?? widgetId;
+				changes.push(`Removed ${title} (${count} pages)`);
+			}
+			continue;
+		}
+
+		if (op.op === 'pin_widget_to_sections') {
+			const resolved = resolveBlockIdentity('/', op.id, 'widget');
+			if (!resolved || resolved.kind !== 'widget') continue;
+			const size = normalizeSize(op.size) ?? resolved.defaultSize;
+			const rawTargets = Array.isArray(op.hrefs) ? op.hrefs : [];
+			const targets = rawTargets.some((h) => h.trim().toLowerCase() === 'all')
+				? [...ALL_NAV_HREFS]
+				: rawTargets.map((h) => resolveHref(h)).filter((h): h is string => Boolean(h));
+			let pinnedCount = 0;
+			for (const href of Array.from(new Set(targets))) {
+				const existing = getSectionBlocks(nextDraft, href);
+				const filtered = existing.filter((b) => !(b.kind === 'widget' && b.id === resolved.id));
+				const nextBlocks =
+					op.position === 'top'
+						? [{ kind: 'widget' as const, id: resolved.id, size }, ...filtered]
+						: [...filtered, { kind: 'widget' as const, id: resolved.id, size }];
+				nextDraft = setSectionBlocks(nextDraft, href, nextBlocks);
+				touch(href);
+				pinnedCount += 1;
+			}
+			if (pinnedCount > 0) {
+				changes.push(`Pinned ${resolved.title} (${pinnedCount} pages)`);
+			}
+			continue;
+		}
 
 		if (op.op === 'switch_section') {
 			const target = resolveHref(op.href);
@@ -294,6 +400,7 @@ export function applyWorkspaceAiOperations(
 					}
 				};
 			}
+			touch(targetHref);
 			changes.push(`${toolLabel(targetHref)}: ${cols}-col grid`);
 			continue;
 		}
@@ -315,6 +422,7 @@ export function applyWorkspaceAiOperations(
 						[targetHref]: { ...cur, defaultView: matchedView.id }
 					}
 				};
+				touch(targetHref);
 				changes.push(`${toolLabel(targetHref)} opens on ${matchedView.label}`);
 			}
 			continue;
@@ -337,6 +445,7 @@ export function applyWorkspaceAiOperations(
 				});
 			}
 			nextDraft = setSectionBlocks(nextDraft, targetHref, built);
+			touch(targetHref);
 			changes.push(`Rearranged ${toolLabel(targetHref)} (${built.length} items)`);
 			continue;
 		}
@@ -357,6 +466,7 @@ export function applyWorkspaceAiOperations(
 			const nextBlocks = [...filtered];
 			nextBlocks.splice(pos, 0, { kind: resolved.kind, id: resolved.id, size });
 			nextDraft = setSectionBlocks(nextDraft, targetHref, nextBlocks);
+			touch(targetHref);
 			changes.push(
 				`${resolved.kind === 'widget' && targetHref !== '/' ? 'Pinned' : 'Added'} ${resolved.title}`
 			);
@@ -371,6 +481,7 @@ export function applyWorkspaceAiOperations(
 			const nextBlocks = existing.filter((b) => !(b.kind === resolved.kind && b.id === resolved.id));
 			if (nextBlocks.length !== existing.length) {
 				nextDraft = setSectionBlocks(nextDraft, targetHref, nextBlocks);
+				touch(targetHref);
 				changes.push(`Removed ${resolved.title}`);
 			}
 			continue;
@@ -391,6 +502,7 @@ export function applyWorkspaceAiOperations(
 			});
 			if (found) {
 				nextDraft = setSectionBlocks(nextDraft, targetHref, nextBlocks);
+				touch(targetHref);
 				changes.push(`${resolved.title} → ${nextSize.replace('x', '×')}`);
 			}
 			continue;
@@ -412,6 +524,7 @@ export function applyWorkspaceAiOperations(
 						: Math.max(0, Math.min(nextBlocks.length, Number(op.position) || 0));
 			nextBlocks.splice(dest, 0, moved);
 			nextDraft = setSectionBlocks(nextDraft, targetHref, nextBlocks);
+			touch(targetHref);
 			changes.push(`Moved ${resolved.title} ${op.position === 'top' ? 'to top' : op.position === 'bottom' ? 'to bottom' : `to #${dest + 1}`}`);
 			continue;
 		}
@@ -426,6 +539,7 @@ export function applyWorkspaceAiOperations(
 				);
 				nextDraft = setSectionBlocks(nextDraft, targetHref, kept);
 			}
+			touch(targetHref);
 			changes.push(`Cleared ${toolLabel(targetHref)}`);
 			continue;
 		}
@@ -434,6 +548,7 @@ export function applyWorkspaceAiOperations(
 			if (targetHref === '/') {
 				const baseHome = initialWorkspaceDraft();
 				nextDraft = { ...nextDraft, columns: baseHome.columns, widgets: baseHome.widgets };
+				touch('/');
 				changes.push('Reset Home defaults');
 			} else {
 				nextDraft = {
@@ -443,6 +558,7 @@ export function applyWorkspaceAiOperations(
 						[targetHref]: defaultSectionLayout(targetHref)
 					}
 				};
+				touch(targetHref);
 				changes.push(`Reset ${toolLabel(targetHref)} defaults`);
 			}
 		}
@@ -451,7 +567,8 @@ export function applyWorkspaceAiOperations(
 	return {
 		draft: nextDraft,
 		activeSectionHref: activeHref,
-		changes: Array.from(new Set(changes))
+		changes: Array.from(new Set(changes)),
+		sectionsTouched: Array.from(touched)
 	};
 }
 
@@ -486,52 +603,67 @@ function buildSystemInstruction(
 		})
 		.join('\n');
 
-	const currentSectionState =
-		activeSectionHref === '/'
-			? `Active section: / (Home), columns=${draft.columns}, widgets=${JSON.stringify(draft.widgets)}`
-			: `Active section: ${activeSectionHref}, config=${JSON.stringify(normalizeSectionLayout(activeSectionHref, draft.sections?.[activeSectionHref]))}`;
+	const allSectionsSnapshot = [
+		`/: cols=${draft.columns}, widgets=[${draft.widgets.map((w) => `${w.type}(${w.size})`).join(', ')}]`,
+		...Object.keys(SECTION_DEFINITIONS).map((href) => {
+			const cfg = normalizeSectionLayout(href, draft.sections?.[href]);
+			const viewPart = cfg.defaultView ? `, view=${cfg.defaultView}` : '';
+			const blocksPart = cfg.blocks.map((b) => (b.kind === 'widget' ? `w:${b.id}(${b.size})` : b.id)).join(', ');
+			return `${href}: cols=${cfg.columns}${viewPart}, blocks=[${blocksPart}]`;
+		})
+	].join('\n');
 
-	return `You are the Workspace Architect AI inside BTracker's full-screen Workspace Builder.
-Your job: chat concisely with the user and emit exact JSON operations to rearrange their sidebar pages and ANY section's canvas (Home or Log/Review/Plan/Tests/Study Dump/To Do/Focus/Revise/Stats/Reminders/Settings).
+	return `You are the whole-site Workspace Architect AI inside BTracker's full-screen Workspace Builder.
+Your job: architect the ENTIRE BTracker workspace — NOT just the currently open section. You can prune/reorder sidebar pages, simplify or rebuild Home AND every non-Home section (/log, /review, /plan, /tests, /dump, /todo, /focus, /revise, /stats, /reminders, /settings), change default sub-views, adjust column densities globally or per page, and add/remove/pin Bento widgets across ANY or ALL pages in one coordinated plan.
 
 USER TELEMETRY CONTEXT:
 - Physics Elo ${Math.floor(elo.P ?? SEASON_START_ELO)}, Chemistry Elo ${Math.floor(elo.C ?? SEASON_START_ELO)}, Maths Elo ${Math.floor(elo.M ?? SEASON_START_ELO)}
 - Active exam target: ${trackerState?.meta?.exam ?? 'Not set'}
 
-CURRENT WORKSPACE STATE:
+CURRENT ENTIRE WORKSPACE STATE:
+- Currently viewing on canvas: ${activeSectionHref}
 - Visible sidebar hrefs (in order): ${JSON.stringify(draft.visibleNav)}
 - Hidden sidebar hrefs: ${JSON.stringify(draft.hiddenNav)}
-- ${currentSectionState}
+- All 12 pages snapshot (native modules by id, pinned Bento widgets prefixed with "w:"):
+${allSectionsSnapshot}
 
 CATALOG:
 - Sidebar pages: ${catalogPages}
-- Pinnable Bento widgets (usable on Home '/' AND pinnable onto any other section): ${catalogWidgets}
+- Pinnable Bento widgets (usable on Home '/' AND pinnable onto ANY other section): ${catalogWidgets}
 - Non-Home section native modules:
 ${sectionCatalog}
 
 RESPONSE JSON SCHEMA (return ONLY valid JSON, no markdown):
 {
-  "reply": "Short friendly explanation (1-2 sentences) of what you changed or suggest.",
+  "reply": "Short friendly explanation (1-3 sentences) summarizing the site-wide changes you made.",
   "focusSection": "/optional-href-to-show-on-canvas",
   "operations": [
     { "op": "switch_section", "href": "/focus" },
-    { "op": "set_nav_visibility", "visible": ["/", "/focus", "/log", "/settings"], "order": ["/", "/focus", "/log", "/settings"] },
+    { "op": "set_nav_visibility", "visible": ["/", "/focus", "/log", "/todo", "/settings"], "order": ["/", "/focus", "/log", "/todo", "/settings"] },
+    { "op": "set_all_columns", "columns": 2, "includeHome": true },
+    { "op": "remove_widget_everywhere", "id": "quote" },
+    { "op": "pin_widget_to_sections", "id": "new-target", "hrefs": ["/", "/focus", "/revise", "/tests"], "size": "1x1", "position": "top" },
     { "op": "set_columns", "href": "/", "columns": 2 },
     { "op": "set_default_view", "href": "/plan", "view": "goals" },
-    { "op": "set_blocks", "href": "/", "blocks": [{ "kind": "widget", "id": "daily-progress", "size": "2x1" }] },
+    { "op": "set_blocks", "href": "/stats", "blocks": [{ "kind": "module", "id": "stats-rank", "size": "1x1" }, { "kind": "module", "id": "stats-weekly", "size": "2x1" }] },
     { "op": "add_block", "href": "/focus", "kind": "widget", "id": "new-target", "size": "1x1", "position": "top" },
     { "op": "remove_block", "href": "/stats", "kind": "module", "id": "stats-ai" },
     { "op": "resize_block", "href": "/", "id": "quote", "size": "2x1" },
     { "op": "move_block", "href": "/stats", "id": "stats-rank", "position": "top" },
     { "op": "clear_section", "href": "/" },
-    { "op": "reset_section", "href": "/focus" }
+    { "op": "reset_section", "href": "/focus" },
+    { "op": "reset_all_sections" }
   ]
 }
 
-RULES:
-- Never try to hide "/" or "/settings" (they are locked).
+WHOLE-SITE ARCHITECT RULES:
+- For broad goals (e.g. "focused command center", "minimal / distraction-free", "prune clutter across the site", "mock exam sprint", "revision setup", "rebuild everything"), ALWAYS architect the ENTIRE site in one turn:
+  1. Prune and reorder sidebar pages with "set_nav_visibility".
+  2. Rebuild Home "/" with "set_columns" and "set_blocks".
+  3. Prune clutter modules, tune columns, set defaultView, and pin/remove Bento widgets across ALL relevant non-Home pages (e.g., /focus, /stats, /plan, /log, /tests, /revise, /review, /todo, /dump, /reminders, /settings) using multiple "set_blocks" / "remove_block" / "pin_widget_to_sections" / "remove_widget_everywhere" ops.
+- Only limit changes to a single section when the user explicitly restricts the request to one specific page (e.g. "just change Focus", "only move Daily progress").
+- Never try to hide "/" or "/settings" (they are locked). "settings-workspace" is locked inside /settings.
 - Only use valid hrefs, widget IDs, and module IDs from the catalog above.
-- If the user asks about a specific section (e.g. "arrange my Focus page", "simplify Stats"), include "focusSection" (or switch_section) set to that href so the user sees it update live.
 - If the user asks for an opinion or question without wanting edits yet, return "operations": [].`;
 }
 
@@ -565,39 +697,146 @@ export function interpretWorkspaceLocally(
 		ops.push({ op: 'switch_section', href: targetHref });
 	}
 
-	// Column count requests: "2 columns", "3 cols", "make it 1 col"
+	const wantsEverywhere = /\b(everywhere|all pages|all sections|entire site|whole site|whole app|across all|across the site|across everything|site[- ]?wide|everything)\b/.test(lower);
+	const explicitSingleSection = targetHref !== activeSectionHref || /\b(only|just)\s+(on|in|for)?\s*(this|my)?\s*(page|section|tab|home|log|review|plan|tests|dump|to ?do|focus|revise|stats|reminders|settings)\b/.test(lower);
+
+	// Column count requests: "2 columns", "make all pages 2 cols"
 	const colMatch = lower.match(/\b([1-4])\s*(?:-?\s*)?(?:col|cols|column|columns)\b/);
 	if (colMatch) {
-		ops.push({ op: 'set_columns', href: targetHref, columns: Number(colMatch[1]) as 1 | 2 | 3 | 4 });
+		const cols = Number(colMatch[1]) as 1 | 2 | 3 | 4;
+		if (wantsEverywhere) {
+			ops.push({ op: 'set_all_columns', columns: cols, includeHome: true });
+		} else {
+			ops.push({ op: 'set_columns', href: targetHref, columns: cols });
+		}
 	}
 
 	// Reset or clear requests
-	if (/\b(reset|restore default|defaults)\b/.test(lower) && targetHref !== '/') {
-		ops.push({ op: 'reset_section', href: targetHref });
-	} else if (/\bclear\b/.test(lower)) {
+	if (/\b(reset|restore default|defaults)\b/.test(lower)) {
+		if (wantsEverywhere) {
+			ops.push({ op: 'reset_all_sections' });
+		} else {
+			ops.push({ op: 'reset_section', href: targetHref });
+		}
+	} else if (/\bclear\b/.test(lower) && !wantsEverywhere) {
 		ops.push({ op: 'clear_section', href: targetHref });
 	}
 
-	// Preset intents ("deep focus", "minimal", "focussed command center without distractions", "revision", "mock")
-	if (/\b(minimal|clean|distraction[- ]?free|distractions?|focuss?ed|deep focus|focus mode|less clutter)\b/.test(lower)) {
-		if (lower.includes('sidebar') || /\b(pages?|only show)\b/.test(lower) || targetHref === '/') {
+	// Whole-site preset intents ("deep focus", "minimal", "focussed command center", "prune", "revision", "mock")
+	if (/\b(minimal|clean|distraction[- ]?free|distractions?|focuss?ed|deep focus|focus mode|less clutter|prune|simplify|declutter|streamline)\b/.test(lower)) {
+		const wholeSite = wantsEverywhere || !explicitSingleSection || targetHref === '/';
+		if (wholeSite) {
 			ops.push({
 				op: 'set_nav_visibility',
 				visible: ['/', '/focus', '/log', '/todo', '/settings'],
 				order: ['/', '/focus', '/log', '/todo', '/settings']
 			});
-		}
-		if (targetHref === '/') {
-			ops.push({ op: 'set_columns', href: '/', columns: 2 });
+			ops.push({ op: 'set_all_columns', columns: 2, includeHome: true });
 			ops.push({
 				op: 'set_blocks',
 				href: '/',
 				blocks: [
 					{ kind: 'widget', id: 'daily-progress', size: '2x1' },
 					{ kind: 'widget', id: 'up-next', size: '1x1' },
-					{ kind: 'widget', id: 'quote', size: '1x1' }
+					{ kind: 'widget', id: 'new-target', size: '1x1' }
 				]
 			});
+			ops.push({
+				op: 'set_blocks',
+				href: '/focus',
+				blocks: [
+					{ kind: 'module', id: 'focus-toolbar', size: '2x1' },
+					{ kind: 'module', id: 'focus-stage', size: '2x2' },
+					{ kind: 'module', id: 'focus-goal', size: '1x1' },
+					{ kind: 'module', id: 'focus-kpis', size: '1x1' }
+				]
+			});
+			ops.push({
+				op: 'set_blocks',
+				href: '/log',
+				blocks: [
+					{ kind: 'module', id: 'log-summary', size: '2x1' },
+					{ kind: 'module', id: 'log-instant', size: '1x1' },
+					{ kind: 'module', id: 'log-subjects', size: '2x1' }
+				]
+			});
+			ops.push({
+				op: 'set_blocks',
+				href: '/todo',
+				blocks: [
+					{ kind: 'module', id: 'todo-quick-add', size: '2x1' },
+					{ kind: 'module', id: 'todo-list', size: '2x2' }
+				]
+			});
+			ops.push({
+				op: 'set_blocks',
+				href: '/plan',
+				blocks: [
+					{ kind: 'module', id: 'plan-toolbar', size: '2x1' },
+					{ kind: 'module', id: 'plan-tasks', size: '2x1' },
+					{ kind: 'module', id: 'plan-timetable', size: '1x1' }
+				]
+			});
+			ops.push({
+				op: 'set_blocks',
+				href: '/stats',
+				blocks: [
+					{ kind: 'module', id: 'stats-rank', size: '1x1' },
+					{ kind: 'module', id: 'stats-weekly', size: '2x1' },
+					{ kind: 'module', id: 'stats-momentum', size: '1x1' }
+				]
+			});
+			ops.push({
+				op: 'set_blocks',
+				href: '/tests',
+				blocks: [
+					{ kind: 'module', id: 'tests-kpis', size: '2x1' },
+					{ kind: 'module', id: 'tests-list', size: '2x2' }
+				]
+			});
+			ops.push({
+				op: 'set_blocks',
+				href: '/revise',
+				blocks: [
+					{ kind: 'module', id: 'revise-kpis', size: '2x1' },
+					{ kind: 'module', id: 'revise-chapters', size: '2x2' }
+				]
+			});
+			ops.push({
+				op: 'set_blocks',
+				href: '/review',
+				blocks: [
+					{ kind: 'module', id: 'review-kpis', size: '2x1' },
+					{ kind: 'module', id: 'review-queue', size: '2x2' }
+				]
+			});
+			ops.push({
+				op: 'set_blocks',
+				href: '/dump',
+				blocks: [
+					{ kind: 'module', id: 'dump-scratchpad', size: '2x1' },
+					{ kind: 'module', id: 'dump-files', size: '2x2' }
+				]
+			});
+			ops.push({
+				op: 'set_blocks',
+				href: '/reminders',
+				blocks: [
+					{ kind: 'module', id: 'reminders-overdue', size: '2x1' },
+					{ kind: 'module', id: 'reminders-today', size: '2x1' }
+				]
+			});
+			ops.push({
+				op: 'set_blocks',
+				href: '/settings',
+				blocks: [
+					{ kind: 'module', id: 'settings-profile', size: '1x1' },
+					{ kind: 'module', id: 'settings-appearance', size: '1x1' },
+					{ kind: 'module', id: 'settings-workspace', size: '2x1' },
+					{ kind: 'module', id: 'settings-data', size: '2x1' }
+				]
+			});
+			targetHref = '/';
 		} else if (targetHref === '/focus') {
 			ops.push({ op: 'set_columns', href: '/focus', columns: 2 });
 			ops.push({
@@ -610,23 +849,46 @@ export function interpretWorkspaceLocally(
 				]
 			});
 		}
-	} else if (/\b(revision|revise|mock|exam|test)\b/.test(lower) && /\b(layout|workspace|set up|setup|focus on|prioriti)\b/.test(lower)) {
-		if (targetHref === '/') {
-			ops.push({
-				op: 'set_nav_visibility',
-				visible: ['/', '/revise', '/review', '/tests', '/log', '/stats', '/settings']
-			});
-			ops.push({
-				op: 'set_blocks',
-				href: '/',
-				blocks: [
-					{ kind: 'widget', id: 'revision-due', size: '2x1' },
-					{ kind: 'widget', id: 'new-target', size: '1x1' },
-					{ kind: 'widget', id: 'subjects', size: '2x1' },
-					{ kind: 'widget', id: 'standing', size: '1x1' }
-				]
-			});
-		}
+	} else if (/\b(revision|revise|mock|exam|test)\b/.test(lower) && /\b(layout|workspace|set up|setup|focus on|prioriti|optimi|everything|site|all)\b/.test(lower)) {
+		ops.push({
+			op: 'set_nav_visibility',
+			visible: ['/', '/revise', '/review', '/tests', '/plan', '/log', '/stats', '/settings'],
+			order: ['/', '/revise', '/review', '/tests', '/plan', '/log', '/stats', '/settings']
+		});
+		ops.push({
+			op: 'set_blocks',
+			href: '/',
+			blocks: [
+				{ kind: 'widget', id: 'revision-due', size: '2x1' },
+				{ kind: 'widget', id: 'new-target', size: '1x1' },
+				{ kind: 'widget', id: 'subjects', size: '2x1' },
+				{ kind: 'widget', id: 'standing', size: '1x1' }
+			]
+		});
+		ops.push({ op: 'set_default_view', href: '/plan', view: 'goals' });
+		ops.push({ op: 'pin_widget_to_sections', id: 'new-target', hrefs: ['/revise', '/tests', '/review'], size: '1x1', position: 'top' });
+		ops.push({
+			op: 'set_blocks',
+			href: '/stats',
+			blocks: [
+				{ kind: 'module', id: 'stats-rank', size: '1x1' },
+				{ kind: 'module', id: 'stats-academic', size: '2x1' },
+				{ kind: 'module', id: 'stats-deep', size: '2x1' },
+				{ kind: 'module', id: 'stats-velocity', size: '1x1' }
+			]
+		});
+		ops.push({
+			op: 'set_blocks',
+			href: '/tests',
+			blocks: [
+				{ kind: 'widget', id: 'new-target', size: '1x1' },
+				{ kind: 'module', id: 'tests-kpis', size: '2x1' },
+				{ kind: 'module', id: 'tests-trend', size: '2x1' },
+				{ kind: 'module', id: 'tests-diagnostics', size: '2x1' },
+				{ kind: 'module', id: 'tests-mistake-sheet', size: '2x2' }
+			]
+		});
+		targetHref = '/';
 	}
 
 	// Pin or add widgets/modules explicitly named
@@ -647,16 +909,30 @@ export function interpretWorkspaceLocally(
 		const wType = w.type.toLowerCase();
 		if (lower.includes(wTitle) || lower.includes(wType)) {
 			if (wantsRemove && !wantsAdd) {
-				ops.push({ op: 'remove_block', href: targetHref, kind: 'widget', id: w.type });
+				if (wantsEverywhere) {
+					ops.push({ op: 'remove_widget_everywhere', id: w.type });
+				} else {
+					ops.push({ op: 'remove_block', href: targetHref, kind: 'widget', id: w.type });
+				}
 			} else if (wantsAdd || wantsTop || wantsBottom) {
-				ops.push({
-					op: 'add_block',
-					href: targetHref,
-					kind: 'widget',
-					id: w.type,
-					size: sizeWanted,
-					position: wantsTop ? 'top' : wantsBottom ? 'bottom' : undefined
-				});
+				if (wantsEverywhere) {
+					ops.push({
+						op: 'pin_widget_to_sections',
+						id: w.type,
+						hrefs: ['all'],
+						size: sizeWanted,
+						position: wantsTop ? 'top' : 'bottom'
+					});
+				} else {
+					ops.push({
+						op: 'add_block',
+						href: targetHref,
+						kind: 'widget',
+						id: w.type,
+						size: sizeWanted,
+						position: wantsTop ? 'top' : wantsBottom ? 'bottom' : undefined
+					});
+				}
 			} else if (sizeWanted) {
 				ops.push({ op: 'resize_block', href: targetHref, id: w.type, size: sizeWanted });
 			}
@@ -717,14 +993,18 @@ export function interpretWorkspaceLocally(
 
 	if (ops.length === 0) {
 		return {
-			reply: `Tell me what you want to rearrange — for example, "Make Home a 2-column distraction-free setup", "Hide Tests from sidebar", or "Pin Daily progress to the top of Focus".`,
+			reply: `Ask me to redesign your entire site — e.g., "Build a minimal distraction-free site across all pages", "Optimize everything for mock tests & revision", "Remove Daily quote everywhere", or "Pin New target on all pages".`,
 			operations: [],
 			source: 'local'
 		};
 	}
 
+	const multiOpCount = ops.filter((o) => o.op === 'set_blocks' || o.op === 'set_all_columns' || o.op === 'pin_widget_to_sections' || o.op === 'remove_widget_everywhere' || o.op === 'reset_all_sections').length;
 	return {
-		reply: `Updated ${toolLabel(targetHref)} based on your request.`,
+		reply:
+			multiOpCount > 1
+				? `Rebuilt your sidebar and pruned sections across the entire site to match your request.`
+				: `Updated ${toolLabel(targetHref)} based on your request.`,
 		focusSection: targetHref,
 		operations: ops,
 		source: 'local'

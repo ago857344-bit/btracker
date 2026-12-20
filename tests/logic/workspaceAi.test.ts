@@ -68,17 +68,56 @@ describe('interpretWorkspaceLocally', () => {
 		expect(applied.draft.hiddenNav).toContain('/review');
 	});
 
-	it('handles focussed/distractions phrasing for minimal Home fallback', () => {
+	it('handles focussed/distractions phrasing by pruning sidebar and all 12 sections across the site', () => {
 		const draft = initialWorkspaceDraft();
 		const plan = interpretWorkspaceLocally(
 			'I want a focussed command center without many distractions',
 			draft,
-			'/'
+			'/settings'
 		);
-		expect(plan.operations.length).toBeGreaterThan(0);
-		const applied = applyWorkspaceAiOperations(draft, '/', plan.operations, plan.focusSection);
+		expect(plan.operations.length).toBeGreaterThan(5);
+		const applied = applyWorkspaceAiOperations(draft, '/settings', plan.operations, plan.focusSection);
 		expect(applied.draft.columns).toBe(2);
 		expect(applied.draft.visibleNav).toEqual(['/', '/focus', '/log', '/todo', '/settings']);
+		expect(applied.sectionsTouched.length).toBe(12);
+		expect(applied.draft.sections?.['/focus']?.blocks.length).toBeLessThan(6);
+		expect(applied.draft.sections?.['/stats']?.blocks.length).toBeLessThan(6);
+		expect(
+			applied.draft.sections?.['/settings']?.blocks.some(
+				(b) => b.kind === 'module' && b.id === 'settings-workspace'
+			)
+		).toBe(true);
+	});
+
+	it('supports site-wide ops: pin_widget_to_sections, remove_widget_everywhere, set_all_columns, reset_all_sections', () => {
+		const draft = initialWorkspaceDraft();
+		const res1 = applyWorkspaceAiOperations(draft, '/', [
+			{ op: 'set_all_columns', columns: 2, includeHome: true },
+			{ op: 'pin_widget_to_sections', id: 'new-target', hrefs: ['all'], size: '1x1', position: 'top' }
+		]);
+		expect(res1.draft.columns).toBe(2);
+		expect(res1.draft.sections?.['/focus']?.columns).toBe(2);
+		expect(res1.draft.sections?.['/focus']?.blocks[0]).toEqual({
+			kind: 'widget',
+			id: 'new-target',
+			size: '1x1'
+		});
+		expect(res1.draft.sections?.['/stats']?.blocks[0]).toEqual({
+			kind: 'widget',
+			id: 'new-target',
+			size: '1x1'
+		});
+
+		const res2 = applyWorkspaceAiOperations(res1.draft, '/', [
+			{ op: 'remove_widget_everywhere', id: 'new-target' }
+		]);
+		expect(res2.draft.widgets.some((w) => w.type === 'new-target')).toBe(false);
+		expect(res2.draft.sections?.['/focus']?.blocks.some((b) => b.kind === 'widget' && b.id === 'new-target')).toBe(false);
+		expect(res2.draft.sections?.['/stats']?.blocks.some((b) => b.kind === 'widget' && b.id === 'new-target')).toBe(false);
+
+		const res3 = applyWorkspaceAiOperations(res2.draft, '/', [{ op: 'reset_all_sections' }]);
+		expect(res3.draft.visibleNav.length).toBe(12);
+		expect(res3.sectionsTouched.length).toBe(12);
 	});
 });
 

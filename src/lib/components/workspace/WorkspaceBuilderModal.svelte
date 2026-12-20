@@ -103,6 +103,7 @@
 		role: 'user' | 'assistant';
 		text: string;
 		changes?: string[];
+		sectionsTouched?: string[];
 		source?: 'ai' | 'local';
 		fallbackReason?: string;
 	}
@@ -1212,14 +1213,14 @@
 
 	$: aiSuggestions = isHomeSection
 		? [
-				'Make Home a 2-col distraction-free setup',
-				'Prioritize revision, mocks & weak subjects',
-				'Make Daily progress 2×2 & hide Study Dump'
+				'Build a minimal distraction-free site across all pages',
+				'Optimize every section for mock tests & revision',
+				'Remove Daily quote everywhere & set all pages to 2 cols'
 			]
 		: [
-				`Simplify ${activeTool.shortLabel} for deep focus in 2 cols`,
-				`Pin Daily progress to the top of ${activeTool.shortLabel}`,
-				`Reset ${activeTool.shortLabel} to defaults`
+				`Prune clutter across all pages & focus ${activeTool.shortLabel}`,
+				`Pin New target across all core sections`,
+				`Reset all pages to defaults`
 			];
 
 	async function sendAiPrompt(override?: string) {
@@ -1253,7 +1254,10 @@
 			if (changed) {
 				commitDraft(applied.draft, {
 					cue: 'drop',
-					toast: applied.changes[0] ?? 'AI rearranged workspace.',
+					toast:
+						applied.sectionsTouched.length > 1
+							? `Rebuilt ${applied.sectionsTouched.length} pages across your site`
+							: (applied.changes[0] ?? 'AI rearranged workspace.'),
 					undoable: true
 				});
 			} else if (applied.changes.length > 0) {
@@ -1266,6 +1270,7 @@
 					role: 'assistant',
 					text: plan.reply,
 					changes: applied.changes,
+					sectionsTouched: applied.sectionsTouched,
 					source: plan.source,
 					fallbackReason: plan.fallbackReason
 				}
@@ -2413,7 +2418,7 @@
 										<span class="ai-welcome-orb"><NavIcon name="sparkles" size={18} /></span>
 										<h5>Workspace AI Architect</h5>
 										<p>
-											Tell me how you study — I can hide distractions, reorder pages, switch section tabs, pin widgets onto any page, or rebuild your layout live.
+											Tell me your workflow — I architect the entire site: pruning sidebar pages, stripping clutter across all 12 sections, and adding or removing widgets everywhere live.
 										</p>
 									</div>
 								{/if}
@@ -2433,8 +2438,31 @@
 											{/if}
 											{#if msg.changes && msg.changes.length > 0}
 												<div class="ai-changes">
-													{#each msg.changes as ch}
+													{#each msg.changes.slice(0, 6) as ch}
 														<span class="ai-change-chip">{ch}</span>
+													{/each}
+													{#if msg.changes.length > 6}
+														<span class="ai-change-chip">+{msg.changes.length - 6} more</span>
+													{/if}
+												</div>
+											{/if}
+											{#if msg.role === 'assistant' && msg.sectionsTouched && msg.sectionsTouched.length > 1}
+												<div class="ai-touched-row" aria-label="Jump to updated pages">
+													<span class="ai-touched-label">Updated pages:</span>
+													{#each msg.sectionsTouched as href}
+														{@const touchedTool = NAV_TOOLS.find((t) => t.href === href)}
+														<button
+															type="button"
+															class="ai-touched-chip"
+															class:active={activeSectionHref === href}
+															on:click={() => {
+																activeSectionHref = href;
+																selectedBlockKey = null;
+																glassCue('detent');
+															}}
+														>
+															{touchedTool?.shortLabel ?? href}
+														</button>
 													{/each}
 												</div>
 											{/if}
@@ -4551,6 +4579,35 @@
 		background: color-mix(in srgb, var(--accent) 13%, transparent);
 		color: var(--accent);
 		border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+	}
+	.ai-touched-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.24rem;
+	}
+	.ai-touched-label {
+		font-size: 0.56rem;
+		font-weight: 700;
+		color: var(--text-muted);
+		margin-right: 0.1rem;
+	}
+	.ai-touched-chip {
+		padding: 0.1rem 0.38rem;
+		border-radius: 999px;
+		border: 1px solid var(--border-subtle);
+		background: color-mix(in srgb, var(--surface-canvas) 75%, transparent);
+		color: var(--text-secondary);
+		font-size: 0.56rem;
+		font-weight: 750;
+		font-family: inherit;
+		cursor: pointer;
+	}
+	.ai-touched-chip:hover,
+	.ai-touched-chip.active {
+		color: var(--accent);
+		border-color: color-mix(in srgb, var(--accent) 50%, var(--border-subtle));
+		background: color-mix(in srgb, var(--accent) 12%, transparent);
 	}
 	.ai-undo-inline {
 		align-self: flex-start;
