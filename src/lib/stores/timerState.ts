@@ -6,6 +6,20 @@ import { notifyUser } from '$lib/utils/notifications';
 import { formatClock } from '$lib/state/dates';
 import { DEFAULT_POMODORO } from '$lib/state/defaults';
 import { applySessionBoost, setRolloverBlockProbe } from '$lib/stores/timer-bridge';
+import {
+	beginVerifiedFocusSession,
+	endVerifiedFocusSession,
+	pauseVerifiedFocusSession,
+	resumeVerifiedFocusSession
+} from '$lib/services/leaderboard';
+
+function finishVerifiedWithToast() {
+	void endVerifiedFocusSession().then((res) => {
+		if (res?.capHit) {
+			celebration.set('Daily leaderboard cap reached (10h) — great work, rest up for tomorrow!');
+		}
+	});
+}
 
 export type TimerTab = 'focus' | 'stopwatch' | 'short' | 'long';
 export type TimerPhase = 'focus' | 'break';
@@ -272,6 +286,7 @@ function onCountdownComplete() {
 		if (s.tab === 'focus' && s.phase === 'focus') {
 			const completedMinutes = Math.max(s.focusLen, s.activeLen || s.focusLen);
 			logSession(completedMinutes, s.focusKind === 'questions' ? 'Focus · Questions' : s.focusKind === 'revision' ? 'Focus · Revision' : 'Focus · Theory', s);
+			finishVerifiedWithToast();
 			if (shouldChime('focus')) playChime('up');
 			if (typeof document !== 'undefined' && document.hidden) {
 				notifyUser('🎯 Focus session complete!', {
@@ -390,40 +405,66 @@ if (browser) {
 /* ---------------- Exported Controller Functions ---------------- */
 
 export function primaryTimerAction() {
+	const holder: {
+		action:
+			| { kind: 'start'; subject: string | null; mode: 'pomodoro' | 'stopwatch' }
+			| { kind: 'resume' }
+			| { kind: 'pause' }
+			| null;
+	} = { action: null };
 	timerSession.update((s) => {
 		if (s.tab === 'stopwatch') {
 			if (s.running) {
 				s.running = false;
 				stopTicking();
 				s.countUpStartedAt = null;
+				holder.action = { kind: 'pause' };
 			} else {
+				const isFresh = s.elapsed === 0 && !s.sessionStartedEpochMin;
 				s.sessionStartedEpochMin = s.sessionStartedEpochMin || Math.floor(Date.now() / 60000);
 				s.countUpStartedAt = Date.now() - s.elapsed * 1000;
 				s.running = true;
 				startTicking();
+				holder.action = isFresh
+					? { kind: 'start', subject: s.subject, mode: 'stopwatch' }
+					: { kind: 'resume' };
 			}
 		} else {
 			if (s.running) {
 				s.running = false;
 				stopTicking();
 				s.countdownEndsAt = null;
+				if (s.tab === 'focus' && s.phase === 'focus') holder.action = { kind: 'pause' };
 			} else {
+				const isFresh = !s.sessionStartedEpochMin;
 				s.sessionStartedEpochMin = s.sessionStartedEpochMin || Math.floor(Date.now() / 60000);
 				if (s.remaining <= 0) s.remaining = s.activeLen * 60;
 				s.countdownEndsAt = Date.now() + s.remaining * 1000;
 				s.running = true;
 				startTicking();
+				if (s.tab === 'focus' && s.phase === 'focus') {
+					holder.action = isFresh
+						? { kind: 'start', subject: s.subject, mode: 'pomodoro' }
+						: { kind: 'resume' };
+				}
 			}
 		}
 		computeDerived(s);
 		saveSession(s);
 		return s;
 	});
+	const action = holder.action;
+	if (action) {
+		if (action.kind === 'start') void beginVerifiedFocusSession(action.subject, action.mode);
+		else if (action.kind === 'resume') void resumeVerifiedFocusSession();
+		else void pauseVerifiedFocusSession();
+	}
 }
 
 export function startFocusSession(minutes = 25) {
 	if (!Number.isFinite(minutes)) return;
 	stopTicking();
+	let startedSubject: string | null = null;
 	timerSession.update((s) => {
 		const length = Math.max(1, Math.min(240, Math.round(minutes)));
 		s.tab = 'focus';
@@ -434,11 +475,13 @@ export function startFocusSession(minutes = 25) {
 		s.sessionStartedEpochMin = Math.floor(Date.now() / 60000);
 		s.countdownEndsAt = Date.now() + length * 60 * 1000;
 		s.running = true;
+		startedSubject = s.subject;
 		startTicking();
 		computeDerived(s);
 		saveSession(s);
 		return s;
 	});
+	void beginVerifiedFocusSession(startedSubject, 'deep-work');
 }
 
 export function beginCountdown(seconds: number) {
@@ -480,6 +523,7 @@ export function addFiveMinutes() {
 
 export function stopSessionAction() {
 	stopTicking();
+	finishVerifiedWithToast();
 	timerSession.update((s) => {
 		s.running = false;
 		s.countdownEndsAt = null;
@@ -521,6 +565,7 @@ export function stopSessionAction() {
 
 export function resetTimerAction(skipLog = false) {
 	stopTicking();
+	finishVerifiedWithToast();
 	timerSession.update((s) => {
 		s.running = false;
 		s.countdownEndsAt = null;

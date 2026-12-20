@@ -705,6 +705,42 @@ export const SECTION_DEFINITIONS: Record<string, SectionDefinition> = {
 			}
 		]
 	},
+	'/leaderboard': {
+		href: '/leaderboard',
+		defaultColumns: 2,
+		modules: [
+			{
+				id: 'leaderboard-cap',
+				href: '/leaderboard',
+				title: 'Verified Focus Daily Cap Bar',
+				eyebrow: 'Healthy Study',
+				description: 'Daily server-verified focus progress toward the 8h taper and 10h cap.',
+				category: 'progress',
+				icon: 'focus',
+				defaultSize: '2x1'
+			},
+			{
+				id: 'leaderboard-podium',
+				href: '/leaderboard',
+				title: 'Top 3 Podium',
+				eyebrow: 'Leaders',
+				description: 'Top three aspirants with prestige badges and verified focus.',
+				category: 'analytics',
+				icon: 'trophy',
+				defaultSize: '2x1'
+			},
+			{
+				id: 'leaderboard-table',
+				href: '/leaderboard',
+				title: 'Rankings Table',
+				eyebrow: 'Standings',
+				description: 'Overall and P/C/M subject rankings with your sticky rank row.',
+				category: 'analytics',
+				icon: 'grid',
+				defaultSize: '2x2'
+			}
+		]
+	},
 	'/reminders': {
 		href: '/reminders',
 		defaultColumns: 2,

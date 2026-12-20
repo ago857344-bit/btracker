@@ -78,6 +78,7 @@
 		{ href: '/focus', label: 'Focus', icon: 'focus' },
 		{ href: '/revise', label: 'Revise', icon: 'revise' },
 		{ href: '/stats', label: 'Stats', icon: 'stats' },
+		{ href: '/leaderboard', label: 'Leaderboard', icon: 'trophy' },
 		{ href: '/reminders', label: 'Reminders', icon: 'reminders' },
 		{ href: '/settings', label: 'Settings', icon: 'settings' }
 	] as const;

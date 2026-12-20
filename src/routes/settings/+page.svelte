@@ -47,6 +47,53 @@
 	import { sidebarResizeMode } from '$lib/stores/sidebar';
 	import FocusPetCompanion from '$lib/components/focus/FocusPetCompanion.svelte';
 	import { createSectionViewHelper } from '$lib/state/sections';
+	import { currentUser } from '$lib/stores/auth';
+	import { fetchLeaderboard, updateLeaderboardProfile } from '$lib/services/leaderboard';
+
+	let lbHandle = '';
+	let lbVisible = true;
+	let lbSaving = false;
+
+	async function loadLeaderboardPrivacy() {
+		if (!$currentUser) return;
+		const res = await fetchLeaderboard('overall', 'week', 'score');
+		if (res.data?.me) {
+			lbHandle = res.data.me.display_name || '';
+			lbVisible = res.data.me.show_on_leaderboard ?? true;
+		}
+	}
+
+	async function toggleLeaderboardVisible(checked: boolean) {
+		lbVisible = checked;
+		if (!$currentUser) return;
+		lbSaving = true;
+		const res = await updateLeaderboardProfile({ showOnLeaderboard: checked });
+		lbSaving = false;
+		if (res.ok) {
+			celebration.set(checked ? 'Visible on the public leaderboard.' : 'Ghost Mode enabled — hidden from leaderboard.');
+		} else if (res.error) {
+			lbVisible = !checked;
+			celebration.set(res.error);
+		}
+	}
+
+	async function saveLeaderboardHandle() {
+		const trimmed = lbHandle.trim();
+		if (!$currentUser || trimmed.length < 2) return;
+		lbSaving = true;
+		const res = await updateLeaderboardProfile({ displayName: trimmed });
+		lbSaving = false;
+		if (res.ok) {
+			lbHandle = res.profile?.display_name ?? trimmed;
+			celebration.set(`Leaderboard handle updated to "${lbHandle}".`);
+		} else if (res.error) {
+			celebration.set(res.error);
+		}
+	}
+
+	$: if ($currentUser && browser) {
+		void loadLeaderboardPrivacy();
+	}
 
 	$: sec = createSectionViewHelper($tracker.ui, '/settings');
 
@@ -1437,6 +1484,53 @@
 			</label>
 		</div>
 		{/if}
+
+		<!-- 5b. Leaderboard & Privacy -->
+		<div class="panel" style:order={sec.orderOf('settings-feedback') + 0.5}>
+			<h2><NavIcon name="trophy" size={15} /> Leaderboard &amp; Privacy</h2>
+			<p class="sub">Opt-in by default with server-verified focus hours and healthy 10h/day caps. Turn off anytime for Ghost Mode.</p>
+			<label class="check" style="margin-bottom: 0.75rem;">
+				<input
+					type="checkbox"
+					class="ios-switch"
+					checked={lbVisible}
+					disabled={!$currentUser || lbSaving}
+					on:change={(e) => toggleLeaderboardVisible(e.currentTarget.checked)}
+				/>
+				<span>
+					<strong>Show on Leaderboard</strong><br/>
+					{#if $currentUser}
+						Display your handle and verified rankings on Overall and P/C/M boards.
+					{:else}
+						Sign in to appear on the leaderboard and track verified focus hours.
+					{/if}
+				</span>
+			</label>
+			{#if $currentUser}
+				<div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:0.5rem;">
+					<input
+						type="text"
+						bind:value={lbHandle}
+						maxlength="28"
+						placeholder="Public handle (e.g. Aarav_P)"
+						aria-label="Leaderboard display name"
+						style="flex:1 1 180px; min-width:0;"
+					/>
+					<button
+						type="button"
+						class="btn ghost"
+						disabled={lbSaving || lbHandle.trim().length < 2}
+						on:click={saveLeaderboardHandle}
+					>
+						Save handle
+					</button>
+				</div>
+			{/if}
+			<a href="/leaderboard" class="btn ghost" style="display:inline-flex; align-items:center; gap:0.4rem; margin-top:0.25rem;">
+				<NavIcon name="trophy" size={14} />
+				<span>Open Leaderboard</span>
+			</a>
+		</div>
 
 		{#if sec.has('settings-pet')}
 		<!-- 6. Focus Gamification: Evolvable Tamagotchi Companion -->

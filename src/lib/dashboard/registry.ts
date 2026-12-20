@@ -350,6 +350,17 @@ export const NATIVE_WIDGET_REGISTRY: Record<string, WidgetRegistryEntry> = {
 		],
 		multiInstance: false
 	},
+	'leaderboard-rank': {
+		type: 'leaderboard-rank',
+		title: 'Leaderboard Rank',
+		eyebrow: 'Weekly Standing',
+		description: 'Your live weekly rank, nearby competitors, and verified daily focus cap.',
+		category: 'progress',
+		icon: 'trophy',
+		defaultSpan: 1,
+		configSchema: [],
+		multiInstance: false
+	},
 	[CUSTOM_CARD_TYPE]: {
 		type: CUSTOM_CARD_TYPE,
 		title: 'Custom feature card',

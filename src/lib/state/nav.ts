@@ -9,6 +9,7 @@ export type NavToolIcon =
 	| 'focus'
 	| 'revise'
 	| 'stats'
+	| 'trophy'
 	| 'reminders'
 	| 'settings';
 
@@ -90,6 +91,13 @@ export const NAV_TOOLS: readonly NavTool[] = [
 		shortLabel: 'Stats',
 		icon: 'stats',
 		description: 'Study analytics, heatmaps and progress charts.'
+	},
+	{
+		href: '/leaderboard',
+		label: 'Leaderboard',
+		shortLabel: 'Ranks',
+		icon: 'trophy',
+		description: 'Global, seasonal and P/C/M subject rankings with verified focus.'
 	},
 	{
 		href: '/reminders',

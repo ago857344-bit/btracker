@@ -12,6 +12,7 @@ import YearlyHeatmapWidget from '$lib/components/widgets/YearlyHeatmapWidget.sve
 import BrainDumpWidget from '$lib/components/widgets/BrainDumpWidget.svelte';
 import CoachingScheduleWidget from '$lib/components/widgets/CoachingScheduleWidget.svelte';
 import RevisionDueWidget from '$lib/components/widgets/RevisionDueWidget.svelte';
+import LeaderboardRankWidget from '$lib/components/widgets/LeaderboardRankWidget.svelte';
 import { CUSTOM_CARD_TYPE } from '$lib/dashboard/registry';
 
 const map: Record<string, Component> = {
@@ -27,7 +28,8 @@ const map: Record<string, Component> = {
 	'brain-dump': BrainDumpWidget,
 	'revision-due': RevisionDueWidget,
 	activity: RecentActivityWidget,
-	'yearly-heatmap': YearlyHeatmapWidget
+	'yearly-heatmap': YearlyHeatmapWidget,
+	'leaderboard-rank': LeaderboardRankWidget
 };
 
 export function widgetComponent(type: string): Component | undefined {

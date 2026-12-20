@@ -205,7 +205,7 @@ export const getDefaultNavForMode = (mode?: StudyFlowMode): string[] => {
 			return ['/', '/settings'];
 		case 'all-features':
 		default:
-			return ['/', '/log', '/review', '/plan', '/tests', '/dump', '/todo', '/focus', '/revise', '/stats', '/reminders', '/settings'];
+			return ['/', '/log', '/review', '/plan', '/tests', '/dump', '/todo', '/focus', '/revise', '/stats', '/leaderboard', '/reminders', '/settings'];
 	}
 };
 

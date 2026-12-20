@@ -390,7 +390,7 @@
 
 	const titles: Record<string, string> = {
 		'/': 'Home', '/home': 'Home', '/log': 'Question Log', '/review': 'Review', '/plan': 'Plan', '/focus': 'Focus', '/todo': 'To Do', '/revise': 'Revise',
-		'/dump': 'Study Dump', '/tests': 'Tests', '/stats': 'Stats', '/reminders': 'Reminders', '/settings': 'Settings'
+		'/dump': 'Study Dump', '/tests': 'Tests', '/stats': 'Stats', '/leaderboard': 'Leaderboard', '/reminders': 'Reminders', '/settings': 'Settings'
 	};
 	$: isPreview = $page.url.searchParams.get('preview') === '1';
 	$: isHudView = $page.url.searchParams.get('view') === 'compact-hud';
@@ -612,7 +612,7 @@
 
 	// /?preview=1 renders the real app inside the marketing preview iframe. Only the
 	// whitelisted page links navigate; nothing else is focusable or saved.
-	const PREVIEW_ROUTES = new Set(['/', '/home', '/log', '/review', '/plan', '/tests', '/dump', '/todo', '/focus', '/revise', '/stats', '/reminders', '/settings']);
+	const PREVIEW_ROUTES = new Set(['/', '/home', '/log', '/review', '/plan', '/tests', '/dump', '/todo', '/focus', '/revise', '/stats', '/leaderboard', '/reminders', '/settings']);
 	function handlePreviewMessage(event: MessageEvent) {
 		if (!isPreview || event.origin !== window.location.origin || event.source !== window.parent) return;
 		const data = event.data as { type?: string; path?: string } | null;

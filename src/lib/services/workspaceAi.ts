@@ -253,7 +253,7 @@ export function applyWorkspaceAiOperations(
 				widgets: baseHome.widgets,
 				sections: resetSections
 			};
-			changes.push('Reset all 12 pages to defaults');
+			changes.push('Reset all pages to defaults');
 			continue;
 		}
 

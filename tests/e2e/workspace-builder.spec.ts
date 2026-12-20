@@ -86,7 +86,7 @@ test('desktop: cancel discards changes and saving applies a custom workspace tha
 	const untouched = await sidebarHrefs(page);
 	expect(untouched).toContain('/review');
 	expect(untouched).toContain('/dump');
-	expect(untouched).toHaveLength(12);
+	expect(untouched).toHaveLength(13);
 
 	// Reopen starts clean from the saved state, then apply the full custom draft.
 	const reopened = await openBuilder(page);
