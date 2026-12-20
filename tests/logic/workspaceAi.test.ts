@@ -67,6 +67,19 @@ describe('interpretWorkspaceLocally', () => {
 		});
 		expect(applied.draft.hiddenNav).toContain('/review');
 	});
+
+	it('handles focussed/distractions phrasing for minimal Home fallback', () => {
+		const draft = initialWorkspaceDraft();
+		const plan = interpretWorkspaceLocally(
+			'I want a focussed command center without many distractions',
+			draft,
+			'/'
+		);
+		expect(plan.operations.length).toBeGreaterThan(0);
+		const applied = applyWorkspaceAiOperations(draft, '/', plan.operations, plan.focusSection);
+		expect(applied.draft.columns).toBe(2);
+		expect(applied.draft.visibleNav).toEqual(['/', '/focus', '/log', '/todo', '/settings']);
+	});
 });
 
 describe('planWorkspaceWithAI', () => {
@@ -123,5 +136,35 @@ describe('planWorkspaceWithAI', () => {
 		expect(plan.source).toBe('local');
 		expect(plan.fallbackReason).toContain('GROQ_API_KEY');
 		expect(plan.operations).toEqual([{ op: 'set_columns', href: '/focus', columns: 2 }]);
+	});
+
+	it('retries once on transient Safari Load failed errors and succeeds with Groq AI', async () => {
+		let calls = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => {
+				calls += 1;
+				if (calls === 1) throw new TypeError('Load failed');
+				return new Response(
+					JSON.stringify({
+						text: JSON.stringify({
+							reply: 'Built a focused command center.',
+							focusSection: '/',
+							operations: [{ op: 'set_columns', href: '/', columns: 2 }]
+						})
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				);
+			})
+		);
+
+		const plan = await planWorkspaceWithAI(
+			[{ role: 'user', text: 'I want a focussed command center without many distractions' }],
+			initialWorkspaceDraft(),
+			'/'
+		);
+		expect(calls).toBe(2);
+		expect(plan.source).toBe('ai');
+		expect(plan.reply).toBe('Built a focused command center.');
 	});
 });

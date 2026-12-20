@@ -385,7 +385,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 						}
 						const data = await groqRes.json();
 						const text = data.choices?.[0]?.message?.content ?? '';
-						return json({ text });
+						return json({ text }, { headers: { 'Cache-Control': 'no-store' } });
 					}
 
 					const errData = await groqRes.json().catch(() => ({}));

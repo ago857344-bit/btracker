@@ -1,5 +1,4 @@
 import { askGeminiChat, type ChatMessage } from '$lib/services/gemini';
-import { buildAcademicConstraintPrompt } from '$lib/services/aiContext';
 import {
 	WORKSPACE_WIDGETS,
 	defaultWidgetSize,
@@ -466,7 +465,6 @@ function buildSystemInstruction(
 		C: SEASON_START_ELO,
 		M: SEASON_START_ELO
 	};
-	const constraints = trackerState ? buildAcademicConstraintPrompt(trackerState) : '';
 
 	const catalogPages = NAV_TOOLS.map(
 		(t) => `${t.href} ("${t.label}"${isLockedNavHref(t.href) ? ', locked' : ''})`
@@ -499,7 +497,6 @@ Your job: chat concisely with the user and emit exact JSON operations to rearran
 USER TELEMETRY CONTEXT:
 - Physics Elo ${Math.floor(elo.P ?? SEASON_START_ELO)}, Chemistry Elo ${Math.floor(elo.C ?? SEASON_START_ELO)}, Maths Elo ${Math.floor(elo.M ?? SEASON_START_ELO)}
 - Active exam target: ${trackerState?.meta?.exam ?? 'Not set'}
-${constraints}
 
 CURRENT WORKSPACE STATE:
 - Visible sidebar hrefs (in order): ${JSON.stringify(draft.visibleNav)}
@@ -581,8 +578,8 @@ export function interpretWorkspaceLocally(
 		ops.push({ op: 'clear_section', href: targetHref });
 	}
 
-	// Preset intents ("deep focus", "minimal", "revision", "mock", "balanced")
-	if (/\b(minimal|clean|distraction[- ]?free|deep focus|focus mode)\b/.test(lower)) {
+	// Preset intents ("deep focus", "minimal", "focussed command center without distractions", "revision", "mock")
+	if (/\b(minimal|clean|distraction[- ]?free|distractions?|focuss?ed|deep focus|focus mode|less clutter)\b/.test(lower)) {
 		if (lower.includes('sidebar') || /\b(pages?|only show)\b/.test(lower) || targetHref === '/') {
 			ops.push({
 				op: 'set_nav_visibility',
