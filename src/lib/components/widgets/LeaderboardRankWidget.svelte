@@ -6,6 +6,7 @@
 	import {
 		HEALTHY_FOCUS_CAP_MINS,
 		HEALTHY_FOCUS_FULL_MINS,
+		MIN_ACTIVE_DAYS_7D,
 		formatVerifiedDuration,
 		type LeaderboardPayload
 	} from '$lib/state/leaderboard';
@@ -114,9 +115,13 @@
 		<div class="lb-w-empty">
 			<NavIcon name="shield" size={18} />
 			<p>
-				{payload?.me?.show_on_leaderboard === false
-					? 'Ghost Mode is on — hidden from rankings.'
-					: 'Start a focus session or solve questions to get ranked.'}
+				{#if payload?.me?.show_on_leaderboard === false}
+					Ghost Mode is on — hidden from rankings.
+				{:else if typeof payload?.me?.recent_active_days === 'number' && payload.me.recent_active_days < MIN_ACTIVE_DAYS_7D}
+					Active {payload.me.recent_active_days}/{MIN_ACTIVE_DAYS_7D} days in the past 7 days — study {MIN_ACTIVE_DAYS_7D - payload.me.recent_active_days} more {MIN_ACTIVE_DAYS_7D - payload.me.recent_active_days === 1 ? 'day' : 'days'} to appear on the board.
+				{:else}
+					Start a focus session or solve questions to get ranked.
+				{/if}
 			</p>
 			<a href="/leaderboard" class="lb-w-link">Open Leaderboard →</a>
 		</div>

@@ -12,6 +12,7 @@
 	import {
 		HEALTHY_FOCUS_CAP_MINS,
 		HEALTHY_FOCUS_FULL_MINS,
+		MIN_ACTIVE_DAYS_7D,
 		MIN_ELO_RANK_QUESTIONS,
 		avatarHue,
 		formatMetricValue,
@@ -186,7 +187,7 @@
 			</span>
 			<h1>Leaderboard</h1>
 			<p class="lb-sub">
-				Overall &amp; subject rankings powered by server-verified focus sessions. Daily competitive credit caps at 10h focus and 250 Qs to reward sustainable study.
+				Overall &amp; subject rankings powered by server-verified focus sessions. Daily competitive credit caps at 10h focus and 250 Qs; stay active 2+ days in the past 7 days to remain listed.
 			</p>
 		</div>
 
@@ -333,6 +334,17 @@
 			<div class="panel lb-guest-banner">
 				<NavIcon name="lock" size={15} />
 				<span><strong>Ghost Mode is active.</strong> Your name and stats are hidden from public rankings until you toggle visibility back on.</span>
+			</div>
+		{/if}
+
+		{#if isSignedIn && showOnBoard && meProfile && typeof meProfile.recent_active_days === 'number' && meProfile.recent_active_days < MIN_ACTIVE_DAYS_7D}
+			<div class="panel lb-guest-banner">
+				<NavIcon name="focus" size={15} />
+				<span>
+					Active <strong>{meProfile.recent_active_days}/{MIN_ACTIVE_DAYS_7D} days</strong> in the past 7 days — study on
+					<strong>{MIN_ACTIVE_DAYS_7D - meProfile.recent_active_days} more {MIN_ACTIVE_DAYS_7D - meProfile.recent_active_days === 1 ? 'day' : 'days'}</strong>
+					to appear on the leaderboard.
+				</span>
 			</div>
 		{/if}
 

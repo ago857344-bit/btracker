@@ -8,6 +8,7 @@ export const HEALTHY_QUESTIONS_CAP_PER_DAY = 250;
 export const MAX_SINGLE_SESSION_MINS = 180; // 3 hours
 export const MIN_VERIFIED_SESSION_MINS = 5;
 export const MIN_ELO_RANK_QUESTIONS = 30;
+export const MIN_ACTIVE_DAYS_7D = 2;
 
 export interface LeaderboardRow {
 	rank: number;
@@ -35,6 +36,7 @@ export interface LeaderboardMe {
 	today_verified_mins: number;
 	flagged: boolean;
 	total_questions: number;
+	recent_active_days?: number;
 }
 
 export interface LeaderboardPayload {

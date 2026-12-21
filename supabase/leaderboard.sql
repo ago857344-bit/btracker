@@ -330,6 +330,59 @@ begin
 end;
 $$;
 
+-- Rolling N-day active-day counter (default: past 7 IST days inclusive).
+-- Used live by get_leaderboard() so inactive accounts drop off automatically
+-- without deleting their underlying history or stats.
+create or replace function public.btracker_recent_active_days(p_user_id uuid, p_lookback_days int default 7)
+returns int
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_today date := public.btracker_ist_date(now());
+  v_start date := v_today - greatest(0, coalesce(p_lookback_days, 7) - 1);
+  v_data jsonb;
+  v_stat jsonb;
+  v_days date[] := array[]::date[];
+  v_key text;
+  v_obj jsonb;
+  v_day date;
+  v_q int;
+  v_count int := 0;
+begin
+  select data into v_data from public.tracker_state where user_id::text = p_user_id::text;
+  v_stat := case when v_data is not null and jsonb_typeof(v_data->'stat') = 'object' then v_data->'stat' else '{}'::jsonb end;
+
+  for v_key, v_obj in select key, value from jsonb_each(v_stat) loop
+    v_day := public.btracker_safe_date(v_key);
+    if v_day is not null and v_day >= v_start and v_day <= v_today and jsonb_typeof(v_obj) = 'object' then
+      v_q := greatest(0, public.btracker_safe_int(v_obj->>'P', 0))
+           + greatest(0, public.btracker_safe_int(v_obj->>'C', 0))
+           + greatest(0, public.btracker_safe_int(v_obj->>'M', 0));
+      if v_q > 0 then
+        v_days := array_append(v_days, v_day);
+      end if;
+    end if;
+  end loop;
+
+  select count(distinct d) into v_count
+  from (
+    select unnest(v_days) as d
+    union
+    select ist_day as d
+      from public.focus_sessions
+     where user_id = p_user_id
+       and ist_day >= v_start
+       and ist_day <= v_today
+       and verified_mins > 0
+  ) active;
+
+  return coalesce(v_count, 0);
+end;
+$$;
+
 create or replace function public.btracker_recalc_week_score(p_week date, p_user_id uuid)
 returns void
 language plpgsql
@@ -896,7 +949,9 @@ as $$
     join public.leaderboard_current c on c.user_id = p.user_id
     left join public.leaderboard_weekly w
       on w.user_id = p.user_id and w.week_start = (select ws from current_week)
-    where p.show_on_leaderboard = true and not c.flagged
+    where p.show_on_leaderboard = true
+      and not c.flagged
+      and public.btracker_recent_active_days(p.user_id, 7) >= 2
   ),
   scored as (
     select
@@ -970,7 +1025,8 @@ as $$
         'show_on_leaderboard', p.show_on_leaderboard,
         'today_verified_mins', case when c.today_ist_day = public.btracker_ist_date(now()) then c.today_verified_mins else 0 end,
         'flagged', coalesce(c.flagged, false),
-        'total_questions', coalesce(c.total_questions, 0)
+        'total_questions', coalesce(c.total_questions, 0),
+        'recent_active_days', public.btracker_recent_active_days(p.user_id, 7)
       )
       from public.profiles p
       left join public.leaderboard_current c on c.user_id = p.user_id
@@ -982,6 +1038,7 @@ $$;
 -- Lock down internal SECURITY DEFINER helpers so clients cannot invoke them directly.
 revoke execute on function public.btracker_ensure_profile(uuid, text) from public, anon, authenticated;
 revoke execute on function public.btracker_recalc_week_active_days(date, uuid) from public, anon, authenticated;
+revoke execute on function public.btracker_recent_active_days(uuid, int) from public, anon, authenticated;
 revoke execute on function public.btracker_recalc_week_score(date, uuid) from public, anon, authenticated;
 revoke execute on function public.btracker_finalize_session(uuid, boolean) from public, anon, authenticated;
 revoke execute on function public.btracker_sync_leaderboard_from_state() from public, anon, authenticated;
