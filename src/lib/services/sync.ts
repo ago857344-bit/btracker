@@ -128,6 +128,7 @@ function schedulePush(state: TrackerState, alreadyMerged = false) {
 			} else {
 				const pushed = await pushMerged(userId, state);
 			}
+			clearLeaderboardCache();
 			syncStatus.set('synced');
 		} catch (e) {
 			if (isNetworkFailure(e)) {
@@ -1296,7 +1297,7 @@ function handleFocus() {
 	}
 }
 
-import { resetLeaderboardOnSignOut } from '$lib/services/leaderboard';
+import { clearLeaderboardCache, resetLeaderboardOnSignOut } from '$lib/services/leaderboard';
 
 function onSignOut() {
 	activeUserId = null;
@@ -1313,6 +1314,7 @@ export async function flushPush(): Promise<void> {
 	const state = get(tracker);
 	try {
 		const pushed = await pushMerged(activeUserId, state);
+		clearLeaderboardCache();
 		syncStatus.set('synced');
 	} catch (e) {
 		if (isNetworkFailure(e)) {

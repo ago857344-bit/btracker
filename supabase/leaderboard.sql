@@ -53,6 +53,21 @@ exception when others then
 end;
 $$;
 
+create or replace function public.btracker_safe_uuid(p_val text)
+returns uuid
+language plpgsql
+immutable
+as $$
+begin
+  if p_val is null or trim(p_val) = '' then
+    return null;
+  end if;
+  return trim(p_val)::uuid;
+exception when others then
+  return null;
+end;
+$$;
+
 -- Helper: compute healthy-study credited minutes for a single session given
 -- minutes already credited earlier on the same IST day.
 -- Full credit (1.0x): 0-480 min (8h)
@@ -283,7 +298,8 @@ declare
   v_q int;
   v_count int := 0;
 begin
-  select data into v_data from public.tracker_state where user_id = p_user_id;
+  -- Cast both sides to text so this works whether tracker_state.user_id is uuid or text.
+  select data into v_data from public.tracker_state where user_id::text = p_user_id::text;
   v_stat := case when v_data is not null and jsonb_typeof(v_data->'stat') = 'object' then v_data->'stat' else '{}'::jsonb end;
 
   for v_key, v_obj in select key, value from jsonb_each(v_stat) loop
@@ -646,6 +662,7 @@ security definer
 set search_path = public
 as $$
 declare
+  v_uid uuid := public.btracker_safe_uuid(new.user_id::text);
   d jsonb := case when new.data is not null and jsonb_typeof(new.data) = 'object' then new.data else '{}'::jsonb end;
   g jsonb := case when jsonb_typeof(d->'gamification') = 'object' then d->'gamification' else '{}'::jsonb end;
   v_elo_obj jsonb := case when jsonb_typeof(g->'elo') = 'object' then g->'elo' else '{}'::jsonb end;
@@ -689,7 +706,11 @@ declare
   v_parsed_day date;
   v_active_dates date[] := array[]::date[];
 begin
-  perform public.btracker_ensure_profile(new.user_id, v_name);
+  if v_uid is null then
+    return new;
+  end if;
+
+  perform public.btracker_ensure_profile(v_uid, v_name);
 
   -- Aggregate solved counts per subject from stat map (per day: { P, C, M })
   for v_day_key, v_day_obj in select key, value from jsonb_each(v_stat_obj) loop
@@ -745,7 +766,7 @@ begin
   select last_q_snapshot, last_q_sync_at, flagged
     into v_prev_q, v_prev_sync, v_flagged
     from public.leaderboard_current
-   where user_id = new.user_id;
+   where user_id = v_uid;
 
   -- Soft anti-cheat spike check: > +400 Qs synced inside 10 minutes
   if v_prev_sync is not null
@@ -761,7 +782,7 @@ begin
     flagged, last_q_sync_at, last_q_snapshot, updated_at
   )
   values (
-    new.user_id, v_avg_elo, v_elo_p, v_elo_c, v_elo_m, v_prestige,
+    v_uid, v_avg_elo, v_elo_p, v_elo_c, v_elo_m, v_prestige,
     v_xp, v_level, v_streak_days, v_best_streak, v_total_q,
     v_solved_p, v_solved_c, v_solved_m, (v_total_q * 2),
     coalesce(v_flagged, false), now(), v_total_q, now()
@@ -787,7 +808,7 @@ begin
         last_q_snapshot = excluded.total_questions,
         updated_at = now();
 
-  v_week_days := public.btracker_recalc_week_active_days(v_week, new.user_id);
+  v_week_days := public.btracker_recalc_week_active_days(v_week, v_uid);
 
   insert into public.leaderboard_weekly (
     week_start, user_id, week_questions,
@@ -795,7 +816,7 @@ begin
     week_active_days, updated_at
   )
   values (
-    v_week, new.user_id, v_week_q,
+    v_week, v_uid, v_week_q,
     v_week_sp, v_week_sc, v_week_sm,
     least(7, v_week_days), now()
   )
@@ -807,7 +828,7 @@ begin
         week_active_days = excluded.week_active_days,
         updated_at = now();
 
-  perform public.btracker_recalc_week_score(v_week, new.user_id);
+  perform public.btracker_recalc_week_score(v_week, v_uid);
   return new;
 exception when others then
   -- Never block a user's core tracker_state cloud save due to leaderboard projection issues.
