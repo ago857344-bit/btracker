@@ -32,6 +32,31 @@
 		}
 	}
 
+	function drawRoundRect(
+		ctx: CanvasRenderingContext2D,
+		x: number,
+		y: number,
+		w: number,
+		h: number,
+		r: number
+	) {
+		ctx.beginPath();
+		if (typeof ctx.roundRect === 'function') {
+			ctx.roundRect(x, y, w, h, r);
+			return;
+		}
+		ctx.moveTo(x + r, y);
+		ctx.lineTo(x + w - r, y);
+		ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+		ctx.lineTo(x + w, y + h - r);
+		ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+		ctx.lineTo(x + r, y + h);
+		ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+		ctx.lineTo(x, y + r);
+		ctx.quadraticCurveTo(x, y, x + r, y);
+		ctx.closePath();
+	}
+
 	function downloadCardPng() {
 		if (!row) return;
 		const canvas = document.createElement('canvas');
@@ -47,8 +72,7 @@
 		ctx.fillRect(0, 0, 760, 440);
 
 		ctx.fillStyle = 'rgba(255,255,255,0.08)';
-		ctx.beginPath();
-		ctx.roundRect(28, 28, 704, 384, 28);
+		drawRoundRect(ctx, 28, 28, 704, 384, 28);
 		ctx.fill();
 		ctx.strokeStyle = 'rgba(255,255,255,0.18)';
 		ctx.lineWidth = 2;
@@ -76,7 +100,13 @@
 		ctx.fillText(row.display_name, 178, 104);
 		ctx.fillStyle = 'rgba(255,255,255,0.78)';
 		ctx.font = '600 18px system-ui, -apple-system, sans-serif';
-		ctx.fillText(`Rank #${row.rank} · Lv ${row.level} · ${tier?.name ?? 'Aspirant'} · ${workspaceLabel}`, 178, 134);
+		ctx.fillText(
+			row.is_me
+				? `Rank #${row.rank} · Lv ${row.level} · ${tier?.name ?? 'Aspirant'} · ${workspaceLabel}`
+				: `Rank #${row.rank} · Lv ${row.level} · ${tier?.name ?? 'Aspirant'}`,
+			178,
+			134
+		);
 
 		// 4 stat tiles
 		const stats = [
@@ -89,8 +119,7 @@
 			const x = 58 + i * 165;
 			const y = 190;
 			ctx.fillStyle = 'rgba(255,255,255,0.10)';
-			ctx.beginPath();
-			ctx.roundRect(x, y, 150, 108, 18);
+			drawRoundRect(ctx, x, y, 150, 108, 18);
 			ctx.fill();
 			ctx.fillStyle = 'rgba(255,255,255,0.68)';
 			ctx.font = '700 12px system-ui, -apple-system, sans-serif';
@@ -130,7 +159,7 @@
 						{#if row.prestige_count > 0}<span class="duo-star">★{row.prestige_count}</span>{/if}
 					</h3>
 					<p>Rank #{row.rank} · Lv {row.level} · {tier?.name ?? 'Aspirant'}</p>
-					<span class="duo-preset">{workspaceLabel} workspace</span>
+					{#if row.is_me}<span class="duo-preset">{workspaceLabel} workspace</span>{/if}
 				</div>
 			</div>
 

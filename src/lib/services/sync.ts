@@ -1060,11 +1060,17 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 				base.streakFreezes?.lastFreezeClaimStreak ?? 0,
 				remote.streakFreezes?.lastFreezeClaimStreak ?? 0
 			);
+			const revDays = [
+				base.streakFreezes?.lastRevisionFreezeDay,
+				remote.streakFreezes?.lastRevisionFreezeDay
+			].filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d));
+			const lastRevisionFreezeDay = revDays.length ? revDays.sort()[revDays.length - 1] : undefined;
 
 			return {
 				available,
 				usedDates: mergedUsedDates,
-				...(lastClaim > 0 ? { lastFreezeClaimStreak: lastClaim } : {})
+				...(lastClaim > 0 ? { lastFreezeClaimStreak: lastClaim } : {}),
+				...(lastRevisionFreezeDay ? { lastRevisionFreezeDay } : {})
 			};
 		})(),
 		starredFormulas: Array.from(new Set([...(base.starredFormulas || []), ...(remote.starredFormulas || [])])),

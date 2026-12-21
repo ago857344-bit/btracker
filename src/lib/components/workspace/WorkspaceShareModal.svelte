@@ -12,6 +12,7 @@
 
 	export let open = false;
 	export let draft: WorkspaceDraft;
+	export let zIndex = 10020;
 
 	const dispatch = createEventDispatcher<{ import: { draft: WorkspaceDraft; name?: string } }>();
 
@@ -20,8 +21,8 @@
 	let status = '';
 	let error = '';
 
-	$: shareCode = encodeWorkspaceTemplate(draft, templateName);
-	$: shareUrl = browser ? buildWorkspaceShareUrl(draft, window.location.origin, templateName) : '';
+	$: shareCode = open ? encodeWorkspaceTemplate(draft, templateName) : '';
+	$: shareUrl = open && browser ? buildWorkspaceShareUrl(draft, window.location.origin, templateName) : '';
 
 	async function copyText(val: string, label: string) {
 		error = '';
@@ -48,7 +49,7 @@
 	}
 </script>
 
-<Modal bind:open title="Share Workspace Template" width="480px">
+<Modal bind:open title="Share Workspace Template" width="480px" {zIndex}>
 	<div class="ws-share">
 		<div class="ws-block">
 			<label for="ws-tpl-name">Template Name (optional)</label>

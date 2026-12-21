@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { browser } from '$app/environment';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import NavIcon from '$lib/components/NavIcon.svelte';
@@ -28,6 +29,7 @@
 
 	let tab: AiTab = 'detective';
 	let busy = false;
+	let reqSeq = 0;
 
 	// Detective
 	let detectiveReport: MistakeDetectiveReport | null = null;
@@ -52,16 +54,40 @@
 		browser &&
 		Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
+	function stopMic() {
+		if (recognition) {
+			try {
+				recognition.abort?.();
+			} catch {}
+			recognition = null;
+		}
+		listening = false;
+	}
+
+	$: if (!open && listening) {
+		stopMic();
+	}
+
+	onDestroy(() => {
+		stopMic();
+	});
+
 	async function runDetective() {
+		const seq = ++reqSeq;
 		busy = true;
-		detectiveReport = await analyzeMistakePatterns($tracker.mistakes ?? []);
+		const next = await analyzeMistakePatterns($tracker.mistakes ?? []);
+		if (seq !== reqSeq) return;
+		detectiveReport = next;
 		busy = false;
 	}
 
 	async function runFlashcard() {
 		if (!doubtText.trim()) return;
+		const seq = ++reqSeq;
 		busy = true;
-		cardDraft = await convertDoubtToFlashcard(doubtText, doubtSub);
+		const next = await convertDoubtToFlashcard(doubtText, doubtSub);
+		if (seq !== reqSeq) return;
+		cardDraft = next;
 		busy = false;
 	}
 
@@ -71,7 +97,7 @@
 		updateTracker((s) => {
 			if (!s.flashcards) s.flashcards = [];
 			s.flashcards.unshift({
-				id: `fc-${Date.now()}`,
+				id: `fc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
 				front: draft.front,
 				back: draft.back,
 				subject: draft.subject,
@@ -90,38 +116,48 @@
 	async function runPostMortem() {
 		const mock = mocks.find((m) => m.id === selectedMockId);
 		if (!mock) return;
+		const seq = ++reqSeq;
 		busy = true;
-		postMortem = await generateMockPostMortem(mock, $tracker.mistakes ?? []);
+		const next = await generateMockPostMortem(mock, $tracker.mistakes ?? []);
+		if (seq !== reqSeq) return;
+		postMortem = next;
 		busy = false;
 	}
 
 	function toggleMic() {
 		if (!speechSupported) return;
 		if (listening && recognition) {
-			recognition.stop();
-			listening = false;
+			stopMic();
 			return;
 		}
-		const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-		recognition = new SR();
-		recognition.lang = 'en-IN';
-		recognition.interimResults = false;
-		recognition.maxAlternatives = 1;
-		listening = true;
-		recognition.onresult = (e: any) => {
-			const spoken = e?.results?.[0]?.[0]?.transcript ?? '';
-			if (spoken) voiceText = spoken;
-			listening = false;
-		};
-		recognition.onerror = () => (listening = false);
-		recognition.onend = () => (listening = false);
-		recognition.start();
+		try {
+			const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+			recognition = new SR();
+			recognition.lang = 'en-IN';
+			recognition.interimResults = false;
+			recognition.maxAlternatives = 1;
+			listening = true;
+			recognition.onresult = (e: any) => {
+				const spoken = e?.results?.[0]?.[0]?.transcript ?? '';
+				if (spoken) voiceText = spoken;
+				listening = false;
+			};
+			recognition.onerror = () => (listening = false);
+			recognition.onend = () => (listening = false);
+			recognition.start();
+		} catch {
+			stopMic();
+			celebration.set('Microphone permission unavailable — type your log instead.');
+		}
 	}
 
 	async function runVoiceParse() {
 		if (!voiceText.trim()) return;
+		const seq = ++reqSeq;
 		busy = true;
-		voiceDraft = await parseVoiceQuickLog(voiceText);
+		const next = await parseVoiceQuickLog(voiceText);
+		if (seq !== reqSeq) return;
+		voiceDraft = next;
 		busy = false;
 	}
 

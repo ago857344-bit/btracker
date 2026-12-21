@@ -471,7 +471,7 @@
 			</div>
 		{/if}
 
-		{#if rows.length > 0}
+		{#if rows.length > 0 && scope === 'overall' && timeWindow === 'week'}
 			<PeerPaceCard
 				{rows}
 				weekStart={payload?.week_start ?? weekStartKey}
@@ -892,7 +892,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.72rem;
-		order: -4;
+		order: 6;
 	}
 	.ch-head {
 		display: flex;

@@ -307,8 +307,13 @@ export function localParseVoiceQuickLog(transcript: string): VoiceLogDraft {
 	else if (/mock|test/.test(lower)) sourceTag = 'test';
 	else if (/book|hcv|irodov|cengage|ms chouhan|black book/.test(lower)) sourceTag = 'book';
 
-	const attMatch = lower.match(/(?:solved|did|attempted|logged)\s+(\d+)/) ?? lower.match(/(\d+)\s+(?:qs?|questions?|pyqs?|problems?)/);
-	const rightMatch = lower.match(/(\d+)\s+(?:right|correct|solved right)/);
+	const fracMatch = lower.match(/(\d+)\s*\/\s*(\d+)/);
+	const attMatch = fracMatch
+		? [fracMatch[0], fracMatch[2]]
+		: lower.match(/(?:solved|did|attempted|logged)\s+(\d+)/) ?? lower.match(/(\d+)\s+(?:qs?|questions?|pyqs?|problems?)/);
+	const rightMatch = fracMatch
+		? [fracMatch[0], fracMatch[1]]
+		: lower.match(/(\d+)\s+(?:right|correct|solved right)/);
 	const doubtMatch = lower.match(/(\d+)\s+(?:doubts?|silly|wrong|mistakes?)/);
 
 	const att = attMatch ? Math.max(0, parseInt(attMatch[1], 10)) : rightMatch ? parseInt(rightMatch[1], 10) : 0;

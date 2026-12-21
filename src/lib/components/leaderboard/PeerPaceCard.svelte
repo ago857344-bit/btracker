@@ -124,7 +124,7 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
 		gap: 0.9rem;
-		order: -5;
+		order: 5;
 	}
 	.s-card {
 		padding: 0.95rem 1.05rem;

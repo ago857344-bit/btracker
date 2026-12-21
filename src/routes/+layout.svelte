@@ -28,7 +28,7 @@
 	import { startSync } from '$lib/services/sync';
 	import { THEME_PRESETS, isDarkTheme, wallpaperCss, resolveLiveWallpaper, resolveEcoMode, resolveCursorHalo, isMobileDevice, isBuiltinWallpaper, EXTRA_WALLPAPERS, getActiveWallpaper, isVideoWallpaper } from '$lib/state/themes';
 	import { authReady, authConfigured, currentUser, hasSkippedLogin, sessionResolved, syncStatus } from '$lib/stores/auth';
-	import { saveStatus, tracker, formulaVaultOpen, testDaySheetOpen, targetsModalOpen, autoCheckStreakFreeze, feynmanDuckOpen, wrappedStoryOpen, commandPaletteOpen, startDayRolloverWatch, quickLogOpen, openQuickLog, closeQuickLog, studySessionOpen, openStudySession, closeStudySession, zenMode, toggleZenMode, shortcutsModalOpen } from '$lib/stores/tracker';
+	import { saveStatus, tracker, formulaVaultOpen, testDaySheetOpen, targetsModalOpen, autoCheckStreakFreeze, feynmanDuckOpen, wrappedStoryOpen, aiToolkitOpen, commandPaletteOpen, startDayRolloverWatch, quickLogOpen, openQuickLog, closeQuickLog, studySessionOpen, openStudySession, closeStudySession, zenMode, toggleZenMode, shortcutsModalOpen } from '$lib/stores/tracker';
 	import { loadout } from '$lib/stores/cosmetics';
 	import { sidebarDragWidth } from '$lib/stores/sidebar';
 	import { clampSidebarWidth, SIDEBAR_COLLAPSED_WIDTH } from '$lib/state/sidebar';
@@ -794,7 +794,7 @@
 
 	$: showOnboarding = !isPreview && (((!isAuthRoute && $authReady && $syncStatus !== 'pulling' && !!$currentUser && !$tracker.onboarded)) || $targetsModalOpen);
 
-	$: anyOverlayOpen = Boolean($shortcutsModalOpen || $formulaVaultOpen || $testDaySheetOpen || $feynmanDuckOpen || $wrappedStoryOpen || $commandPaletteOpen || $targetsModalOpen || $quickLogOpen || $studySessionOpen);
+	$: anyOverlayOpen = Boolean($shortcutsModalOpen || $formulaVaultOpen || $testDaySheetOpen || $feynmanDuckOpen || $wrappedStoryOpen || $aiToolkitOpen || $commandPaletteOpen || $targetsModalOpen || $quickLogOpen || $studySessionOpen);
 
 	$: if (typeof document !== 'undefined') {
 		if (anyOverlayOpen) {
@@ -1155,6 +1155,11 @@
 	{#if $wrappedStoryOpen}
 		{#await import('$lib/components/stats/BTrackerWrappedModal.svelte') then { default: BTrackerWrappedModal }}
 			<BTrackerWrappedModal bind:open={$wrappedStoryOpen} />
+		{/await}
+	{/if}
+	{#if $aiToolkitOpen}
+		{#await import('$lib/components/ai/AiToolkitModal.svelte') then { default: AiToolkitModal }}
+			<AiToolkitModal bind:open={$aiToolkitOpen} />
 		{/await}
 	{/if}
 {/if}

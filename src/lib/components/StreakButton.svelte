@@ -255,6 +255,8 @@
 				<button type="button" class="btn-freeze" on:click={claimRevisionQuestFreeze}>Claim +1</button>
 			{:else if questStatus.revisionQuest.claimedToday}
 				<span class="quest-pill ok">Done</span>
+			{:else if questStatus.full}
+				<span class="quest-pill">Full ({MAX_FREEZES}/{MAX_FREEZES})</span>
 			{:else}
 				<span class="quest-pill tabular-nums">{questStatus.revisionQuest.dueRemaining} due</span>
 			{/if}

@@ -53,5 +53,10 @@ describe('AI toolkit deterministic fallbacks', () => {
 		expect(v.att).toBe(25);
 		expect(v.solved).toBe(19);
 		expect(v.doubt).toBe(2);
+
+		const frac = localParseVoiceQuickLog('18/25 in Electrostatics');
+		expect(frac.att).toBe(25);
+		expect(frac.solved).toBe(18);
+		expect(frac.chapter).toBe('Electrostatics');
 	});
 });

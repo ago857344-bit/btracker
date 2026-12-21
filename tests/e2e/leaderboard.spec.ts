@@ -204,3 +204,79 @@ test('shows one-time Leaderboard intro popup once, never shows Battle Station up
 
 	expect(errors).toEqual([]);
 });
+
+test('opens Profile Card, Peer Pace, Weekly Challenges, and AI Study Toolkit with zero errors', async ({
+	page
+}, testInfo) => {
+	const errors = trackPageErrors(page);
+	await page.route('**/api/gemini', async (route) => {
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				text: JSON.stringify({
+					subject: 'P',
+					chapter: 'Electrostatics',
+					sourceTag: 'pyq',
+					att: 25,
+					solved: 18,
+					doubt: 0,
+					summary: 'Physics · Electrostatics — 18/25 solved'
+				})
+			})
+		});
+	});
+	await page.route('**/rest/v1/rpc/get_leaderboard', async (route) => {
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({
+				week_start: '2026-12-21',
+				total_players: 2,
+				rows: [
+					{
+						rank: 1, user_id: 'u1', display_name: 'Riya_JEE', avatar_seed: 'riya',
+						prestige_count: 1, level: 12, metric_value: 880, avg_elo: 1380,
+						elo_p: 1420, elo_c: 1350, elo_m: 1370, verified_focus_mins: 420,
+						today_verified_mins: 150, questions: 190, best_streak: 24, active_days: 6, is_me: false
+					},
+					{
+						rank: 2, user_id: 'u2', display_name: 'Kabir_M', avatar_seed: 'kabir',
+						prestige_count: 0, level: 9, metric_value: 710, avg_elo: 1250,
+						elo_p: 1280, elo_c: 1210, elo_m: 1260, verified_focus_mins: 360,
+						today_verified_mins: 90, questions: 140, best_streak: 14, active_days: 5, is_me: false
+					}
+				],
+				me: null
+			})
+		});
+	});
+
+	await openAppRoute(page, '/leaderboard');
+	await expect(page.getByRole('heading', { name: 'Peer Pace' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Weekly Digest' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Weekly Mini-Challenges' })).toBeVisible();
+
+	// Clicking a row opens the Duolingo-style Study Profile Card
+	await page.locator('.lb-row').first().click();
+	await expect(page.getByRole('heading', { name: 'Study Profile Card' })).toBeVisible();
+	await expect(page.getByRole('button', { name: /Save Card PNG/i })).toBeVisible();
+	await page.keyboard.press('Escape');
+
+	// Open AI Study Toolkit (Quick Actions on desktop, Command Palette on mobile)
+	if (testInfo.project.name === 'mobile') {
+		await page.getByRole('button', { name: 'Open command palette' }).click();
+		await page.getByPlaceholder(/What do you need/i).fill('AI Study Toolkit');
+		await page.getByText('AI Study Toolkit').first().click();
+	} else {
+		await page.getByRole('button', { name: 'Toggle Quick Actions menu' }).click();
+		await page.getByRole('menuitem', { name: /AI Study Toolkit/i }).click();
+	}
+	await expect(page.getByRole('heading', { name: 'AI Study Toolkit' })).toBeVisible();
+	await page.getByRole('button', { name: 'Voice Log', exact: true }).click();
+	await page.getByPlaceholder(/Speak or type what you solved/i).fill('18/25 in Electrostatics');
+	await page.getByRole('button', { name: /Parse Log/i }).click();
+	await expect(page.getByText(/18\/25 solved/i)).toBeVisible();
+
+	expect(errors).toEqual([]);
+});

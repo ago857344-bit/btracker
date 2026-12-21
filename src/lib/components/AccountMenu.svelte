@@ -49,14 +49,16 @@
 
 <div class="account" bind:this={root}>
 	{#if $currentUser}
-		<button type="button" class="avatar-btn" aria-haspopup="menu" aria-expanded={open} aria-label="Account menu" on:click={() => (open = !open)}>
-			{#if $currentUser.avatar}
-				<img src={$currentUser.avatar} alt="" />
-			{:else}
-				<span class="initials">{$initials || 'ME'}</span>
-			{/if}
+		<div class="avatar-wrap">
+			<button type="button" class="avatar-btn" aria-haspopup="menu" aria-expanded={open} aria-label="Account menu" on:click={() => (open = !open)}>
+				{#if $currentUser.avatar}
+					<img src={$currentUser.avatar} alt="" />
+				{:else}
+					<span class="initials">{$initials || 'ME'}</span>
+				{/if}
+			</button>
 			{#if unreadUpdates}<span class="unread-dot" aria-label="New updates available"></span>{/if}
-		</button>
+		</div>
 		{#if open}
 			<div class="menu" role="menu">
 				<div class="who">
@@ -76,12 +78,14 @@
 			</div>
 		{/if}
 	{:else if showSignIn}
-		<button type="button" class="signin" on:click={goToLogin}><NavIcon name="shield" size={16} /><span>Sign in</span></button>
+		<button type="button" class="signin" aria-label="Sign in" on:click={goToLogin}><NavIcon name="shield" size={16} /><span>Sign in</span></button>
 	{:else}
-		<button type="button" class="avatar-btn static-avatar" aria-label="What's New" on:click={openChangelog}>
-			<span class="initials">{$initials || 'ME'}</span>
+		<div class="avatar-wrap">
+			<button type="button" class="avatar-btn static-avatar" aria-label="What's New" on:click={openChangelog}>
+				<span class="initials">{$initials || 'ME'}</span>
+			</button>
 			{#if unreadUpdates}<span class="unread-dot" aria-hidden="true"></span>{/if}
-		</button>
+		</div>
 	{/if}
 </div>
 
@@ -89,6 +93,7 @@
 
 <style>
 	.account { position: relative; }
+	.avatar-wrap { position: relative; display: inline-flex; }
 	.avatar-btn {
 		position: relative;
 		display: grid;
@@ -167,13 +172,14 @@
 	.menu a:hover, .menu button:hover { background: var(--surface-subtle); color: var(--accent); }
 	.unread-dot {
 		position: absolute;
-		top: 2px;
-		right: 2px;
-		width: 8px;
-		height: 8px;
+		top: -1px;
+		right: -1px;
+		width: 9px;
+		height: 9px;
 		border-radius: 50%;
 		background: var(--accent);
 		box-shadow: 0 0 0 2px var(--surface-panel);
+		pointer-events: none;
 	}
 	.menu-dot {
 		width: 7px;

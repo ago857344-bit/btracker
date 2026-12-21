@@ -3,8 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { fade, fly } from 'svelte/transition';
 	import NavIcon from '$lib/components/NavIcon.svelte';
-	import AiToolkitModal from '$lib/components/ai/AiToolkitModal.svelte';
 	import {
+		openAiToolkit,
 		openQuickLog,
 		openStudySession,
 		openFeynmanDuck,
@@ -14,7 +14,6 @@
 	} from '$lib/stores/tracker';
 
 	let menuOpen = false;
-	let aiToolkitOpen = false;
 	let triggerEl: HTMLButtonElement | null = null;
 	let menuTop = 0;
 	let menuRight = 16;
@@ -150,9 +149,9 @@
 				type="button"
 				class="menu-item"
 				role="menuitem"
-				on:click={() => handleAction(() => (aiToolkitOpen = true))}
+				on:click={() => handleAction(() => openAiToolkit())}
 			>
-				<div class="item-icon violet"><NavIcon name="brain" size={15} /></div>
+				<div class="item-icon purple"><NavIcon name="brain" size={15} /></div>
 				<div class="item-copy">
 					<span class="item-name">AI Study Toolkit</span>
 					<span class="item-sub">Detective, flashcards, post-mortem &amp; voice</span>
@@ -258,8 +257,6 @@
 		</div>
 	{/if}
 </div>
-
-<AiToolkitModal bind:open={aiToolkitOpen} />
 
 <style>
 	.quick-actions-wrapper {

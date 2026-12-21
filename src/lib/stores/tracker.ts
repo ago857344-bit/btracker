@@ -704,6 +704,14 @@ export function closeWrappedStory() {
 	wrappedStoryOpen.set(false);
 }
 
+export const aiToolkitOpen = writable(false);
+export function openAiToolkit() {
+	aiToolkitOpen.set(true);
+}
+export function closeAiToolkit() {
+	aiToolkitOpen.set(false);
+}
+
 import { testDaySheetOpen, openTestDaySheet, closeTestDaySheet, setTestDaySheetTrackerUpdater } from '$lib/stores/testDaySheet';
 setTestDaySheetTrackerUpdater(updateTracker);
 export { testDaySheetOpen, openTestDaySheet, closeTestDaySheet };

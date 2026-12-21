@@ -3,6 +3,7 @@ import { get } from 'svelte/store';
 import {
 	flushPush,
 	holdEditingDashboard,
+	mergeTrackerStates,
 	startSync,
 	stopSync
 } from '$lib/services/sync';
@@ -386,5 +387,17 @@ describe('holdEditingDashboard', () => {
 
 		expect(guarded.merged).toBe(merged);
 		expect(guarded.remote).toBeNull();
+	});
+});
+
+describe('streakFreezes merge regression', () => {
+	it('preserves the latest lastRevisionFreezeDay across devices', () => {
+		const local = makeState('Local', '2026-12-21T10:00:00.000Z');
+		const cloud = makeState('Cloud', '2026-12-21T11:00:00.000Z');
+		local.streakFreezes = { available: 3, usedDates: [], lastRevisionFreezeDay: '2026-12-21' };
+		cloud.streakFreezes = { available: 2, usedDates: [], lastRevisionFreezeDay: '2026-12-20' };
+
+		const merged = mergeTrackerStates(local, cloud);
+		expect(merged.streakFreezes?.lastRevisionFreezeDay).toBe('2026-12-21');
 	});
 });
