@@ -15,7 +15,7 @@
 	let progress = 0;
 	let activeSection = data.guide.sections[0]?.id ?? '';
 
-	const origin = 'https://btracker.app';
+	import { SITE_URL as origin } from '$lib/seo';
 	const pageUrl = `${origin}/guides/${data.guide.slug}`;
 
 	$: articleLd = {

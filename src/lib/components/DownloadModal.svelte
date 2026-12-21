@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
+	import { SITE_URL } from '$lib/seo';
 	import { fade, scale } from 'svelte/transition';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import MacInstallGuideModal from '$lib/components/MacInstallGuideModal.svelte';
@@ -214,11 +215,11 @@
 						<div class="dl-terminal">
 							<span class="term-title">⚡ Or 1-line Terminal Auto-Installer (Zero Prompts):</span>
 							<div class="term-row">
-								<code class="term-code">curl -fsSL https://btracker.app/install.sh | bash</code>
+								<code class="term-code">curl -fsSL {SITE_URL}/install.sh | bash</code>
 								<button
 									type="button"
 									class="term-copy"
-									on:click={() => copyToClipboard('curl -fsSL https://btracker.app/install.sh | bash', 'mac-curl')}
+									on:click={() => copyToClipboard(`curl -fsSL ${SITE_URL}/install.sh | bash`, 'mac-curl')}
 								>
 									{copiedKey === 'mac-curl' ? 'Copied ✓' : 'Copy'}
 								</button>

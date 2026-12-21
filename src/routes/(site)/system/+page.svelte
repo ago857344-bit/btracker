@@ -12,7 +12,7 @@
 		type SystemCategoryId
 	} from '$lib/content/system';
 
-	const origin = 'https://btracker.app';
+	import { SITE_URL as origin } from '$lib/seo';
 	const pageUrl = `${origin}/system`;
 	const pageDescription =
 		'Top-rank study strategies backed by cognitive science—mechanized into daily habits by BTracker. Four systems for retention, mocks, interleaving, and focus.';

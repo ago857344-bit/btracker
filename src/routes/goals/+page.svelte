@@ -2,6 +2,7 @@
 	import GuideShell from '$lib/components/guides/GuideShell.svelte';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import { getGoalsByGroup, goalCount, goalGroups, goals } from '$lib/content/goals';
+	import { SITE_URL } from '$lib/seo';
 
 	const starters = [
 		{ label: 'I am in Class 11', hint: 'Build the base now', slug: 'class-11-jee-foundation' },
@@ -17,14 +18,14 @@
 		name: 'BTracker Study Goals',
 		description:
 			'Free JEE study plans for Class 11, Class 12, droppers, the last 90 days before Main, and the Advanced paper.',
-		url: 'https://btracker.app/goals',
+		url: `${SITE_URL}/goals`,
 		isAccessibleForFree: true,
-		publisher: { '@type': 'Organization', name: 'BTracker', url: 'https://btracker.app' },
+		publisher: { '@type': 'Organization', name: 'BTracker', url: SITE_URL },
 		hasPart: goals.map((goal) => ({
 			'@type': 'Article',
 			headline: goal.title,
 			description: goal.description,
-			url: `https://btracker.app/goals/${goal.slug}`
+			url: `${SITE_URL}/goals/${goal.slug}`
 		}))
 	};
 
@@ -32,8 +33,8 @@
 		'@context': 'https://schema.org',
 		'@type': 'BreadcrumbList',
 		itemListElement: [
-			{ '@type': 'ListItem', position: 1, name: 'BTracker', item: 'https://btracker.app/welcome' },
-			{ '@type': 'ListItem', position: 2, name: 'Study Goals', item: 'https://btracker.app/goals' }
+			{ '@type': 'ListItem', position: 1, name: 'BTracker', item: `${SITE_URL}/welcome` },
+			{ '@type': 'ListItem', position: 2, name: 'Study Goals', item: `${SITE_URL}/goals` }
 		]
 	};
 </script>
@@ -44,7 +45,7 @@
 		name="description"
 		content="Six free JEE study goal plans: Class 11 foundation, Class 12 with boards, a dropper year, the last 90 days before Main, Main 2027 and Advanced 2027. Pick the plan for your stage."
 	/>
-	<link rel="canonical" href="https://btracker.app/goals" />
+	<link rel="canonical" href="{SITE_URL}/goals" />
 	<meta property="og:type" content="website" />
 	<meta property="og:site_name" content="BTracker" />
 	<meta property="og:title" content="JEE Study Goals — BTracker" />
@@ -52,15 +53,15 @@
 		property="og:description"
 		content="A JEE plan for the year you are actually in. Six free goal plans, from Class 11 to Advanced."
 	/>
-	<meta property="og:url" content="https://btracker.app/goals" />
-	<meta property="og:image" content="https://btracker.app/landing/og-welcome.jpg" />
+	<meta property="og:url" content="{SITE_URL}/goals" />
+	<meta property="og:image" content="{SITE_URL}/landing/og-welcome.jpg" />
 	<meta name="twitter:card" content="summary_large_image" />
 	<meta name="twitter:title" content="JEE Study Goals — BTracker" />
 	<meta
 		name="twitter:description"
 		content="Six free JEE goal plans built around your stage: Class 11, Class 12, dropper year, 90-day sprint, Main and Advanced."
 	/>
-	<meta name="twitter:image" content="https://btracker.app/landing/og-welcome.jpg" />
+	<meta name="twitter:image" content="{SITE_URL}/landing/og-welcome.jpg" />
 	{@html `<script type="application/ld+json">${JSON.stringify(collectionLd)}</script>`}
 	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd)}</script>`}
 </svelte:head>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import GuideShell from '$lib/components/guides/GuideShell.svelte';
+	import { SITE_URL } from '$lib/seo';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import type { Guide, GuideCategoryId } from '$lib/content/guides';
 	import {
@@ -29,14 +30,14 @@
 		name: 'BTracker Study Guides',
 		description:
 			'Free, practical study guides for JEE aspirants on revision, daily practice, mock tests, focus and energy.',
-		url: 'https://btracker.app/guides',
+		url: `${SITE_URL}/guides`,
 		isAccessibleForFree: true,
-		publisher: { '@type': 'Organization', name: 'BTracker', url: 'https://btracker.app' },
+		publisher: { '@type': 'Organization', name: 'BTracker', url: SITE_URL },
 		hasPart: guides.map((guide) => ({
 			'@type': 'Article',
 			headline: guide.title,
 			description: guide.description,
-			url: `https://btracker.app/guides/${guide.slug}`
+			url: `${SITE_URL}/guides/${guide.slug}`
 		}))
 	};
 
@@ -44,8 +45,8 @@
 		'@context': 'https://schema.org',
 		'@type': 'BreadcrumbList',
 		itemListElement: [
-			{ '@type': 'ListItem', position: 1, name: 'BTracker', item: 'https://btracker.app/welcome' },
-			{ '@type': 'ListItem', position: 2, name: 'Study Guides', item: 'https://btracker.app/guides' }
+			{ '@type': 'ListItem', position: 1, name: 'BTracker', item: `${SITE_URL}/welcome` },
+			{ '@type': 'ListItem', position: 2, name: 'Study Guides', item: `${SITE_URL}/guides` }
 		]
 	};
 </script>
@@ -56,7 +57,7 @@
 		name="description"
 		content="Nine free, practical study guides for JEE aspirants: revision systems, DPP routines, mock post-mortems, PYQ strategy, focus blocks, resets and energy habits."
 	/>
-	<link rel="canonical" href="https://btracker.app/guides" />
+	<link rel="canonical" href="{SITE_URL}/guides" />
 	<meta property="og:type" content="website" />
 	<meta property="og:site_name" content="BTracker" />
 	<meta property="og:title" content="JEE Study Guides — BTracker" />
@@ -64,15 +65,15 @@
 		property="og:description"
 		content="Practical guides on revision, mocks, focus and energy. Free to read, built to be used."
 	/>
-	<meta property="og:url" content="https://btracker.app/guides" />
-	<meta property="og:image" content="https://btracker.app/landing/og-welcome.jpg" />
+	<meta property="og:url" content="{SITE_URL}/guides" />
+	<meta property="og:image" content="{SITE_URL}/landing/og-welcome.jpg" />
 	<meta name="twitter:card" content="summary_large_image" />
 	<meta name="twitter:title" content="JEE Study Guides — BTracker" />
 	<meta
 		name="twitter:description"
 		content="Nine free, practical guides for JEE prep: revision, mocks, focus and energy."
 	/>
-	<meta name="twitter:image" content="https://btracker.app/landing/og-welcome.jpg" />
+	<meta name="twitter:image" content="{SITE_URL}/landing/og-welcome.jpg" />
 	{@html `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`}
 	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd)}</script>`}
 </svelte:head>

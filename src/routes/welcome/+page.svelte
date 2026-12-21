@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { SITE_URL } from '$lib/seo';
 	import { fade } from 'svelte/transition';
 	import { page } from '$app/stores';
 	import { browser } from '$app/environment';
@@ -231,15 +232,15 @@
 		'@type': 'SoftwareApplication',
 		name: 'BTracker',
 		alternateName: 'BTracker — JEE Study Tracker & Question Log',
-		url: 'https://btracker.app/welcome',
+		url: `${SITE_URL}/welcome`,
 		applicationCategory: 'EducationalApplication',
 		applicationSubCategory: 'Study Tracker',
 		operatingSystem: 'Web, Android, iOS',
 		inLanguage: 'en-IN',
 		description:
 			'BTracker is a completely free JEE study tracker for logging questions, focus sessions and mock tests. Turn your preparation into spaced revision, rank analytics and a plan that updates itself — no card, no trial, every feature included.',
-		image: 'https://btracker.app/landing/og-welcome.jpg',
-		screenshot: 'https://btracker.app/landing/dashboard.jpg',
+		image: `${SITE_URL}/landing/og-welcome.jpg`,
+		screenshot: `${SITE_URL}/landing/dashboard.jpg`,
 		isAccessibleForFree: true,
 		offers: {
 			'@type': 'Offer',
@@ -258,7 +259,7 @@
 		publisher: {
 			'@type': 'Organization',
 			name: 'BTracker',
-			url: 'https://btracker.app'
+			url: SITE_URL
 		}
 	};
 
@@ -812,7 +813,7 @@
 		content="Track every JEE question, focus session and mock test in one place. Turn your prep into spaced revision, rank analytics and a plan that updates itself. 100% free — no card, no trial."
 	/>
 	<meta name="robots" content="index, follow, max-image-preview:large" />
-	<link rel="canonical" href="https://btracker.app/welcome" />
+	<link rel="canonical" href="{SITE_URL}/welcome" />
 
 	<link rel="preconnect" href="https://fonts.googleapis.com" />
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
@@ -824,13 +825,13 @@
 	<meta property="og:type" content="website" />
 	<meta property="og:site_name" content="BTracker" />
 	<meta property="og:locale" content="en_IN" />
-	<meta property="og:url" content="https://btracker.app/welcome" />
+	<meta property="og:url" content="{SITE_URL}/welcome" />
 	<meta property="og:title" content="BTracker — don’t just study, master the curve" />
 	<meta
 		property="og:description"
 		content="Log questions, focus sessions and mock tests in one place. Spaced revision, rank analytics and an AI mentor for JEE aspirants. Entirely free — every feature, no card."
 	/>
-	<meta property="og:image" content="https://btracker.app/landing/og-welcome.jpg" />
+	<meta property="og:image" content="{SITE_URL}/landing/og-welcome.jpg" />
 	<meta property="og:image:width" content="1200" />
 	<meta property="og:image:height" content="685" />
 	<meta property="og:image:alt" content="The BTracker dashboard with daily progress and study analytics" />
@@ -841,7 +842,7 @@
 		name="twitter:description"
 		content="Turn every JEE question into spaced revision, rank analytics and a plan that updates itself. 100% free, no card required."
 	/>
-	<meta name="twitter:image" content="https://btracker.app/landing/og-welcome.jpg" />
+	<meta name="twitter:image" content="{SITE_URL}/landing/og-welcome.jpg" />
 
 	{@html `<script type="application/ld+json">${jsonLd}</script>`}
 </svelte:head>

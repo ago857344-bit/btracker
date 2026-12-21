@@ -9,7 +9,7 @@
 		adjacent: { prev: Playbook | null; next: Playbook | null };
 	};
 
-	const origin = 'https://btracker.app';
+	import { SITE_URL as origin } from '$lib/seo';
 	const pageUrl = `${origin}/playbooks/${data.playbook.slug}`;
 	const updatedIso = '2026-10-25';
 

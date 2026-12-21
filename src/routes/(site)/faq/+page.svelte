@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { faqCategories, faqItems, type FaqCategoryId } from '$lib/content/faq';
 
-	const origin = 'https://btracker.app';
+	import { SITE_URL as origin } from '$lib/seo';
 	const pageUrl = `${origin}/faq`;
 
 	let query = '';

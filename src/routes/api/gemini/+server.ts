@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
+import { SITE_URL } from '$lib/seo';
 import type { RequestHandler } from './$types';
 
 export const config = { maxDuration: 60 };
@@ -462,7 +463,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 						headers: {
 							'Content-Type': 'application/json',
 							Authorization: `Bearer ${openrouterKey}`,
-							'HTTP-Referer': 'https://btracker.app',
+							'HTTP-Referer': SITE_URL,
 							'X-Title': 'BTracker'
 						},
 						body: JSON.stringify(openrouterBody)

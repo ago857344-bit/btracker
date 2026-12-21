@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { SITE_URL } from '$lib/seo';
 	import { fade } from 'svelte/transition';
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
@@ -689,7 +690,7 @@
 		name="description"
 		content="Track every JEE question, focus session and mock test in one place. Spaced revision, rank analytics and a plan that updates itself. 100% free — no card, no trial."
 	/>
-	<link rel="canonical" href="https://btracker.app/landing" />
+	<link rel="canonical" href="{SITE_URL}/welcome" />
 	<link rel="preconnect" href="https://fonts.googleapis.com" />
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
 	<link

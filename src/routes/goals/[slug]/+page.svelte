@@ -10,7 +10,7 @@
 		relatedGuides: Guide[];
 	};
 
-	const origin = 'https://btracker.app';
+	import { SITE_URL as origin } from '$lib/seo';
 	const pageUrl = `${origin}/goals/${data.goal.slug}`;
 
 	const articleLd = {

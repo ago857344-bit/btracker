@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { stages } from '$lib/content/stages';
 
-	const origin = 'https://btracker.app';
+	import { SITE_URL as origin } from '$lib/seo';
 	const pageUrl = `${origin}/stages`;
 
 	let activeId: (typeof stages)[number]['id'] = stages[0].id;

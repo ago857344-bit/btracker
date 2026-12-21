@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { SITE_URL } from '$lib/seo';
 	import BrandLogo from '$lib/components/BrandLogo.svelte';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import MacInstallGuideModal from '$lib/components/MacInstallGuideModal.svelte';
@@ -46,17 +47,17 @@
 <svelte:head>
 	<title>Download BTracker — Free Desktop Application for macOS &amp; Windows</title>
 	<meta name="description" content="Download the standalone BTracker desktop app directly from the web for macOS and Windows. Zero App Store fees, offline-ready, 100% free forever." />
-	<link rel="canonical" href="https://btracker.app/download" />
+	<link rel="canonical" href="{SITE_URL}/download" />
 	<meta property="og:type" content="website" />
 	<meta property="og:site_name" content="BTracker" />
 	<meta property="og:title" content="Download BTracker — Free Desktop App" />
 	<meta property="og:description" content="Standalone BTracker for macOS and Windows. Offline-ready and free forever." />
-	<meta property="og:url" content="https://btracker.app/download" />
-	<meta property="og:image" content="https://btracker.app/landing/og-welcome.jpg" />
+	<meta property="og:url" content="{SITE_URL}/download" />
+	<meta property="og:image" content="{SITE_URL}/landing/og-welcome.jpg" />
 	<meta name="twitter:card" content="summary_large_image" />
 	<meta name="twitter:title" content="Download BTracker — Free Desktop App" />
 	<meta name="twitter:description" content="Standalone BTracker for macOS and Windows. Offline-ready and free forever." />
-	<meta name="twitter:image" content="https://btracker.app/landing/og-welcome.jpg" />
+	<meta name="twitter:image" content="{SITE_URL}/landing/og-welcome.jpg" />
 </svelte:head>
 
 <div class="dl-page">
@@ -248,11 +249,11 @@
 						<span>Installs directly to /Applications with zero warnings</span>
 					</div>
 					<div class="cli-code-row">
-						<code>curl -fsSL https://btracker.app/install.sh | bash</code>
+						<code>curl -fsSL {SITE_URL}/install.sh | bash</code>
 						<button
 							type="button"
 							class="copy-btn-large"
-							on:click={() => copyToClipboard('curl -fsSL https://btracker.app/install.sh | bash', 'page-mac-curl')}
+							on:click={() => copyToClipboard(`curl -fsSL ${SITE_URL}/install.sh | bash`, 'page-mac-curl')}
 						>
 							{copiedKey === 'page-mac-curl' ? 'Copied ✓' : 'Copy Command'}
 						</button>

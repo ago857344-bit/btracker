@@ -4,6 +4,7 @@
 	import { avatarHue, formatVerifiedDuration, initialsOf, type LeaderboardRow } from '$lib/state/leaderboard';
 	import { getEloRank } from '$lib/state/gamification';
 	import { celebration } from '$lib/stores/tracker';
+	import { SITE_HOST } from '$lib/seo';
 
 	export let open = false;
 	export let row: LeaderboardRow | null = null;
@@ -138,7 +139,7 @@
 		);
 		ctx.textAlign = 'right';
 		ctx.fillStyle = 'rgba(255,255,255,0.55)';
-		ctx.fillText('btracker-three.vercel.app', 700, 356);
+		ctx.fillText(SITE_HOST, 700, 356);
 
 		const link = document.createElement('a');
 		link.download = `btracker-${row.display_name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-card.png`;

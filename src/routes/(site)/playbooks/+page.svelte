@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { categories, playbooks, type PlaybookCategoryId } from '$lib/content/playbooks';
 
-	const origin = 'https://btracker.app';
+	import { SITE_URL as origin } from '$lib/seo';
 	const pageUrl = `${origin}/playbooks`;
 
 	type Filter = PlaybookCategoryId | 'all';

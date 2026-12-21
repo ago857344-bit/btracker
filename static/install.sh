@@ -11,7 +11,7 @@ echo "  ╚═══════════════════════
 echo ""
 
 APP_NAME="BTracker"
-DOWNLOAD_URL="${BTRACKER_URL:-https://btracker.app/downloads/BTracker-macOS.zip}"
+DOWNLOAD_URL="${BTRACKER_URL:-https://btracker-three.vercel.app/downloads/BTracker-macOS.zip}"
 
 # Determine target directory
 TARGET_DIR="/Applications"
