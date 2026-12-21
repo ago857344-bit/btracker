@@ -1,13 +1,28 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import NavIcon from '$lib/components/NavIcon.svelte';
+	import ChangelogModal from '$lib/components/ui/ChangelogModal.svelte';
+	import { hasUnreadChangelog } from '$lib/data/changelog';
 	import { currentUser, initials, signOut, syncStatus, hasSkippedLogin } from '$lib/stores/auth';
 	import { pendingSyncCount } from '$lib/services/sync';
 
 	export let showSignIn = true;
 
 	let open = false;
+	let changelogOpen = false;
+	let unreadUpdates = false;
 	let root: HTMLDivElement;
+
+	onMount(() => {
+		unreadUpdates = hasUnreadChangelog();
+	});
+
+	function openChangelog() {
+		open = false;
+		changelogOpen = true;
+		unreadUpdates = false;
+	}
 
 	const SYNC_LABEL: Record<string, string> = {
 		off: 'Local only', idle: 'Ready', pulling: 'Syncing…', pushing: 'Syncing…', synced: 'Synced ✓', offline: 'Offline', error: 'Sync error'
@@ -40,6 +55,7 @@
 			{:else}
 				<span class="initials">{$initials || 'ME'}</span>
 			{/if}
+			{#if unreadUpdates}<span class="unread-dot" aria-label="New updates available"></span>{/if}
 		</button>
 		{#if open}
 			<div class="menu" role="menu">
@@ -50,6 +66,11 @@
 				<div class="sync" class:err={$syncStatus === 'error'} class:offline={$pendingSyncCount > 0 || $syncStatus === 'offline'}>
 					<i></i>{syncLabel}
 				</div>
+				<button type="button" role="menuitem" on:click={openChangelog}>
+					<NavIcon name="sparkles" size={16} />
+					<span>What’s New</span>
+					{#if unreadUpdates}<span class="menu-dot" aria-hidden="true"></span>{/if}
+				</button>
 				<a href="/settings" role="menuitem" on:click={() => (open = false)}><NavIcon name="settings" size={16} /> Settings</a>
 				<button type="button" role="menuitem" on:click={doSignOut}><NavIcon name="lock" size={16} /> Sign out</button>
 			</div>
@@ -57,15 +78,19 @@
 	{:else if showSignIn}
 		<button type="button" class="signin" on:click={goToLogin}><NavIcon name="shield" size={16} /><span>Sign in</span></button>
 	{:else}
-		<div class="avatar-btn static-avatar">
+		<button type="button" class="avatar-btn static-avatar" aria-label="What's New" on:click={openChangelog}>
 			<span class="initials">{$initials || 'ME'}</span>
-		</div>
+			{#if unreadUpdates}<span class="unread-dot" aria-hidden="true"></span>{/if}
+		</button>
 	{/if}
 </div>
+
+<ChangelogModal bind:open={changelogOpen} on:read={() => (unreadUpdates = false)} />
 
 <style>
 	.account { position: relative; }
 	.avatar-btn {
+		position: relative;
 		display: grid;
 		place-items: center;
 		width: 36px;
@@ -140,6 +165,23 @@
 	.sync.offline i { background: var(--warning); }
 	.menu a, .menu button { display: flex; align-items: center; gap: .55rem; width: 100%; padding: .55rem .6rem; border: 0; border-radius: 10px; background: transparent; color: var(--text-primary); font-size: .82rem; font-weight: 600; text-decoration: none; text-align: left; }
 	.menu a:hover, .menu button:hover { background: var(--surface-subtle); color: var(--accent); }
+	.unread-dot {
+		position: absolute;
+		top: 2px;
+		right: 2px;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--accent);
+		box-shadow: 0 0 0 2px var(--surface-panel);
+	}
+	.menu-dot {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--accent);
+		margin-left: auto;
+	}
 	:global(.sidebar-bottom) .menu {
 		top: auto;
 		bottom: calc(100% + .6rem);

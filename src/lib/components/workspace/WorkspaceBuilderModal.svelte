@@ -7,6 +7,7 @@
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import SegmentedGlass from '$lib/components/dashboard/bento/SegmentedGlass.svelte';
 	import WidgetMiniPreview from '$lib/components/dashboard/bento/WidgetMiniPreview.svelte';
+	import WorkspaceShareModal from '$lib/components/workspace/WorkspaceShareModal.svelte';
 	import {
 		animateSpring,
 		glassSheen,
@@ -240,6 +241,7 @@
 	let sheetEl: HTMLElement | null = null;
 	let scrimEl: HTMLElement | null = null;
 	let additionsBtnEl: HTMLButtonElement | null = null;
+	let shareOpen = false;
 	let templatesWrapEl: HTMLElement | null = null;
 	let previouslyFocused: HTMLElement | null = null;
 
@@ -1615,6 +1617,15 @@
 					<button
 						type="button"
 						class="ghost-btn"
+						title="Export or import a shareable workspace template"
+						on:click={() => (shareOpen = true)}
+					>
+						Share
+					</button>
+
+					<button
+						type="button"
+						class="ghost-btn"
 						on:click={clearActiveCanvas}
 						disabled={removableCount === 0}
 					>
@@ -2739,6 +2750,17 @@
 			{/if}
 		</div>
 	</div>
+	<WorkspaceShareModal
+		bind:open={shareOpen}
+		{draft}
+		on:import={(e) => {
+			commitDraft(e.detail.draft, {
+				toast: e.detail.name ? `Imported "${e.detail.name}"` : 'Workspace template imported',
+				undoable: true,
+				cue: 'drop'
+			});
+		}}
+	/>
 {/if}
 
 <style>

@@ -42,7 +42,8 @@
 	import WorkspaceBuilderModal from '$lib/components/workspace/WorkspaceBuilderModal.svelte';
 	import { ALL_NAV_HREFS } from '$lib/state/nav';
 	import { sanitizeHiddenNav } from '$lib/state/sidebar';
-	import type { ApplyWorkspaceResult, WorkspaceDraft } from '$lib/state/workspace';
+	import { applyCustomWorkspace, type ApplyWorkspaceResult, type WorkspaceDraft } from '$lib/state/workspace';
+	import { decodeWorkspaceTemplate } from '$lib/utils/workspaceTemplates';
 	import { analyzeWallpaperLuminance } from '$lib/utils/wallpaperContrast';
 	import { sidebarResizeMode } from '$lib/stores/sidebar';
 	import FocusPetCompanion from '$lib/components/focus/FocusPetCompanion.svelte';
@@ -712,6 +713,24 @@
 		void loadSnapshots();
 		void loadRecoveryMeta();
 		accentPickerReady = true;
+
+		// Support direct shareable workspace links: /settings?workspace=BTWS1-...
+		const params = new URLSearchParams(window.location.search);
+		const rawTpl = params.get('workspace');
+		if (rawTpl) {
+			const res = decodeWorkspaceTemplate(rawTpl);
+			if (res.ok) {
+				updateTracker((s) => {
+					applyCustomWorkspace(s, res.draft, { replaceDashboard: true });
+				});
+				celebration.set(res.name ? `Applied shared template "${res.name}"!` : 'Applied shared workspace template!');
+			} else {
+				celebration.set(res.error);
+			}
+			params.delete('workspace');
+			const clean = params.toString();
+			window.history.replaceState({}, '', `${window.location.pathname}${clean ? `?${clean}` : ''}`);
+		}
 	});
 
 	let legacyCode = '';
