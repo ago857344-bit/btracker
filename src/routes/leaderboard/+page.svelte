@@ -4,6 +4,10 @@
 	import { onMount } from 'svelte';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import SegmentedGlass from '$lib/components/dashboard/bento/SegmentedGlass.svelte';
+	import PeerPaceCard from '$lib/components/leaderboard/PeerPaceCard.svelte';
+	import ProfileCardModal from '$lib/components/leaderboard/ProfileCardModal.svelte';
+	import { computeWeeklyChallenges } from '$lib/state/challenges';
+	import { dayKeyOf, focusMinutesOn, startOfWeek } from '$lib/state/dates';
 	import { tracker, celebration } from '$lib/stores/tracker';
 	import { createSectionViewHelper } from '$lib/state/sections';
 	import { currentUser } from '$lib/stores/auth';
@@ -63,7 +67,71 @@
 	let editingName = false;
 	let draftName = '';
 	let savingProfile = false;
+	let profileCardOpen = false;
+	let selectedProfileRow: LeaderboardRow | null = null;
+	let challengesJoined = true;
 	let loadSeq = 0;
+
+	function openProfileCard(row: LeaderboardRow) {
+		selectedProfileRow = row;
+		profileCardOpen = true;
+	}
+
+	function toggleChallengesOptIn() {
+		challengesJoined = !challengesJoined;
+		try {
+			localStorage.setItem('btracker_weekly_challenges_opt_in', challengesJoined ? '1' : '0');
+		} catch {}
+	}
+
+	$: weekStartKey = dayKeyOf(startOfWeek());
+	$: localWeekDays = (() => {
+		const ws = startOfWeek();
+		const active = new Set<string>();
+		for (let i = 0; i < 7; i++) {
+			const d = new Date(ws);
+			d.setDate(ws.getDate() + i);
+			const key = dayKeyOf(d);
+			const stat = $tracker.stat?.[key];
+			const qs = stat ? Object.values(stat).reduce<number>((sum, n) => sum + (Number(n) || 0), 0) : 0;
+			const mins = focusMinutesOn($tracker.log || [], key);
+			if (qs > 0 || mins > 0) active.add(key);
+		}
+		return active.size;
+	})();
+	$: localWeekQuestions = (() => {
+		const ws = startOfWeek();
+		let total = 0;
+		for (let i = 0; i < 7; i++) {
+			const d = new Date(ws);
+			d.setDate(ws.getDate() + i);
+			const stat = $tracker.stat?.[dayKeyOf(d)];
+			if (stat) total += Object.values(stat).reduce<number>((sum, n) => sum + (Number(n) || 0), 0);
+		}
+		return total;
+	})();
+	$: localWeekFocusMins = (() => {
+		const ws = startOfWeek();
+		let total = 0;
+		for (let i = 0; i < 7; i++) {
+			const d = new Date(ws);
+			d.setDate(ws.getDate() + i);
+			total += focusMinutesOn($tracker.log || [], dayKeyOf(d));
+		}
+		return total;
+	})();
+	$: localWeekRevisions = Object.values($tracker.rev?.items ?? {}).filter(
+		(item) => typeof item?.last === 'number' && dayKeyOf(new Date(item.last)) >= weekStartKey
+	).length;
+	$: weeklyChallenges = computeWeeklyChallenges({
+		activeDaysThisWeek: meRow?.active_days ?? localWeekDays,
+		questionsThisWeek: meRow?.questions ?? localWeekQuestions,
+		focusMinsThisWeek: meRow?.verified_focus_mins ?? localWeekFocusMins,
+		revisionsThisWeek: localWeekRevisions
+	});
+	$: earnedChallengeBadges = weeklyChallenges.filter((c) => c.completed).map((c) => `${c.icon} ${c.badge}`);
+	$: myEloAvg = meRow?.avg_elo ?? Math.round(((($tracker.gamification?.elo?.P ?? 300) + ($tracker.gamification?.elo?.C ?? 300) + ($tracker.gamification?.elo?.M ?? 300)) / 3));
+	$: workspaceLabel = ($tracker.ui?.dashboardLayout || 'custom').replace(/^\w/, (c) => c.toUpperCase());
 	let lastAuthUid: string | null | undefined = undefined;
 	let mounted = false;
 
@@ -108,6 +176,10 @@
 	onMount(() => {
 		mounted = true;
 		lastAuthUid = authUid;
+		try {
+			const saved = localStorage.getItem('btracker_weekly_challenges_opt_in');
+			if (saved === '0') challengesJoined = false;
+		} catch {}
 		void load();
 	});
 
@@ -238,6 +310,12 @@
 			<button type="button" class="lb-refresh-btn" on:click={() => load(true)} aria-label="Refresh leaderboard">
 				<NavIcon name="revise" size={14} />
 			</button>
+			{#if meRow}
+				<button type="button" class="lb-handle-btn" on:click={() => meRow && openProfileCard(meRow)}>
+					<NavIcon name="share" size={13} />
+					<span>Profile Card</span>
+				</button>
+			{/if}
 		</div>
 	</div>
 
@@ -393,6 +471,44 @@
 			</div>
 		{/if}
 
+		{#if rows.length > 0}
+			<PeerPaceCard
+				{rows}
+				weekStart={payload?.week_start ?? weekStartKey}
+				myFocusMins={meRow?.verified_focus_mins ?? localWeekFocusMins}
+				myQuestions={meRow?.questions ?? localWeekQuestions}
+				myElo={myEloAvg}
+			/>
+		{/if}
+
+		<div class="panel lb-challenges">
+			<div class="ch-head">
+				<div>
+					<span class="lb-eyebrow">Monday – Sunday</span>
+					<h3>Weekly Mini-Challenges</h3>
+				</div>
+				<button type="button" class="lb-pill" class:active={challengesJoined} on:click={toggleChallengesOptIn}>
+					{challengesJoined ? 'Joined ✓' : 'Opt in'}
+				</button>
+			</div>
+			{#if challengesJoined}
+				<div class="ch-grid">
+					{#each weeklyChallenges as c (c.id)}
+						<div class="ch-card" class:done={c.completed}>
+							<div class="ch-top">
+								<span>{c.icon}</span>
+								<b>{c.title}</b>
+								{#if c.completed}<span class="ch-badge">{c.badge}</span>{/if}
+							</div>
+							<small>{c.description}</small>
+							<div class="ch-track"><i style="width: {c.progressPct}%"></i></div>
+							<span class="ch-num tabular-nums">{c.current}/{c.target} {c.unit}</span>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		</div>
+
 		{#if rows.length === 0}
 			<div class="panel lb-empty">
 				<NavIcon name="trophy" size={26} />
@@ -414,7 +530,14 @@
 					<span class="right">{metricOptions.find((m) => m.id === metric)?.label ?? 'Score'}</span>
 				</div>
 				{#each rows as row (row.user_id)}
-					<div class="lb-row" class:is-me={row.is_me}>
+					<div
+						class="lb-row clickable"
+						class:is-me={row.is_me}
+						role="button"
+						tabindex="0"
+						on:click={() => openProfileCard(row)}
+						on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProfileCard(row); } }}
+					>
 						<span class="lb-col-rank tabular-nums">#{row.rank}</span>
 						<span class="lb-col-user">
 							<span
@@ -466,6 +589,13 @@
 		{/if}
 	{/if}
 </section>
+
+<ProfileCardModal
+	bind:open={profileCardOpen}
+	row={selectedProfileRow}
+	{workspaceLabel}
+	challengeBadges={selectedProfileRow?.is_me ? earnedChallengeBadges : []}
+/>
 
 <style>
 	.lb-page {
@@ -749,6 +879,87 @@
 	}
 	.lb-row.is-me {
 		background: color-mix(in srgb, var(--accent) 10%, transparent);
+	}
+	.lb-row.clickable {
+		cursor: pointer;
+	}
+	.lb-row.clickable:hover {
+		background: color-mix(in srgb, var(--accent) 7%, transparent);
+	}
+	.lb-challenges {
+		padding: 0.95rem 1.05rem;
+		border-radius: 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 0.72rem;
+		order: -4;
+	}
+	.ch-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.6rem;
+	}
+	.ch-head h3 {
+		margin: 0.1rem 0 0;
+		font-size: 0.98rem;
+		font-weight: 850;
+	}
+	.ch-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+		gap: 0.65rem;
+	}
+	.ch-card {
+		padding: 0.72rem 0.82rem;
+		border-radius: 13px;
+		border: 1px solid var(--border-subtle);
+		background: var(--surface-subtle);
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+	}
+	.ch-card.done {
+		border-color: color-mix(in srgb, #10b981 48%, var(--border-subtle));
+		background: color-mix(in srgb, #10b981 8%, var(--surface-subtle));
+	}
+	.ch-top {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		font-size: 0.8rem;
+	}
+	.ch-badge {
+		margin-left: auto;
+		font-size: 0.6rem;
+		font-weight: 800;
+		padding: 0.1rem 0.42rem;
+		border-radius: 999px;
+		background: rgba(16, 185, 129, 0.2);
+		color: color-mix(in srgb, #10b981 88%, var(--text-primary));
+	}
+	.ch-card small {
+		font-size: 0.7rem;
+		color: var(--text-secondary);
+		line-height: 1.35;
+	}
+	.ch-track {
+		height: 5px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+		overflow: hidden;
+		margin-top: 0.15rem;
+	}
+	.ch-track i {
+		display: block;
+		height: 100%;
+		border-radius: inherit;
+		background: linear-gradient(90deg, var(--accent), #10b981);
+	}
+	.ch-num {
+		font-size: 0.68rem;
+		font-weight: 750;
+		color: var(--text-muted);
 	}
 	.lb-col-rank {
 		font-weight: 800;
