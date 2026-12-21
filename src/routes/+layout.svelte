@@ -36,7 +36,6 @@
 	import { globalTimer, timerSession, primaryTimerAction, addFiveMinutes, startFocusSession } from '$lib/stores/timerState';
 	import { pipIslandOpen } from '$lib/stores/pip';
 	import SmartStudyNotification from '$lib/components/notifications/SmartStudyNotification.svelte';
-	import ContextualDiscoveryToast from '$lib/components/notifications/ContextualDiscoveryToast.svelte';
 	import { recordFeatureVisit } from '$lib/services/discovery';
 	import type { UiPreferences } from '$lib/types/tracker';
 	import { sampleVideoFrame, analyzeWallpaperLuminance, clearWallpaperContrast, activeWallpaperColors } from '$lib/utils/wallpaperContrast';
@@ -1152,10 +1151,6 @@
 			{/await}
 		{/if}
 	</div>
-
-	{#if !isPreview && !isAuthRoute}
-		<ContextualDiscoveryToast />
-	{/if}
 
 	{#if $wrappedStoryOpen}
 		{#await import('$lib/components/stats/BTrackerWrappedModal.svelte') then { default: BTrackerWrappedModal }}

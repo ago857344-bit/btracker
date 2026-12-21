@@ -8,6 +8,7 @@ test.beforeEach(async ({ page }) => {
 	await page.addInitScript(() => {
 		try {
 			localStorage.setItem('btracker_seen_setup_wizard_v1', 'true');
+			localStorage.setItem('btracker_seen_leaderboard_intro_v1', 'true');
 		} catch {}
 	});
 });

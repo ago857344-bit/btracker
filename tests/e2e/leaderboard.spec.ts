@@ -6,6 +6,7 @@ test.beforeEach(async ({ page }) => {
 	await page.addInitScript(() => {
 		try {
 			localStorage.setItem('btracker_seen_setup_wizard_v1', 'true');
+			localStorage.setItem('btracker_seen_leaderboard_intro_v1', 'true');
 		} catch {}
 	});
 });
@@ -164,4 +165,42 @@ test('shows friendly setup guidance when get_leaderboard RPC is missing', async 
 	await openAppRoute(page, '/leaderboard');
 	await expect(page.getByText('Leaderboard Ready to Activate')).toBeVisible();
 	await expect(page.getByText(/supabase\/leaderboard\.sql/i)).toBeVisible();
+});
+
+test('shows one-time Leaderboard intro popup once, never shows Battle Station update popup, and navigates to /leaderboard', async ({
+	page
+}) => {
+	const errors = trackPageErrors(page);
+	await page.addInitScript(() => {
+		try {
+			if (!sessionStorage.getItem('__lb_intro_test_cleared')) {
+				sessionStorage.setItem('__lb_intro_test_cleared', '1');
+				localStorage.removeItem('btracker_seen_leaderboard_intro_v1');
+				localStorage.removeItem('btracker_seen_setup_wizard_v1');
+			}
+		} catch {}
+	});
+	await page.route('**/rest/v1/rpc/get_leaderboard', async (route) => {
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({ week_start: '2026-12-21', total_players: 0, rows: [], me: null })
+		});
+	});
+
+	await openAppRoute(page, '/settings');
+	await expect(page.getByRole('heading', { name: 'Meet the Leaderboard' })).toBeVisible({ timeout: 5000 });
+	await expect(page.getByText('Participate in the Leaderboard')).toBeVisible();
+	await expect(page.getByText('Battle Station Setup Wizard')).toHaveCount(0);
+
+	await page.getByRole('button', { name: 'Open Leaderboard' }).click();
+	await expect(page).toHaveURL(/\/leaderboard$/);
+
+	// Reload on /settings — intro popup must NOT appear a second time.
+	await openAppRoute(page, '/settings');
+	await page.waitForTimeout(1000);
+	await expect(page.getByRole('heading', { name: 'Meet the Leaderboard' })).toHaveCount(0);
+	await expect(page.getByText('Battle Station Setup Wizard')).toHaveCount(0);
+
+	expect(errors).toEqual([]);
 });
