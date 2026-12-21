@@ -574,6 +574,7 @@ export interface TrackerState {
 		available: number;
 		usedDates: string[];
 		lastFreezeClaimStreak?: number;
+		lastRevisionFreezeDay?: string;
 	};
 	studyDump?: StudyDumpState;
 	onboarded?: boolean;

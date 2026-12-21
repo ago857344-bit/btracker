@@ -2,7 +2,8 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import { celebrateConfetti } from '$lib/utils/confetti';
-	import { celebration, hydration, intelligence, streakDays, tracker, updateTracker, triggerToast, useStreakFreeze, earnStreakFreeze, isStreakDayMet } from '$lib/stores/tracker';
+	import { celebration, dueRevision, hydration, intelligence, streakDays, tracker, updateTracker, triggerToast, useStreakFreeze, isStreakDayMet } from '$lib/stores/tracker';
+	import { evaluateFreezeQuests, MAX_FREEZES } from '$lib/state/streakQuests';
 	import { todayKey, addDaysKey, focusMinutesOn } from '$lib/state/dates';
 	import { defaultElo } from '$lib/state/gamification';
 
@@ -59,26 +60,50 @@
 	const close = () => { open = false; };
 
 	$: currentStreak = $streakDays;
-	$: lastClaimStreak = $tracker.streakFreezes?.lastFreezeClaimStreak ?? 0;
-	$: nextMilestoneStreak = Math.floor(lastClaimStreak / 7) * 7 + 7;
-	$: canClaimFree = currentStreak >= 7 && currentStreak >= nextMilestoneStreak;
+	$: questStatus = evaluateFreezeQuests($tracker, currentStreak, $dueRevision.length, todayKey());
+	$: canClaimFree = questStatus.streakQuest.claimable;
 	$: userXp = $tracker.gamification?.xp || 0;
 	$: canBuyWithXp = userXp >= 500;
 
+	function claimStreakQuestFreeze() {
+		if (questStatus.full) {
+			triggerToast(`Freeze inventory full (max ${MAX_FREEZES} shields).`);
+			return;
+		}
+		if (!questStatus.streakQuest.claimable) return;
+		updateTracker((state) => {
+			if (!state.streakFreezes) state.streakFreezes = { available: 2, usedDates: [] };
+			state.streakFreezes.available = Math.min(MAX_FREEZES, state.streakFreezes.available + 1);
+			state.streakFreezes.lastFreezeClaimStreak = currentStreak;
+		});
+		celebration.set(`5-day momentum quest complete! +1 Streak Freeze (${currentStreak}d streak).`);
+		celebrateConfetti({ count: 55 });
+	}
+
+	function claimRevisionQuestFreeze() {
+		if (questStatus.full) {
+			triggerToast(`Freeze inventory full (max ${MAX_FREEZES} shields).`);
+			return;
+		}
+		if (!questStatus.revisionQuest.claimable) return;
+		const today = todayKey();
+		updateTracker((state) => {
+			if (!state.streakFreezes) state.streakFreezes = { available: 2, usedDates: [] };
+			state.streakFreezes.available = Math.min(MAX_FREEZES, state.streakFreezes.available + 1);
+			state.streakFreezes.lastRevisionFreezeDay = today;
+		});
+		celebration.set('Zero-debt revision quest complete! +1 Streak Freeze.');
+		celebrateConfetti({ count: 55 });
+	}
+
 	function handleClaimFreeze() {
-		if (($tracker.streakFreezes?.available ?? 2) >= 4) {
-			triggerToast('Freeze inventory full (max 4 shields).');
+		if (questStatus.full) {
+			triggerToast(`Freeze inventory full (max ${MAX_FREEZES} shields).`);
 			return;
 		}
 
 		if (canClaimFree) {
-			updateTracker((state) => {
-				if (!state.streakFreezes) state.streakFreezes = { available: 2, usedDates: [] };
-				state.streakFreezes.available = Math.min(4, state.streakFreezes.available + 1);
-				state.streakFreezes.lastFreezeClaimStreak = currentStreak;
-			});
-			celebration.set(`🎉 Milestone reached! Claimed 1 free Streak Freeze for your ${currentStreak}-day streak!`);
-			celebrateConfetti({ count: 60 });
+			claimStreakQuestFreeze();
 		} else if (canBuyWithXp) {
 			updateTracker((state) => {
 				if (!state.streakFreezes) state.streakFreezes = { available: 2, usedDates: [] };
@@ -86,12 +111,12 @@
 				if (state.gamification) {
 					state.gamification.xp = Math.max(0, state.gamification.xp - 500);
 				}
-				state.streakFreezes.available = Math.min(4, state.streakFreezes.available + 1);
+				state.streakFreezes.available = Math.min(MAX_FREEZES, state.streakFreezes.available + 1);
 			});
-			celebration.set('🛡️ Claimed 1 Streak Freeze (spent 500 XP)!');
+			celebration.set('Claimed 1 Streak Freeze (spent 500 XP)!');
 			celebrateConfetti({ count: 40 });
 		} else {
-			triggerToast(`Need 500 XP or a 7-day streak milestone to claim a freeze (Current: ${currentStreak}d streak, ${userXp} XP).`);
+			triggerToast(`Complete a Freeze Quest or save 500 XP (Current: ${currentStreak}d streak, ${userXp} XP).`);
 		}
 	}
 </script>
@@ -180,11 +205,11 @@
 					title={canClaimFree ? `Free claim at ${currentStreak}-day milestone!` : canBuyWithXp ? `Spend 500 XP to claim a freeze` : `Requires 500 XP or a 7-day streak milestone`}
 				>
 					{#if canClaimFree}
-						+ Claim Free (7d Milestone)
+						+ Claim Free (5d Quest)
 					{:else if canBuyWithXp}
-						+ Claim Freeze (500 XP)
+						+ Buy Freeze (500 XP)
 					{:else}
-						+ Claim (500 XP or 7d)
+						+ Buy (500 XP)
 					{/if}
 				</button>
 			{/if}
@@ -192,6 +217,46 @@
 				<button type="button" class="btn-freeze shield" on:click={() => { useStreakFreeze(yesterday); celebration.set('Yesterday shielded with a Streak Freeze!'); }}>
 					Shield Yesterday
 				</button>
+			{/if}
+		</div>
+	</div>
+
+	<p class="label">EARNED FREEZE QUESTS</p>
+	<div class="quest-list">
+		<div class="quest-row" class:done={questStatus.streakQuest.claimable}>
+			<div class="quest-copy">
+				<b>5-Day Momentum</b>
+				<small>Hit a {questStatus.streakQuest.target}-day streak to earn +1 Streak Freeze.</small>
+				<div class="quest-track"><i style="width: {questStatus.streakQuest.progressPct}%"></i></div>
+			</div>
+			{#if questStatus.streakQuest.claimable}
+				<button type="button" class="btn-freeze" on:click={claimStreakQuestFreeze}>Claim +1</button>
+			{:else}
+				<span class="quest-pill tabular-nums">{questStatus.streakQuest.current}/{questStatus.streakQuest.target}d</span>
+			{/if}
+		</div>
+
+		<div class="quest-row" class:done={questStatus.revisionQuest.claimable}>
+			<div class="quest-copy">
+				<b>Zero-Debt Revision</b>
+				<small>
+					{#if questStatus.revisionQuest.claimedToday}
+						Claimed today — come back tomorrow!
+					{:else if questStatus.revisionQuest.dueRemaining > 0}
+						Clear {questStatus.revisionQuest.dueRemaining} due revision{questStatus.revisionQuest.dueRemaining === 1 ? '' : 's'} today for +1 Freeze.
+					{:else if questStatus.revisionQuest.completedToday > 0}
+						All due revisions cleared ({questStatus.revisionQuest.completedToday} done today)!
+					{:else}
+						Complete today’s due revisions to unlock a free shield.
+					{/if}
+				</small>
+			</div>
+			{#if questStatus.revisionQuest.claimable}
+				<button type="button" class="btn-freeze" on:click={claimRevisionQuestFreeze}>Claim +1</button>
+			{:else if questStatus.revisionQuest.claimedToday}
+				<span class="quest-pill ok">Done</span>
+			{:else}
+				<span class="quest-pill tabular-nums">{questStatus.revisionQuest.dueRemaining} due</span>
 			{/if}
 		</div>
 	</div>
@@ -263,6 +328,28 @@
 	.stat.main b { font-size: 1.55rem; }
 
 	.label { margin: 1rem 0 .5rem; color: var(--text-secondary); font-size: .63rem; font-weight: 800; letter-spacing: .09em; }
+	.quest-list { display: grid; gap: .5rem; }
+	.quest-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: .75rem;
+		padding: .7rem .85rem;
+		border-radius: 12px;
+		border: 1px solid var(--border-subtle);
+		background: var(--surface-subtle);
+	}
+	.quest-row.done {
+		border-color: color-mix(in srgb, #38bdf8 48%, var(--border-subtle));
+		background: color-mix(in srgb, #38bdf8 9%, var(--surface-subtle));
+	}
+	.quest-copy { flex: 1; min-width: 0; display: grid; gap: .18rem; }
+	.quest-copy b { font-size: .79rem; font-weight: 800; color: var(--text-primary); }
+	.quest-copy small { font-size: .69rem; color: var(--text-secondary); }
+	.quest-track { height: 5px; border-radius: 999px; background: color-mix(in srgb, var(--text-muted) 20%, transparent); overflow: hidden; margin-top: .22rem; }
+	.quest-track i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #38bdf8, var(--accent)); }
+	.quest-pill { font-size: .7rem; font-weight: 800; padding: .22rem .55rem; border-radius: 999px; background: var(--surface-panel); border: 1px solid var(--border-subtle); color: var(--text-secondary); white-space: nowrap; }
+	.quest-pill.ok { color: #10b981; border-color: color-mix(in srgb, #10b981 40%, var(--border-subtle)); }
 	.badges { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
 	.badge { display: grid; gap: .12rem; justify-items: center; padding: .7rem .5rem .6rem; border: 1px solid var(--border-subtle); border-radius: 14px; background: var(--surface-subtle); text-align: center; filter: grayscale(1); opacity: .62; }
 	.badge .emoji { font-size: 1.3rem; line-height: 1.2; }
