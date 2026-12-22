@@ -8,7 +8,7 @@
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import {
-		tracker, updateTracker, replaceTracker, celebration, targetsModalOpen, flushSave,
+		tracker, updateTracker, replaceTracker, celebration, triggerToast, targetsModalOpen, flushSave,
 		setProfileName, setExamDate, setWeeklyGoalHours, setStreakGoalHours, applyStudyFlowMode,
 		updateCoachingProfile, triggerAscend,
 		captureRecoverySnapshot, restoreRecoverySnapshot, getRecoverySnapshotMeta, clearRecoverySnapshot,
@@ -40,9 +40,11 @@
 	import CosmeticsModal from '$lib/components/cosmetics/CosmeticsModal.svelte';
 	import DashboardPreviewModal from '$lib/components/dashboard/DashboardPreviewModal.svelte';
 	import WorkspaceBuilderModal from '$lib/components/workspace/WorkspaceBuilderModal.svelte';
+	import WorkspaceGallery from '$lib/components/workspace/WorkspaceGallery.svelte';
+	import WorkspaceShareModal from '$lib/components/workspace/WorkspaceShareModal.svelte';
 	import { ALL_NAV_HREFS } from '$lib/state/nav';
 	import { sanitizeHiddenNav } from '$lib/state/sidebar';
-	import { applyCustomWorkspace, type ApplyWorkspaceResult, type WorkspaceDraft } from '$lib/state/workspace';
+	import { applyCustomWorkspace, initialWorkspaceDraft, type ApplyWorkspaceResult, type WorkspaceDraft } from '$lib/state/workspace';
 	import { decodeWorkspaceTemplate } from '$lib/utils/workspaceTemplates';
 	import { analyzeWallpaperLuminance } from '$lib/utils/wallpaperContrast';
 	import { sidebarResizeMode } from '$lib/stores/sidebar';
@@ -53,6 +55,35 @@
 	import { sanitizeDisplayName } from '$lib/state/leaderboard';
 
 	let lbHandle = '';
+	let galleryRef: WorkspaceGallery | undefined;
+	let publishModalOpen = false;
+	let publishDraft: WorkspaceDraft = initialWorkspaceDraft();
+
+	function handleOpenPublishGallery() {
+		publishDraft = initialWorkspaceDraft($tracker.ui);
+		publishModalOpen = true;
+	}
+
+	function applyGalleryTemplate(title: string, draft: WorkspaceDraft, openBuilder = false) {
+		const previous = initialWorkspaceDraft($tracker.ui);
+		updateTracker((s) => {
+			applyCustomWorkspace(s, draft, { replaceDashboard: true });
+		});
+		void flushSave();
+		triggerToast({
+			text: `Applied workspace "${title}"`,
+			actionLabel: 'Undo',
+			onAction: () => {
+				updateTracker((s) => {
+					applyCustomWorkspace(s, previous, { replaceDashboard: true });
+				});
+				void flushSave();
+			}
+		});
+		if (openBuilder) {
+			workspaceBuilderOpen = true;
+		}
+	}
 	let lbVisible = true;
 	let lbSaving = false;
 	let lbLoadedUid: string | null = null;
@@ -1320,6 +1351,14 @@
 		</div>
 		{/if}
 
+		<!-- Notion-style Workspace Gallery (lives inside Settings only) -->
+		<WorkspaceGallery
+			bind:this={galleryRef}
+			on:apply={(e) => applyGalleryTemplate(e.detail.template.title, e.detail.draft, false)}
+			on:customize={(e) => applyGalleryTemplate(e.detail.template.title, e.detail.draft, true)}
+			on:publish={handleOpenPublishGallery}
+		/>
+
 		{#if sec.has('settings-dashboard-layout')}
 		<!-- 4. Dashboard Layout -->
 		<div class="panel" style:order={sec.orderOf('settings-dashboard-layout')}>
@@ -1732,6 +1771,18 @@
 />
 
 <WorkspaceBuilderModal bind:open={workspaceBuilderOpen} on:saved={handleWorkspaceSaved} />
+<WorkspaceShareModal
+	bind:open={publishModalOpen}
+	draft={publishDraft}
+	initialTab="publish"
+	on:published={(e) => {
+		galleryRef?.addPublishedTemplate(e.detail);
+		celebration.set(`Published "${e.detail.title}" to Workspace Gallery!`);
+	}}
+	on:import={(e) => {
+		applyGalleryTemplate(e.detail.name || 'Imported Template', e.detail.draft, false);
+	}}
+/>
 
 <Modal bind:open={confirmClear} title="CLEAR ALL DATA?" width="420px">
 	<p class="warn">This permanently deletes every session, task, goal, revision plan and test record from this browser. Export a backup first if you might want it later.</p>

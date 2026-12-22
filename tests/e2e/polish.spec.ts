@@ -159,3 +159,67 @@ test('Settings exposes Follow OS Dark/Light Mode toggle', async ({ page }) => {
 	await openAppRoute(page, '/settings');
 	await expect(page.getByText(/Follow OS Dark\/Light Mode/i)).toBeVisible();
 });
+
+test('Settings Workspace Gallery browses pre-made and community templates, previews widgets, and opens Publish modal', async ({
+	page
+}) => {
+	const errors = trackPageErrors(page);
+	await page.route('**/rest/v1/rpc/list_workspace_templates', async (route) => {
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify([
+				{
+					id: '00000000-0000-0000-0000-000000000001',
+					author_name: 'Aarav_JEE',
+					title: 'Night Owl Physics Grid',
+					description: 'Calm 2-column layout tuned for late-night derivations and PYQ logs.',
+					tags: ['Focus', 'Minimal'],
+					template_json: {
+						visibleNav: ['/', '/focus', '/log', '/settings'],
+						columns: 2,
+						widgets: [
+							{ type: 'daily-progress', size: '2x1' },
+							{ type: 'new-target', size: '1x1' }
+						]
+					},
+					uses_count: 14,
+					stars_count: 5,
+					is_official: false,
+					created_at: '2026-12-20T00:00:00Z',
+					starred_by_me: false,
+					is_mine: false
+				}
+			])
+		});
+	});
+	await openAppRoute(page, '/settings');
+
+	const gallery = page.locator('#workspace-gallery');
+	await expect(gallery).toBeVisible();
+	await expect(gallery.getByText('Balanced Command Center')).toBeVisible();
+	await expect(gallery.getByText('Deep Focus Monk Mode')).toBeVisible();
+	await expect(gallery.getByText('Night Owl Physics Grid')).toBeVisible();
+
+	// Tag filter works
+	await gallery.getByRole('button', { name: 'Mocks', exact: true }).click();
+	await expect(gallery.getByText('Mock & Mistake Sniper')).toBeVisible();
+	await expect(gallery.getByText('Minimalist Daily Log')).toBeHidden();
+
+	// Preview modal opens with Apply & Customize actions
+	await gallery.getByText('Mock & Mistake Sniper').click();
+	const preview = page.getByRole('dialog').filter({ hasText: 'Mock & Mistake Sniper' });
+	await expect(preview).toBeVisible();
+	await expect(preview.getByRole('button', { name: 'Use This Workspace' })).toBeVisible();
+	await expect(preview.getByRole('button', { name: 'Customize in Builder' })).toBeVisible();
+	await preview.getByRole('button', { name: 'Close' }).first().click();
+
+	// Publish Current opens Share modal on Publish to Gallery tab
+	await gallery.getByRole('button', { name: /Publish Current/i }).click();
+	const share = page.getByRole('dialog').filter({ hasText: 'Share Workspace' });
+	await expect(share).toBeVisible();
+	await expect(share.getByRole('button', { name: 'Publish to Gallery' })).toBeVisible();
+	await expect(share.getByRole('button', { name: 'Private Link' })).toBeVisible();
+
+	expect(errors).toEqual([]);
+});
