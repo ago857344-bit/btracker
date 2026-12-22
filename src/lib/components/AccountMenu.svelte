@@ -5,14 +5,40 @@
 	import ChangelogModal from '$lib/components/ui/ChangelogModal.svelte';
 	import { hasUnreadChangelog } from '$lib/data/changelog';
 	import { currentUser, initials, signOut, syncStatus, hasSkippedLogin } from '$lib/stores/auth';
-	import { pendingSyncCount } from '$lib/services/sync';
+	import { pendingSyncCount, pullAndSync, flushPush } from '$lib/services/sync';
+	import { celebration } from '$lib/stores/tracker';
 
 	export let showSignIn = true;
 
 	let open = false;
 	let changelogOpen = false;
 	let unreadUpdates = false;
+	let syncingNow = false;
+	let lastSyncedAt = 0;
 	let root: HTMLDivElement;
+
+	$: if ($syncStatus === 'synced') lastSyncedAt = Date.now();
+
+	async function syncNow() {
+		if (syncingNow) return;
+		syncingNow = true;
+		try {
+			await flushPush();
+			await pullAndSync();
+			lastSyncedAt = Date.now();
+			celebration.set('Synced with cloud ✓');
+		} finally {
+			syncingNow = false;
+		}
+	}
+
+	function lastSyncedLabel(): string {
+		if (!lastSyncedAt) return '';
+		const secs = Math.max(0, Math.round((Date.now() - lastSyncedAt) / 1000));
+		if (secs < 10) return ' · just now';
+		if (secs < 60) return ` · ${secs}s ago`;
+		return ` · ${Math.round(secs / 60)}m ago`;
+	}
 
 	onMount(() => {
 		unreadUpdates = hasUnreadChangelog();
@@ -66,7 +92,11 @@
 					<span>{$currentUser.email}</span>
 				</div>
 				<div class="sync" class:err={$syncStatus === 'error'} class:offline={$pendingSyncCount > 0 || $syncStatus === 'offline'}>
-					<i></i>{syncLabel}
+					<i></i>
+					<span>{syncLabel}{lastSyncedAt && $syncStatus === 'synced' ? lastSyncedLabel() : ''}</span>
+					<button type="button" class="sync-now-btn" disabled={syncingNow} on:click|stopPropagation={syncNow}>
+						{syncingNow ? '…' : 'Sync'}
+					</button>
 				</div>
 				<button type="button" role="menuitem" on:click={openChangelog}>
 					<NavIcon name="sparkles" size={16} />
@@ -165,7 +195,21 @@
 	.who strong { color: var(--text-primary); font-size: .86rem; }
 	.who span { color: var(--text-secondary); font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.sync { display: flex; align-items: center; gap: .42rem; padding: .55rem .6rem; color: var(--text-secondary); font-size: .72rem; font-weight: 650; }
-	.sync i { width: 7px; height: 7px; border-radius: 99px; background: var(--success); }
+	.sync i { width: 7px; height: 7px; border-radius: 99px; background: var(--success); flex-shrink: 0; }
+	.sync-now-btn {
+		margin-left: auto !important;
+		width: auto !important;
+		padding: 0.16rem 0.48rem !important;
+		border-radius: 999px !important;
+		border: 1px solid var(--border-subtle) !important;
+		background: var(--surface-subtle) !important;
+		font-size: 0.66rem !important;
+		font-weight: 750 !important;
+		color: var(--text-primary) !important;
+		cursor: pointer;
+	}
+	.sync-now-btn:hover { color: var(--accent) !important; border-color: var(--accent) !important; }
+	.sync-now-btn:disabled { opacity: 0.55; cursor: wait; }
 	.sync.err i { background: var(--danger); }
 	.sync.offline i { background: var(--warning); }
 	.menu a, .menu button { display: flex; align-items: center; gap: .55rem; width: 100%; padding: .55rem .6rem; border: 0; border-radius: 10px; background: transparent; color: var(--text-primary); font-size: .82rem; font-weight: 600; text-decoration: none; text-align: left; }

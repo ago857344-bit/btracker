@@ -712,6 +712,13 @@ export function closeAiToolkit() {
 	aiToolkitOpen.set(false);
 }
 
+export const formulaDrillOpen = writable(false);
+export const formulaDrillSubject = writable<'all' | 'P' | 'C' | 'M'>('all');
+export function openFormulaDrill(subject: 'all' | 'P' | 'C' | 'M' = 'all') {
+	formulaDrillSubject.set(subject);
+	formulaDrillOpen.set(true);
+}
+
 import { testDaySheetOpen, openTestDaySheet, closeTestDaySheet, setTestDaySheetTrackerUpdater } from '$lib/stores/testDaySheet';
 setTestDaySheetTrackerUpdater(updateTracker);
 export { testDaySheetOpen, openTestDaySheet, closeTestDaySheet };

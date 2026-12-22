@@ -3,7 +3,8 @@
 	import { fade, scale } from 'svelte/transition';
 	import { goto } from '$app/navigation';
 	import { isDarkTheme, presetOf, syncThemeWallpaper } from '$lib/state/themes';
-	import { tracker, updateTracker, addTodo, openFormulaVault, formulaVaultOpen, customizingHome, openFeynmanDuck, openTestDaySheet, openWrappedStory, openAiToolkit, commandPaletteOpen, triggerToast } from '$lib/stores/tracker';
+	import { tracker, updateTracker, addTodo, openFormulaVault, openFormulaDrill, formulaVaultOpen, customizingHome, openFeynmanDuck, openTestDaySheet, openWrappedStory, openAiToolkit, logUniversalSession, commandPaletteOpen, triggerToast } from '$lib/stores/tracker';
+	import { parseNaturalCommand } from '$lib/utils/commandActions';
 	import { JEE_FORMULAS } from '$lib/data/formulas';
 	import { subjectColor, subjectName } from '$lib/state/subjects';
 	import { allChaptersWithCustom } from '$lib/state/syllabus';
@@ -48,6 +49,7 @@
 		{ id: 'formula', label: 'Open Formula Vault (F)', icon: 'book', category: 'navigation', badge: 'Vault', badgeColor: 'var(--accent)', action: () => { openFormulaVault(); close(); } },
 		{ id: 'test-day-sheet', label: 'Test Day Paper Sheet: Print Mistakes & Starred Formulas', icon: 'printer', category: 'navigation', badge: 'Exam Day', badgeColor: '#10b981', action: () => { openTestDaySheet(); close(); } },
 		{ id: 'ai-toolkit', label: 'AI Study Toolkit (Detective, Flashcards, Post-Mortem, Voice Log)', icon: 'brain', category: 'navigation', badge: 'AI', badgeColor: '#a855f7', action: () => { openAiToolkit(); close(); } },
+		{ id: 'formula-drill', label: '2-Min Formula Drill (Commute Sprint)', icon: 'bolt', category: 'navigation', badge: 'Sprint', badgeColor: '#10b981', action: () => { openFormulaDrill('all'); close(); } },
 		{ id: 'feynman', label: '🦆 Feynman Duck: Teach to Learn (Socratic AI)', icon: 'bulb', category: 'navigation', badge: 'Socratic', badgeColor: '#f59e0b', action: () => { openFeynmanDuck(); close(); } },
 		{ id: 'wrapped', label: '🌟 BTracker Season Wrapped Story (Recap)', icon: 'sparkles', category: 'navigation', badge: 'Story', badgeColor: '#8b5cf6', action: () => { openWrappedStory(); close(); } },
 		{ id: 'customize', label: 'Customize Home Dashboard', icon: 'settings', category: 'navigation', badge: 'Home', action: () => { goto('/'); customizingHome.set(true); close(); } },
@@ -115,6 +117,43 @@
 		}
 
 		const items: CommandItem[] = [];
+
+		// Natural-language quick action (e.g. "start 45m maths", "log 20 chem", "formula drill")
+		const natural = parseNaturalCommand(cleanQuery);
+		if (natural) {
+			items.push({
+				id: `nl-${natural.kind}`,
+				label: natural.label,
+				icon: natural.kind === 'focus' ? 'focus' : natural.kind === 'log' ? 'bolt' : natural.kind === 'formula-drill' ? 'bolt' : 'arrow-right',
+				category: 'quick-action',
+				badge: 'Instant',
+				badgeColor: 'var(--accent)',
+				action: () => {
+					if (natural.kind === 'focus') {
+						globalTimer.start(natural.subject ?? 'P', natural.minutes * 60, 'Focus Sprint', 'timer');
+						void goto('/focus');
+					} else if (natural.kind === 'log') {
+						logUniversalSession({
+							sub: natural.subject,
+							ch: 'Quick Command',
+							source: natural.source,
+							label: 'Quick Command',
+							att: natural.count,
+							solved: natural.count,
+							doubt: 0
+						});
+						triggerToast(natural.label);
+					} else if (natural.kind === 'formula-drill') {
+						openFormulaDrill(natural.subject);
+					} else if (natural.kind === 'revise') {
+						void goto('/revise');
+					} else {
+						void goto(natural.href);
+					}
+					close();
+				}
+			});
+		}
 
 		if (!isExplicitFormulaSearch) {
 			for (const cmd of navigationCommands) {

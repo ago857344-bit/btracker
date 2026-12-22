@@ -28,7 +28,7 @@
 	import { startSync } from '$lib/services/sync';
 	import { THEME_PRESETS, isDarkTheme, wallpaperCss, resolveLiveWallpaper, resolveEcoMode, resolveCursorHalo, isMobileDevice, isBuiltinWallpaper, EXTRA_WALLPAPERS, getActiveWallpaper, isVideoWallpaper } from '$lib/state/themes';
 	import { authReady, authConfigured, currentUser, hasSkippedLogin, sessionResolved, syncStatus } from '$lib/stores/auth';
-	import { saveStatus, tracker, formulaVaultOpen, testDaySheetOpen, targetsModalOpen, autoCheckStreakFreeze, feynmanDuckOpen, wrappedStoryOpen, aiToolkitOpen, commandPaletteOpen, startDayRolloverWatch, quickLogOpen, openQuickLog, closeQuickLog, studySessionOpen, openStudySession, closeStudySession, zenMode, toggleZenMode, shortcutsModalOpen } from '$lib/stores/tracker';
+	import { saveStatus, tracker, formulaVaultOpen, formulaDrillOpen, formulaDrillSubject, testDaySheetOpen, targetsModalOpen, autoCheckStreakFreeze, feynmanDuckOpen, wrappedStoryOpen, aiToolkitOpen, commandPaletteOpen, startDayRolloverWatch, quickLogOpen, openQuickLog, closeQuickLog, studySessionOpen, openStudySession, closeStudySession, zenMode, toggleZenMode, shortcutsModalOpen } from '$lib/stores/tracker';
 	import { loadout } from '$lib/stores/cosmetics';
 	import { sidebarDragWidth } from '$lib/stores/sidebar';
 	import { clampSidebarWidth, SIDEBAR_COLLAPSED_WIDTH } from '$lib/state/sidebar';
@@ -794,7 +794,7 @@
 
 	$: showOnboarding = !isPreview && (((!isAuthRoute && $authReady && $syncStatus !== 'pulling' && !!$currentUser && !$tracker.onboarded)) || $targetsModalOpen);
 
-	$: anyOverlayOpen = Boolean($shortcutsModalOpen || $formulaVaultOpen || $testDaySheetOpen || $feynmanDuckOpen || $wrappedStoryOpen || $aiToolkitOpen || $commandPaletteOpen || $targetsModalOpen || $quickLogOpen || $studySessionOpen);
+	$: anyOverlayOpen = Boolean($shortcutsModalOpen || $formulaVaultOpen || $formulaDrillOpen || $testDaySheetOpen || $feynmanDuckOpen || $wrappedStoryOpen || $aiToolkitOpen || $commandPaletteOpen || $targetsModalOpen || $quickLogOpen || $studySessionOpen);
 
 	$: if (typeof document !== 'undefined') {
 		if (anyOverlayOpen) {
@@ -1162,6 +1162,11 @@
 			<AiToolkitModal bind:open={$aiToolkitOpen} />
 		{/await}
 	{/if}
+	{#if $formulaDrillOpen}
+		{#await import('$lib/components/study/FormulaDrillModal.svelte') then { default: FormulaDrillModal }}
+			<FormulaDrillModal bind:open={$formulaDrillOpen} initialSubject={$formulaDrillSubject} />
+		{/await}
+	{/if}
 {/if}
 
 <style>
@@ -1213,7 +1218,7 @@
 		justify-content: space-between;
 		gap: 1rem;
 		min-height: 76px;
-		padding: 1.15rem clamp(1.5rem, 4vw, 4rem);
+		padding: 1.05rem clamp(1rem, 2.5vw, 2.8rem);
 		position: sticky;
 		top: 0;
 		z-index: 30;
@@ -1261,9 +1266,9 @@
 	.topbar-search-pill {
 		display: inline-flex;
 		align-items: center;
-		gap: 0.55rem;
+		gap: 0.5rem;
 		height: 36px;
-		padding: 0 0.95rem;
+		padding: 0 0.85rem;
 		border-radius: 999px;
 		background: var(--surface-2);
 		border: 1px solid var(--border-subtle);
@@ -1273,7 +1278,9 @@
 		font-weight: 600;
 		cursor: pointer;
 		transition: border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.2s var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
-		width: clamp(140px, 24vw, 340px);
+		width: min(320px, 100%);
+		min-width: 0;
+		overflow: hidden;
 		max-width: 100%;
 		box-sizing: border-box;
 	}
@@ -1482,9 +1489,14 @@
 	}
 	.scrim { display: none; }
 	
-	@media (max-width: 1200px) {
+	@media (max-width: 1360px) {
 		.topbar-search-pill kbd { display: none; }
-		.topbar-search-pill { width: clamp(120px, 20vw, 240px); }
+		.topbar-search-pill { width: min(230px, 100%); padding: 0 0.75rem; }
+		.topbar-actions { gap: 0.45rem; }
+		.quick-add { padding: 0 0.78rem; }
+	}
+	@media (max-width: 1200px) {
+		.topbar-search-pill { width: min(170px, 100%); }
 	}
 	@media (max-width: 1024px) {
 		.topbar-search-pill {

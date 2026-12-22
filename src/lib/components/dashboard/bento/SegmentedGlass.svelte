@@ -32,10 +32,22 @@
 		ready = true;
 	}
 
+	function scheduleMeasure() {
+		tick().then(() => {
+			measure();
+			if (typeof requestAnimationFrame === 'function') {
+				requestAnimationFrame(measure);
+			}
+		});
+	}
+
 	function watch(node: HTMLElement) {
 		const observer = new ResizeObserver(() => measure());
 		observer.observe(node);
-		for (const button of buttons) observer.observe(button);
+		for (const button of buttons) {
+			if (button) observer.observe(button);
+		}
+		scheduleMeasure();
 		return {
 			destroy() {
 				observer.disconnect();
@@ -47,7 +59,7 @@
 		// `value` must be read synchronously or this effect never re-runs when
 		// the selection (or a hovered thumb swap) changes.
 		void value;
-		tick().then(measure);
+		scheduleMeasure();
 	}
 </script>
 
@@ -105,9 +117,17 @@
 		bottom: 3px;
 		left: 0;
 		border-radius: var(--bento-inner-radius, 8px);
+		background: var(--lg-thumb-bg, color-mix(in srgb, var(--accent) 16%, var(--surface-panel)));
+		border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+		box-shadow: var(--lg-lifted-rim, 0 2px 8px rgba(0, 0, 0, 0.12));
 		opacity: 0;
 		pointer-events: none;
 		z-index: 0;
+		will-change: transform, width;
+		transition:
+			transform 240ms var(--ease-ios-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+			width 240ms var(--ease-ios-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+			opacity 160ms ease;
 	}
 	.seg-glass.compact .lg-thumb {
 		top: 2px;

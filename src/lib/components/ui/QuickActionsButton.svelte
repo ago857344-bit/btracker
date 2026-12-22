@@ -5,6 +5,7 @@
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import {
 		openAiToolkit,
+		openFormulaDrill,
 		openQuickLog,
 		openStudySession,
 		openFeynmanDuck,
@@ -144,6 +145,19 @@
 					<span>Shortcuts (?)</span>
 				</button>
 			</div>
+
+			<button
+				type="button"
+				class="menu-item"
+				role="menuitem"
+				on:click={() => handleAction(() => openFormulaDrill('all'))}
+			>
+				<div class="item-icon green"><NavIcon name="bolt" size={15} /></div>
+				<div class="item-copy">
+					<span class="item-name">2-Min Formula Drill</span>
+					<span class="item-sub">Commute swipe sprint (P/C/M)</span>
+				</div>
+			</button>
 
 			<button
 				type="button"

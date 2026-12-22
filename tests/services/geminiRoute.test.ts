@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('$env/dynamic/public', () => ({ env: {} }));
+
 const ENDPOINT = 'https://app.example/api/gemini';
 
 type RouteModule = typeof import('../../src/routes/api/gemini/+server');
@@ -208,7 +210,7 @@ describe('provider routing', () => {
 		const [url, init] = vi.mocked(fetch).mock.calls[0];
 		expect(String(url)).toContain('openrouter.ai');
 		expect((init as RequestInit & { headers: Record<string, string> }).headers['HTTP-Referer']).toBe(
-			'https://btracker.app'
+			'https://btracker-three.vercel.app'
 		);
 		expect(chatBody(init as RequestInit).models).toEqual(['meta-llama/llama-3.3-70b-instruct:free']);
 	});
