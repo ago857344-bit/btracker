@@ -10,6 +10,7 @@ const ASSETS = [
     if (lower.endsWith('.mp4') || lower.endsWith('.webm')) return false;
     if (lower.includes('/downloads/') || lower.endsWith('.zip') || lower.endsWith('install.sh')) return false;
     if (lower.includes('/landing/') || lower.startsWith('/landing/')) return false;
+    if (lower === '/robots.txt' || lower === '/sitemap.xml') return false;
     return true;
   })
 ];
@@ -64,6 +65,8 @@ self.addEventListener('fetch', (event: any) => {
     event.request.headers.get('range') ||
     url.protocol.startsWith('chrome-extension') ||
     url.pathname.startsWith('/api/') ||
+    url.pathname === '/robots.txt' ||
+    url.pathname === '/sitemap.xml' ||
     url.pathname.endsWith('.mp4') ||
     url.pathname.endsWith('.webm') ||
     url.pathname.startsWith('/videos/') ||
