@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import { browser } from '$app/environment';
-	import { tracker, updateTracker, celebration, triggerToast, openFeynmanDuck, openTestDaySheet } from '$lib/stores/tracker';
+	import { tracker, updateTracker, celebration, triggerToast, openFeynmanDuck, openTestDaySheet, openFormulaDrill } from '$lib/stores/tracker';
+	import { addChapterToRecall } from '$lib/stores/recall-actions';
 	import type { MockTest, MistakeLog, Flashcard } from '$lib/types/tracker';
 	import { applyEloResult, defaultElo } from '$lib/state/gamification';
 	import { dayKeyOf, parseKey, todayKey } from '$lib/state/dates';
@@ -700,6 +701,38 @@
 		});
 		triggerToast('Converted to Active Recall Flashcard! 🧠');
 	}
+
+	function mistakeRevisionKey(m: MistakeLog): string | null {
+		const rawCh = (m.chapter || '').trim();
+		if (!rawCh) return null;
+		const sub = m.subject?.charAt(0).toUpperCase() === 'C' ? 'C' : m.subject?.charAt(0).toUpperCase() === 'M' ? 'M' : 'P';
+		return `${sub}-${rawCh}`;
+	}
+
+	function isMistakeInRevision(m: MistakeLog): boolean {
+		const key = mistakeRevisionKey(m);
+		if (!key) return false;
+		return Boolean($tracker.rev?.chapters?.[key]);
+	}
+
+	function sendMistakeToRevision(m: MistakeLog) {
+		const key = mistakeRevisionKey(m);
+		if (!key) {
+			triggerToast('Add a chapter name to this mistake to queue it for revision');
+			return;
+		}
+		if ($tracker.rev?.chapters?.[key]) {
+			triggerToast('Chapter is already queued in Spaced Revision');
+			return;
+		}
+		addChapterToRecall(key, 3, 'smart');
+		triggerToast(`Queued ${m.chapter} in Spaced Revision (due today) 🔁`);
+	}
+
+	function drillWeakFormulas() {
+		const sub = filterSubject === 'Physics' ? 'P' : filterSubject === 'Chemistry' ? 'C' : filterSubject === 'Maths' ? 'M' : 'all';
+		openFormulaDrill(sub);
+	}
 </script>
 
 <svelte:head>
@@ -1191,10 +1224,16 @@
 					<p>Compile your personal mistakes, common traps to avoid, and starred formulas into a high-density, printable exam cheat sheet.</p>
 				</div>
 			</div>
-			<button type="button" class="btn-sheet-cta" on:click={() => openTestDaySheet()}>
-				<NavIcon name="printer" size={14} />
-				<span>Generate Paper Sheet</span>
-			</button>
+			<div class="sheet-cta-actions">
+				<button type="button" class="btn-sheet-ghost" on:click={drillWeakFormulas}>
+					<NavIcon name="bolt" size={14} />
+					<span>Drill Weak Formulas</span>
+				</button>
+				<button type="button" class="btn-sheet-cta" on:click={() => openTestDaySheet()}>
+					<NavIcon name="printer" size={14} />
+					<span>Generate Paper Sheet</span>
+				</button>
+			</div>
 		</div>
 		{/if}
 
@@ -1238,6 +1277,17 @@
 									<button class="icon-btn" title="Convert to Active Recall Flashcard" on:click={() => convertMistakeToFlashcard(mistake)}>
 										<NavIcon name="layers" size={13} />
 									</button>
+								{/if}
+								{#if mistake.chapter}
+									{#if isMistakeInRevision(mistake)}
+										<span class="icon-btn saved" title="Queued in Spaced Revision" style="color: var(--accent); cursor: default;">
+											<NavIcon name="revise" size={13} />
+										</span>
+									{:else}
+										<button class="icon-btn" title="Send chapter to Spaced Revision" aria-label="Send chapter to Spaced Revision" on:click={() => sendMistakeToRevision(mistake)}>
+											<NavIcon name="revise" size={13} />
+										</button>
+									{/if}
 								{/if}
 								<button class="icon-btn" style="color: #e0455a;" title="Grill Me on this mistake" on:click={() => (grillingMistake = mistake)}>
 									<NavIcon name="flame" size={14} />
@@ -1513,6 +1563,31 @@
 	}
 	.cta-text b { display: block; font-size: 0.95rem; font-weight: 800; color: var(--text-primary); margin-bottom: 0.15rem; }
 	.cta-text p { margin: 0; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.35; }
+	.sheet-cta-actions {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.55rem;
+		flex-wrap: wrap;
+	}
+	.btn-sheet-ghost {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.65rem 1rem;
+		border-radius: 10px;
+		background: var(--surface-subtle);
+		color: var(--text-primary);
+		border: 1px solid var(--border-subtle);
+		font-weight: 750;
+		font-size: 0.82rem;
+		cursor: pointer;
+		transition: border-color 0.16s ease, background 0.16s ease;
+		white-space: nowrap;
+	}
+	.btn-sheet-ghost:hover {
+		border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+		background: color-mix(in srgb, var(--accent) 10%, var(--surface-subtle));
+	}
 	.btn-sheet-cta {
 		display: inline-flex;
 		align-items: center;
@@ -2240,6 +2315,11 @@
 			width: 100%;
 			gap: 0.75rem;
 		}
+		.sheet-cta-actions {
+			width: 100%;
+			flex-direction: column;
+		}
+		.btn-sheet-ghost,
 		.btn-sheet-cta {
 			width: 100%;
 			justify-content: center;

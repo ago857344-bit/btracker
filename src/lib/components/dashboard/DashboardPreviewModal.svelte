@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
+	import { SITE_HOST } from '$lib/seo';
 	import { fade, fly } from 'svelte/transition';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import DefaultLayoutPreview from '$lib/components/dashboard/DefaultLayoutPreview.svelte';
@@ -141,7 +142,7 @@
 						</div>
 						<div class="frame-address">
 							<span class="lock-icon"><NavIcon name="lock" size={10} /></span>
-							<span>btracker.app/dashboard • {deviceMode.toUpperCase()} VIEW</span>
+							<span>{SITE_HOST}/dashboard • {deviceMode.toUpperCase()} VIEW</span>
 						</div>
 						<div class="frame-tag">Simulated</div>
 					</div>

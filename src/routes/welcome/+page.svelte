@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { SITE_URL } from '$lib/seo';
+	import { SITE_HOST, SITE_URL } from '$lib/seo';
 	import { fade } from 'svelte/transition';
 	import { page } from '$app/stores';
 	import { browser } from '$app/environment';
@@ -1000,7 +1000,7 @@
 						<div class="wx-preview mock focused">
 							<div class="wx-browser-bar">
 								<span class="wx-browser-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-								<span class="wx-browser-url">app.btracker.app{previewPath}</span>
+								<span class="wx-browser-url">{SITE_HOST}{previewPath}</span>
 								<span class="wx-browser-tag">Mock Engine · Live Interactive Sandbox</span>
 							</div>
 
@@ -1175,7 +1175,7 @@
 									<div class="wx-hero-screen">
 										<div class="wx-browser-bar">
 											<span class="wx-browser-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-											<span class="wx-browser-url">app.btracker.app</span>
+											<span class="wx-browser-url">{SITE_HOST}</span>
 											<span class="wx-browser-tag">Actual screen</span>
 										</div>
 										<div class="wx-preview-stage">

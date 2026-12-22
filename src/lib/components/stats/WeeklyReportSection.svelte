@@ -91,6 +91,48 @@
 			busy = false;
 		}
 	}
+
+	async function shareReport() {
+		if (busy) return;
+		busy = true;
+		notice = '';
+		try {
+			const blob = timeframe === 'daily'
+				? await renderDailyReportImage(dailyReport)
+				: await renderReportImage(weeklyReport);
+			const filename = timeframe === 'daily'
+				? `btracker-daily-${dailyReport.key}.png`
+				: `btracker-week-${weeklyReport.startKey}.png`;
+			const summary = timeframe === 'daily'
+				? `BTracker Daily Report (${dailyReport.dateLabel}): ${formatMinutes(dailyReport.minutes)} focus · ${dailyReport.solved} Qs · ${dailyReport.sessions} sessions · ${dailyReport.streak}d streak`
+				: `BTracker Weekly Report (${weeklyReport.label}): ${formatMinutes(weeklyReport.minutes)} focus · ${weeklyReport.solved} Qs · ${weeklyReport.revisions} revisions · ${weeklyReport.activeDays}/7 active days`;
+
+			if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+				const file = new File([blob], filename, { type: 'image/png' });
+				const payload: ShareData =
+					navigator.canShare?.({ files: [file] })
+						? { title: 'BTracker Study Report', text: summary, files: [file] }
+						: { title: 'BTracker Study Report', text: summary };
+				await navigator.share(payload);
+				notice = 'Report shared.';
+			} else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(summary);
+				notice = 'Summary copied — paste anywhere to share with a mentor or friend.';
+			} else {
+				notice = 'Use Download PNG to save and share your report.';
+			}
+		} catch (e: any) {
+			if (e?.name !== 'AbortError') {
+				notice = 'Share cancelled or unavailable — use Download PNG.';
+			}
+		} finally {
+			busy = false;
+		}
+	}
+
+	function printReportPdf() {
+		if (typeof window !== 'undefined') window.print();
+	}
 </script>
 
 <div class="report-section">
@@ -138,7 +180,13 @@
 					<NavIcon name="download" size={14} /> Download PNG
 				</button>
 				<button type="button" class="btn ghost" on:click={copyImage} disabled={busy}>
-					<NavIcon name="share" size={14} /> Copy Image
+					<NavIcon name="copy" size={14} /> Copy Image
+				</button>
+				<button type="button" class="btn ghost" on:click={shareReport} disabled={busy} title="Share summary or image via native share sheet">
+					<NavIcon name="share" size={14} /> Share Summary
+				</button>
+				<button type="button" class="btn ghost" on:click={printReportPdf} disabled={busy} title="Print or save as PDF">
+					<NavIcon name="printer" size={14} /> PDF
 				</button>
 			</div>
 		</div>
@@ -356,6 +404,7 @@
 	.actions {
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: 0.6rem;
 	}
 

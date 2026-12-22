@@ -808,7 +808,7 @@ h1 {
 .chat-panel,
 .mentor-bubble,
 .no-tilt,
-.no-tilt * {
+.no-tilt *:not(.lg-thumb) {
 	transform: none !important;
 	--tilt-x: 0deg !important;
 	--tilt-y: 0deg !important;

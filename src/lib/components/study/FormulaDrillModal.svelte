@@ -5,6 +5,7 @@
 	import SegmentedGlass from '$lib/components/dashboard/bento/SegmentedGlass.svelte';
 	import { JEE_FORMULAS, type FormulaItem } from '$lib/data/formulas';
 	import { ensureKatex, renderMath } from '$lib/utils/katex';
+	import { tracker } from '$lib/stores/tracker';
 
 	export let open = false;
 	export let initialSubject: 'all' | 'P' | 'C' | 'M' = 'all';
@@ -30,6 +31,8 @@
 	let touchStartX = 0;
 	let started = false;
 	let finished = false;
+	let weakIds = new Set<string>();
+	let weakMatchCount = 0;
 
 	onMount(async () => {
 		await ensureKatex();
@@ -52,12 +55,45 @@
 		started = false;
 	}
 
+	function normalizeChapter(raw: string): string {
+		return raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+	}
+
+	function mistakeSubjectCode(raw?: string): 'P' | 'C' | 'M' | null {
+		const c = (raw || '').trim().charAt(0).toUpperCase();
+		return c === 'P' || c === 'C' || c === 'M' ? c : null;
+	}
+
+	function isWeakMatch(f: FormulaItem, weakKeys: Array<{ sub: 'P' | 'C' | 'M' | null; ch: string }>): boolean {
+		if (!weakKeys.length) return false;
+		const fCh = normalizeChapter(f.chapterName);
+		return weakKeys.some((w) => {
+			if (w.sub && w.sub !== f.subject) return false;
+			if (!w.ch) return false;
+			return fCh.includes(w.ch) || w.ch.includes(fCh) || f.tags.some((t) => w.ch.includes(normalizeChapter(t)));
+		});
+	}
+
 	function buildDeck(sub: 'all' | 'P' | 'C' | 'M') {
 		const pool = JEE_FORMULAS.filter((f) => (sub === 'all' ? true : f.subject === sub));
 		const important = pool.filter((f) => f.important);
 		const source = important.length >= 8 ? important : pool;
-		const shuffled = [...source].sort(() => Math.random() - 0.5).slice(0, 12);
-		deck = shuffled;
+		const weakKeys = ($tracker.mistakes || [])
+			.filter((m) => !m.resolved && (m.chapter || m.description))
+			.map((m) => ({
+				sub: mistakeSubjectCode(m.subject),
+				ch: normalizeChapter(m.chapter || '')
+			}))
+			.filter((w) => w.ch.length >= 3);
+
+		const weakPool = pool.filter((f) => isWeakMatch(f, weakKeys)).sort(() => Math.random() - 0.5);
+		const weakSet = new Set(weakPool.slice(0, 6).map((f) => f.id));
+		const prioritized = weakPool.slice(0, 6);
+		const rest = source.filter((f) => !weakSet.has(f.id)).sort(() => Math.random() - 0.5);
+
+		weakIds = weakSet;
+		weakMatchCount = prioritized.length;
+		deck = [...prioritized, ...rest].slice(0, 12);
 		index = 0;
 		flipped = false;
 		gotIt = 0;
@@ -143,6 +179,11 @@
 				<NavIcon name="clock" size={12} /> {mins}:{secs}
 			</span>
 		</div>
+		{#if weakMatchCount > 0 && !finished}
+			<div class="fd-weak-note">
+				<span>Prioritizing <b>{weakMatchCount}</b> weak-chapter {weakMatchCount === 1 ? 'formula' : 'formulas'} from your Mistake Book</span>
+			</div>
+		{/if}
 
 		{#if finished || !currentCard}
 			<div class="fd-done">
@@ -174,7 +215,12 @@
 				on:touchend={onTouchEnd}
 			>
 				<div class="fd-card-meta">
-					<span class="fd-chip">{currentCard.subject} · {currentCard.chapterName}</span>
+					<span class="fd-chip">
+						{currentCard.subject} · {currentCard.chapterName}
+						{#if weakIds.has(currentCard.id)}
+							<span class="fd-weak-pill">Weak</span>
+						{/if}
+					</span>
 					<span class="fd-progress tabular-nums">{index + 1}/{deck.length}</span>
 				</div>
 
@@ -267,12 +313,39 @@
 		gap: 0.5rem;
 	}
 	.fd-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
 		font-size: 0.65rem;
 		font-weight: 800;
 		color: var(--accent);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	.fd-weak-note {
+		font-size: 0.7rem;
+		font-weight: 650;
+		color: var(--text-secondary);
+		background: color-mix(in srgb, #f59e0b 10%, transparent);
+		border: 1px solid color-mix(in srgb, #f59e0b 28%, transparent);
+		border-radius: 10px;
+		padding: 0.38rem 0.65rem;
+		text-align: center;
+	}
+	.fd-weak-note b {
+		color: #f59e0b;
+	}
+	.fd-weak-pill {
+		font-size: 0.56rem;
+		font-weight: 850;
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		padding: 0.1rem 0.36rem;
+		border-radius: 999px;
+		background: color-mix(in srgb, #f59e0b 18%, transparent);
+		color: #f59e0b;
+		flex-shrink: 0;
 	}
 	.fd-progress {
 		font-size: 0.68rem;

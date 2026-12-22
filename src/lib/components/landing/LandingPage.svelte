@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { SITE_URL } from '$lib/seo';
+	import { SITE_HOST, SITE_URL } from '$lib/seo';
 	import { fade } from 'svelte/transition';
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
@@ -842,7 +842,7 @@
 					<div class="lx-mock-preview">
 						<div class="lx-browser-bar">
 							<span class="lx-browser-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-							<span class="lx-browser-url">app.btracker.app/tests</span>
+							<span class="lx-browser-url">{SITE_HOST}/tests</span>
 							<span class="lx-browser-tag">Actual screen · demo data</span>
 						</div>
 
@@ -947,7 +947,7 @@
 							<div class="lx-hero-frame">
 								<div class="lx-browser-bar">
 									<span class="lx-browser-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-									<span class="lx-browser-url">app.btracker.app</span>
+									<span class="lx-browser-url">{SITE_HOST}</span>
 									<span class="lx-browser-tag">Actual screen</span>
 								</div>
 								<div class="lx-hero-screen">

@@ -564,7 +564,7 @@
 	.overlay {
 		position: fixed;
 		inset: 0;
-		z-index: 9999;
+		z-index: 10050;
 		display: grid;
 		place-items: center;
 		align-items: start;
