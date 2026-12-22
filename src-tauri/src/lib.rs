@@ -19,8 +19,77 @@ const TRAY_ID: &str = "btracker-tray";
 const MAIN_WINDOW: &str = "main";
 const HUD_WINDOW: &str = "mini-hud";
 const DEFAULT_TRAY_TOOLTIP: &str = "BTracker — JEE Prep";
+const MAX_DAILY_BACKUPS: usize = 7;
 
 struct Repository(Mutex<()>);
+
+fn backups_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("backups");
+    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    Ok(directory)
+}
+
+fn is_safe_backup_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("tracker-state-") else {
+        return false;
+    };
+    let Some(date) = rest.strip_suffix(".json") else {
+        return false;
+    };
+    date.len() == 10
+        && date
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })
+}
+
+fn write_daily_backup(dir: &Path, date_key: &str, encoded: &[u8]) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let name = format!("tracker-state-{date_key}.json");
+    if !is_safe_backup_name(&name) {
+        return Err("Invalid backup date key".into());
+    }
+    let target = dir.join(name);
+    if !target.exists() {
+        write_state_file(&target, encoded)?;
+    }
+    prune_backups(dir, MAX_DAILY_BACKUPS);
+    Ok(())
+}
+
+fn list_backup_names(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_safe_backup_name(name))
+        .collect();
+    names.sort();
+    names.reverse();
+    names
+}
+
+fn prune_backups(dir: &Path, keep: usize) {
+    let names = list_backup_names(dir);
+    for stale in names.into_iter().skip(keep) {
+        let _ = fs::remove_file(dir.join(stale));
+    }
+}
+
+fn open_directory(path: &Path) {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+}
 
 fn state_path(app: &AppHandle) -> Result<PathBuf, String> {
     let directory = app
@@ -112,7 +181,43 @@ fn save_state(
     };
     let encoded = serde_json::to_vec_pretty(&envelope).map_err(|error| error.to_string())?;
     let path = state_path(&app)?;
-    write_state_file(&path, &encoded)
+    write_state_file(&path, &encoded)?;
+    if let Ok(dir) = backups_dir(&app) {
+        let date_key = Utc::now().format("%Y-%m-%d").to_string();
+        let _ = write_daily_backup(&dir, &date_key, &encoded);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn list_backups(app: AppHandle) -> Result<Vec<String>, String> {
+    let dir = backups_dir(&app)?;
+    Ok(list_backup_names(&dir))
+}
+
+#[tauri::command]
+fn restore_backup(
+    app: AppHandle,
+    filename: String,
+    repository: State<'_, Repository>,
+) -> Result<serde_json::Value, String> {
+    if !is_safe_backup_name(&filename) {
+        return Err("Invalid backup filename".into());
+    }
+    let _guard = repository
+        .0
+        .lock()
+        .map_err(|_| "State repository lock failed")?;
+    let dir = backups_dir(&app)?;
+    let backup_path = dir.join(&filename);
+    if !backup_path.exists() {
+        return Err("Backup file not found".into());
+    }
+    let envelope = load_envelope(&backup_path)?;
+    let encoded = serde_json::to_vec_pretty(&envelope).map_err(|error| error.to_string())?;
+    let path = state_path(&app)?;
+    write_state_file(&path, &encoded)?;
+    Ok(envelope.payload)
 }
 
 #[tauri::command]
@@ -278,12 +383,24 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let start_focus = MenuItem::with_id(app, "start_focus", "Start 25m Focus", true, None::<&str>)?;
     let toggle_timer = MenuItem::with_id(app, "toggle_timer", "Pause / Resume Timer", true, None::<&str>)?;
     let quick_log = MenuItem::with_id(app, "quick_log", "Quick Log +10 Questions", true, None::<&str>)?;
+    let formula_drill = MenuItem::with_id(app, "formula_drill", "2-Min Formula Drill", true, None::<&str>)?;
     let toggle_hud = MenuItem::with_id(app, "toggle_hud", "Toggle Floating HUD", true, None::<&str>)?;
+    let open_backups = MenuItem::with_id(app, "open_backups", "Open Auto-Backups Folder", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&open, &start_focus, &toggle_timer, &quick_log, &toggle_hud, &separator, &quit],
+        &[
+            &open,
+            &start_focus,
+            &toggle_timer,
+            &quick_log,
+            &formula_drill,
+            &toggle_hud,
+            &open_backups,
+            &separator,
+            &quit,
+        ],
     )?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
@@ -306,7 +423,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "quick_log" => {
                 let _ = app.emit_to(MAIN_WINDOW, "tray-quick-log", ());
             }
+            "formula_drill" => {
+                focus_main_window(app);
+                let _ = app.emit_to(MAIN_WINDOW, "tray-formula-drill", ());
+            }
             "toggle_hud" => toggle_mini_hud(app),
+            "open_backups" => {
+                if let Ok(dir) = backups_dir(app) {
+                    open_directory(&dir);
+                }
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -382,7 +508,9 @@ pub fn run() {
             save_state,
             summarize_syllabus_command,
             check_distraction_and_refocus,
-            update_tray_status
+            update_tray_status,
+            list_backups,
+            restore_backup
         ])
         .setup(|app| {
             build_tray(app.handle())?;
@@ -480,6 +608,29 @@ mod tests {
         let error = load_envelope(&path).unwrap_err();
         assert!(error.contains("invalid"));
 
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn validates_backup_filenames() {
+        assert!(is_safe_backup_name("tracker-state-2026-12-22.json"));
+        assert!(!is_safe_backup_name("../tracker-state-2026-12-22.json"));
+        assert!(!is_safe_backup_name("tracker-state-bad.json"));
+        assert!(!is_safe_backup_name("other.json"));
+    }
+
+    #[test]
+    fn creates_daily_backups_and_prunes_beyond_limit() {
+        let directory = scratch_dir();
+        let data = encoded(5, 99);
+        for day in 1..=10 {
+            let key = format!("2026-12-{day:02}");
+            write_daily_backup(&directory, &key, &data).unwrap();
+        }
+        let names = list_backup_names(&directory);
+        assert_eq!(names.len(), MAX_DAILY_BACKUPS);
+        assert_eq!(names[0], "tracker-state-2026-12-10.json");
+        assert_eq!(names[MAX_DAILY_BACKUPS - 1], "tracker-state-2026-12-04.json");
         let _ = fs::remove_dir_all(directory);
     }
 }

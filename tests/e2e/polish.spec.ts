@@ -128,3 +128,34 @@ test('welcome page mockup URL matches configured domain instead of hardcoded btr
 	expect(urlText?.trim()).not.toBe('app.btracker.app');
 	expect(urlText?.trim()).toContain('btracker-three.vercel.app');
 });
+
+test('PWA manifest declares split icons, window-controls-overlay, share_target, and drill shortcut', async ({
+	request
+}) => {
+	const res = await request.get('/manifest.json');
+	expect(res.ok()).toBeTruthy();
+	const manifest = await res.json();
+	expect(manifest.display_override).toContain('window-controls-overlay');
+	expect(manifest.share_target?.action).toBe('/dump');
+	expect(manifest.icons.some((i: { purpose?: string }) => i.purpose === 'any maskable')).toBe(false);
+	expect(manifest.icons.some((i: { purpose?: string }) => i.purpose === 'maskable')).toBe(true);
+	expect(manifest.shortcuts.some((s: { url?: string }) => s.url === '/home?drill=1')).toBe(true);
+});
+
+test('OS Share Target saves shared content to /dump scratchpad and shortcut ?drill=1 opens Formula Drill', async ({
+	page
+}) => {
+	const errors = trackPageErrors(page);
+	await openAppRoute(page, '/dump?title=Rotational+doubt&text=Check+torque+axis');
+	await expect(page).toHaveURL(/\/dump$/);
+	await expect(page.getByText(/Saved shared item/i).first()).toBeVisible();
+
+	await openAppRoute(page, '/home?drill=1');
+	await expect(page.getByRole('dialog').filter({ hasText: '2-Min Formula Drill' })).toBeVisible();
+	expect(errors).toEqual([]);
+});
+
+test('Settings exposes Follow OS Dark/Light Mode toggle', async ({ page }) => {
+	await openAppRoute(page, '/settings');
+	await expect(page.getByText(/Follow OS Dark\/Light Mode/i)).toBeVisible();
+});

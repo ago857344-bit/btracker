@@ -28,7 +28,9 @@
 	import { startSync } from '$lib/services/sync';
 	import { THEME_PRESETS, isDarkTheme, wallpaperCss, resolveLiveWallpaper, resolveEcoMode, resolveCursorHalo, isMobileDevice, isBuiltinWallpaper, EXTRA_WALLPAPERS, getActiveWallpaper, isVideoWallpaper } from '$lib/state/themes';
 	import { authReady, authConfigured, currentUser, hasSkippedLogin, sessionResolved, syncStatus } from '$lib/stores/auth';
-	import { saveStatus, tracker, formulaVaultOpen, formulaDrillOpen, formulaDrillSubject, testDaySheetOpen, targetsModalOpen, autoCheckStreakFreeze, feynmanDuckOpen, wrappedStoryOpen, aiToolkitOpen, commandPaletteOpen, startDayRolloverWatch, quickLogOpen, openQuickLog, closeQuickLog, studySessionOpen, openStudySession, closeStudySession, zenMode, toggleZenMode, shortcutsModalOpen } from '$lib/stores/tracker';
+	import { saveStatus, tracker, updateTracker, formulaVaultOpen, formulaDrillOpen, formulaDrillSubject, openFormulaDrill, testDaySheetOpen, targetsModalOpen, autoCheckStreakFreeze, feynmanDuckOpen, wrappedStoryOpen, aiToolkitOpen, commandPaletteOpen, startDayRolloverWatch, quickLogOpen, openQuickLog, closeQuickLog, studySessionOpen, openStudySession, closeStudySession, zenMode, toggleZenMode, shortcutsModalOpen } from '$lib/stores/tracker';
+	import { todayKey } from '$lib/state/dates';
+	import { setAppBadgeCount, acquireWakeLock, watchSystemColorScheme, pickThemeForColorScheme } from '$lib/utils/os';
 	import { loadout } from '$lib/stores/cosmetics';
 	import { sidebarDragWidth } from '$lib/stores/sidebar';
 	import { clampSidebarWidth, SIDEBAR_COLLAPSED_WIDTH } from '$lib/state/sidebar';
@@ -636,6 +638,7 @@
 				listen('tray-start-focus', () => startFocusSession(25)),
 				listen('tray-toggle-timer', () => primaryTimerAction()),
 				listen('tray-quick-log', () => openQuickLog()),
+				listen('tray-formula-drill', () => openFormulaDrill('all')),
 				listen<string>('global-hotkey', (event) => {
 					if (event.payload === 'toggle-timer') primaryTimerAction();
 				}),
@@ -714,6 +717,30 @@
 				document.documentElement.setAttribute('data-fx', nextFx);
 			}
 		});
+		const stopOsScheme = watchSystemColorScheme((prefersDark) => {
+			if (isPreview || !$tracker.ui.followOsTheme) return;
+			if (isDarkTheme($tracker.theme) === prefersDark) return;
+			let memLight: string | null = null;
+			let memDark: string | null = null;
+			try {
+				memLight = localStorage.getItem('btracker_os_light_theme');
+				memDark = localStorage.getItem('btracker_os_dark_theme');
+			} catch {}
+			const nextTheme = pickThemeForColorScheme(prefersDark, memLight, memDark);
+			const validTheme = THEME_PRESETS.find((t) => t.id === nextTheme)?.id ?? (prefersDark ? 'dark' : 'light');
+			updateTracker((s) => {
+				s.theme = validTheme;
+			});
+		});
+		let releaseFocusWake: (() => void) | undefined;
+		const stopWakeWatch = timerSession.subscribe((s) => {
+			if (s.running && !isPreview) {
+				if (!releaseFocusWake) releaseFocusWake = acquireWakeLock('focus-timer');
+			} else if (releaseFocusWake) {
+				releaseFocusWake();
+				releaseFocusWake = undefined;
+			}
+		});
 		if (!isPreview) {
 			aiMentorReady = true;
 		}
@@ -738,9 +765,43 @@
 			if (pointerRaf) cancelAnimationFrame(pointerRaf);
 			if (scrollRaf) cancelAnimationFrame(scrollRaf);
 			stopFx();
+			stopOsScheme();
+			stopWakeWatch();
+			releaseFocusWake?.();
 			stopErrorReporter();
 		};
 	});
+	$: if (browser && !isPreview && $tracker.theme) {
+		try {
+			localStorage.setItem(
+				isDarkTheme($tracker.theme) ? 'btracker_os_dark_theme' : 'btracker_os_light_theme',
+				$tracker.theme
+			);
+		} catch {}
+	}
+
+	$: if (browser && !isPreview && $page.url.searchParams.get('drill') === '1') {
+		openFormulaDrill('all');
+		void goto($page.url.pathname, { replaceState: true, noScroll: true });
+	}
+
+	let lastAppBadge = -1;
+	$: if (browser && !isPreview) {
+		const today = todayKey();
+		const now = Date.now();
+		const dueRevs = Object.values($tracker.rev?.chapters ?? {}).filter(
+			(ch) => ch?.nextRevisionDate && ch.nextRevisionDate <= today
+		).length;
+		const dueCards = ($tracker.flashcards ?? []).filter(
+			(c) => typeof c.nextReviewAt === 'number' && c.nextReviewAt <= now
+		).length;
+		const totalDue = dueRevs + dueCards;
+		if (totalDue !== lastAppBadge) {
+			lastAppBadge = totalDue;
+			void setAppBadgeCount(totalDue);
+		}
+	}
+
 	$: currentThemePreset = THEME_PRESETS.find(t => t.id === effectiveTheme);
 	$: currentWallpaperStr = isFirstTimeOrUnauth ? null : getActiveWallpaper(effectiveTheme, effectiveUi.wallpaper);
 	$: isVideoWp = Boolean(currentWallpaperStr && isVideoWallpaper(currentWallpaperStr));

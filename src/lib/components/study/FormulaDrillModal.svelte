@@ -6,6 +6,7 @@
 	import { JEE_FORMULAS, type FormulaItem } from '$lib/data/formulas';
 	import { ensureKatex, renderMath } from '$lib/utils/katex';
 	import { tracker } from '$lib/stores/tracker';
+	import { acquireWakeLock } from '$lib/utils/os';
 
 	export let open = false;
 	export let initialSubject: 'all' | 'P' | 'C' | 'M' = 'all';
@@ -27,6 +28,7 @@
 	let reviewAgain = 0;
 	let secondsLeft = SPRINT_SECS;
 	let timer: ReturnType<typeof setInterval> | undefined;
+	let releaseWakeLock: (() => void) | undefined;
 	let katexReady = false;
 	let touchStartX = 0;
 	let started = false;
@@ -41,7 +43,16 @@
 
 	onDestroy(() => {
 		if (timer) clearInterval(timer);
+		releaseWakeLock?.();
+		releaseWakeLock = undefined;
 	});
+
+	$: if (open && !finished) {
+		if (!releaseWakeLock) releaseWakeLock = acquireWakeLock('formula-drill');
+	} else if (releaseWakeLock) {
+		releaseWakeLock();
+		releaseWakeLock = undefined;
+	}
 
 	$: if (open && !started) {
 		subject = initialSubject;

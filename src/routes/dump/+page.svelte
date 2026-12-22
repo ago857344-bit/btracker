@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { browser } from '$app/environment';
 	import { fade, slide, scale } from 'svelte/transition';
-	import { tracker, updateTracker, celebration, addTodos, triggerToast } from '$lib/stores/tracker';
+	import { hydration, tracker, updateTracker, celebration, addTodos, triggerToast } from '$lib/stores/tracker';
 	import { currentUser } from '$lib/stores/auth';
 	import { supabaseConfigured } from '$lib/services/supabase';
 	import {
@@ -19,7 +20,9 @@
 	import { extractTextFromPdfBlob } from '$lib/services/pdfText';
 	import { sendToAiMentor, triggerOrbFlight } from '$lib/stores/aiMentor';
 	import { page } from '$app/stores';
+	import { goto } from '$app/navigation';
 	import { createSectionViewHelper } from '$lib/state/sections';
+	import { formatSharedDumpEntry } from '$lib/utils/os';
 
 	$: sec = createSectionViewHelper($tracker.ui, '/dump');
 
@@ -31,6 +34,26 @@
 		const urlQ = $page.url.searchParams.get('q');
 		if (urlQ) {
 			searchQuery = urlQ;
+		}
+	}
+
+	let handledShareSignature = '';
+	$: if (browser && $hydration === 'ready') {
+		const sp = $page.url.searchParams;
+		const shared = formatSharedDumpEntry({
+			title: sp.get('title'),
+			text: sp.get('text'),
+			url: sp.get('url')
+		});
+		if (shared && shared !== handledShareSignature) {
+			handledShareSignature = shared;
+			updateTracker((draft) => {
+				const existing = (draft.brainDump || '').trim();
+				draft.brainDump = existing ? `${existing}\n\n${shared}` : shared;
+			});
+			scratchpadText = ($tracker?.brainDump || '').trim();
+			triggerToast('Saved shared item to Study Dump Scratchpad');
+			void goto('/dump', { replaceState: true, noScroll: true });
 		}
 	}
 

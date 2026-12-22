@@ -438,6 +438,8 @@ export interface UiPreferences {
 	ecoMode?: boolean;
 	/** Optional site-wide & per-widget cursor halo glow (off by default). */
 	cursorHalo?: boolean;
+	/** Automatically sync light/dark theme preset with OS color scheme. */
+	followOsTheme?: boolean;
 	cutoutStyle?: 'auto' | 'island' | 'notch' | 'dot' | 'dock' | 'pip';
 	dashboardLayout?: DashboardLayout;
 	/** Per-layout visibility/order overrides for premade layouts (Minimalist, Focus, Pocket Flow). */

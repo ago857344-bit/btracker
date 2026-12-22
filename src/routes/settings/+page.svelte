@@ -1068,6 +1068,33 @@
 					Soft accent halo that follows your cursor across widgets, cards, and pages on desktop. Default: Off.
 				</span>
 			</label>
+
+			<label class="check" style="margin-bottom: 1.1rem;">
+				<input
+					type="checkbox"
+					class="ios-switch"
+					checked={Boolean($tracker.ui.followOsTheme)}
+					on:change={(e) => {
+						const checked = e.currentTarget.checked;
+						updateTracker((s) => {
+							s.ui.followOsTheme = checked;
+							if (checked && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+								const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+								if (isDarkTheme(s.theme) !== prefersDark) {
+									s.theme = prefersDark ? 'dark' : 'light';
+								}
+							}
+							s.ui.workspaceUpdatedAt = Date.now();
+						});
+						void flushSave();
+						celebration.set(checked ? 'Theme now follows OS dark/light mode.' : 'OS theme sync turned off.');
+					}}
+				/>
+				<span>
+					<strong>Follow OS Dark/Light Mode</strong><br/>
+					Automatically switches between light and dark themes when macOS, Windows, or mobile appearance changes. Default: Off.
+				</span>
+			</label>
 			
 			<!-- Live Wallpaper & Glass Real-time Preview -->
 			<div class="wallpaper-live-preview-box">
