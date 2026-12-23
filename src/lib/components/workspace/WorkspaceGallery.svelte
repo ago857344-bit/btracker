@@ -49,8 +49,12 @@
 	let previewTemplate: GalleryTemplate | null = null;
 	let previewOpen = false;
 	let busyId: string | null = null;
+	let galleryEl: HTMLElement | null = null;
+	let communityLoaded = false;
 
-	async function loadCommunity() {
+	async function loadCommunity(force = false) {
+		if (communityLoaded && !force) return;
+		communityLoaded = true;
 		loading = true;
 		loadError = '';
 		const res = await fetchCommunityTemplates({ sort, tag: activeTag, search });
@@ -61,7 +65,20 @@
 	}
 
 	onMount(() => {
-		void loadCommunity();
+		if (typeof IntersectionObserver === 'undefined' || !galleryEl) {
+			return;
+		}
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) {
+					observer.disconnect();
+					void loadCommunity();
+				}
+			},
+			{ rootMargin: '120px' }
+		);
+		observer.observe(galleryEl);
+		return () => observer.disconnect();
 	});
 
 	export function addPublishedTemplate(item: GalleryTemplate) {
@@ -158,7 +175,7 @@
 	}
 </script>
 
-<section class="wg-panel panel" id="workspace-gallery">
+<section class="wg-panel panel" id="workspace-gallery" bind:this={galleryEl}>
 	<div class="wg-head">
 		<div>
 			<h2><NavIcon name="grid" size={15} /> Workspace Gallery</h2>
@@ -180,6 +197,7 @@
 			ariaLabel="Workspace gallery source"
 			on:change={(e) => {
 				source = e.detail as typeof source;
+				if (source === 'community' || source === 'mine') void loadCommunity();
 			}}
 		/>
 

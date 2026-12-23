@@ -20,6 +20,11 @@ test.describe.configure({ timeout: 90_000 });
 test.beforeEach(async ({ page }, testInfo) => {
 	test.skip(testInfo.project.name !== 'iphone', 'iPhone WebKit touch coverage');
 	await useGuestMode(page);
+	await page.addInitScript(() => {
+		try {
+			localStorage.setItem('btracker_seen_leaderboard_intro_v1', 'true');
+		} catch {}
+	});
 });
 
 interface TouchPointerInit {

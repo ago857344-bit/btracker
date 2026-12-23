@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import {
 	expectNoHorizontalOverflow,
+	mockEmptyWorkspaceGallery,
 	openAppRoute,
 	trackPageErrors,
 	useGuestMode,
@@ -41,6 +42,7 @@ test.describe('public routes', () => {
 test.describe('guest app routes', () => {
 	test.beforeEach(async ({ page }) => {
 		await useGuestMode(page);
+		await mockEmptyWorkspaceGallery(page);
 	});
 
 	for (const route of APP_ROUTES) {

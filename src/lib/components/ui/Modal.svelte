@@ -190,7 +190,7 @@
 			role="dialog"
 			tabindex="-1"
 			aria-modal="true"
-			aria-label={title}
+			aria-label={title || undefined}
 			on:touchstart={handleTouchStart}
 			on:touchmove={handleTouchMove}
 			on:touchend={handleTouchEnd}

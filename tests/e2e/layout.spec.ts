@@ -3,6 +3,11 @@ import { openAppRoute, useGuestMode } from './helpers';
 
 test.beforeEach(async ({ page }) => {
 	await useGuestMode(page);
+	await page.addInitScript(() => {
+		try {
+			localStorage.setItem('btracker_seen_leaderboard_intro_v1', 'true');
+		} catch {}
+	});
 });
 
 test('desktop sidebar and main content do not overlap', async ({ page }, testInfo) => {

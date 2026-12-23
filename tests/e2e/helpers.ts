@@ -52,6 +52,13 @@ export async function waitForRenderedText(page: Page) {
 		.toBeGreaterThan(80);
 }
 
+/** Prevent unrelated E2E tests from failing on live Supabase before workspace_templates.sql is run. */
+export async function mockEmptyWorkspaceGallery(page: Page) {
+	await page.route('**/rest/v1/rpc/list_workspace_templates', async (route) => {
+		await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+	});
+}
+
 export async function expectNoHorizontalOverflow(page: Page) {
 	const overflow = await page.evaluate(
 		() => document.documentElement.scrollWidth - window.innerWidth

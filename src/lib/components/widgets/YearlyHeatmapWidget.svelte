@@ -498,7 +498,7 @@
 		border-radius: 8px;
 		box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
 		pointer-events: none;
-		z-index: 99999;
+		z-index: 10020;
 		display: flex;
 		flex-direction: column;
 		gap: 0.2rem;

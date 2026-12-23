@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { expectNoHorizontalOverflow, openAppRoute, trackPageErrors, useGuestMode } from './helpers';
+import { expectNoHorizontalOverflow, mockEmptyWorkspaceGallery, openAppRoute, trackPageErrors, useGuestMode } from './helpers';
 
 test.beforeEach(async ({ page }) => {
 	await useGuestMode(page);
+	await mockEmptyWorkspaceGallery(page);
 	await page.addInitScript(() => {
 		try {
 			localStorage.setItem('btracker_seen_setup_wizard_v1', 'true');

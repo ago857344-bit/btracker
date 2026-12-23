@@ -27,6 +27,9 @@ interface RawTemplateRow {
 	is_mine?: boolean;
 }
 
+const MISSING_SCHEMA_BACKOFF_MS = 5 * 60 * 1000;
+let missingSchemaUntil = 0;
+
 function isMissingSchemaError(message?: string, code?: string): boolean {
 	if (code === '42883' || code === '42P01' || code === 'PGRST202' || code === 'PGRST205') return true;
 	const m = (message || '').toLowerCase();
@@ -60,6 +63,9 @@ export async function fetchCommunityTemplates(opts: {
 	if (!browser || !supabaseConfigured) {
 		return { items: [], setupNeeded: false };
 	}
+	if (Date.now() < missingSchemaUntil) {
+		return { items: [], setupNeeded: true };
+	}
 	const sb = getSupabase();
 	if (!sb) return { items: [], setupNeeded: false };
 
@@ -71,10 +77,12 @@ export async function fetchCommunityTemplates(opts: {
 		});
 		if (error) {
 			if (isMissingSchemaError(error.message, error.code)) {
+				missingSchemaUntil = Date.now() + MISSING_SCHEMA_BACKOFF_MS;
 				return { items: [], setupNeeded: true };
 			}
 			return { items: [], setupNeeded: false, error: error.message };
 		}
+		missingSchemaUntil = 0;
 		const items = Array.isArray(data)
 			? data.map((row) => mapRow(row as RawTemplateRow)).filter((x): x is GalleryTemplate => Boolean(x))
 			: [];

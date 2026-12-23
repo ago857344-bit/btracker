@@ -196,6 +196,7 @@ test('Settings Workspace Gallery browses pre-made and community templates, previ
 	await openAppRoute(page, '/settings');
 
 	const gallery = page.locator('#workspace-gallery');
+	await gallery.scrollIntoViewIfNeeded();
 	await expect(gallery).toBeVisible();
 	await expect(gallery.getByText('Balanced Command Center')).toBeVisible();
 	await expect(gallery.getByText('Deep Focus Monk Mode')).toBeVisible();
