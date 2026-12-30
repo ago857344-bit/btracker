@@ -490,19 +490,56 @@ export function logStudySession(session: StudySession) {
 	const safeMins = Number.isFinite(session[1]) ? Math.max(0, Math.round(session[1])) : 0;
 	const normalized: StudySession = [session[0], safeMins, ...session.slice(2)] as StudySession;
 	const parts = splitSessionAtMidnight(normalized);
+	const isStopwatch = String(normalized[2] ?? '').startsWith('Stopwatch · ');
+	const swKey = (s: StudySession) => `${s[0]}|${s[1]}|${s[2] ?? ''}|${s[7] ?? ''}|${s[8] ?? ''}`;
+	let added = false;
 	updateTracker((state) => {
 		if (!state.log) state.log = [];
-		for (const part of parts) state.log.push(part);
+		const partsToAdd = isStopwatch
+			? parts.filter((part) => {
+					const k = swKey(part);
+					return !state.log.some(
+						(existing) =>
+							String(existing?.[2] ?? '').startsWith('Stopwatch · ') && swKey(existing) === k
+					);
+				})
+			: parts;
+		if (!partsToAdd.length) return;
+		added = true;
+		for (const part of partsToAdd) state.log.push(part);
 		if (!state.gamification) state.gamification = { xp: 0, level: 1, elo: { P: SEASON_START_ELO, C: SEASON_START_ELO, M: SEASON_START_ELO } };
 		state.gamification.xp = (Number.isFinite(state.gamification.xp) ? state.gamification.xp : 0) + safeMins * 10;
 		// Level calculation will be derived dynamically, or we can update it here.
 	});
+	if (!added) return;
 	const sub = normalized[7];
 	const ch = normalized[8];
 	const validSubs = new Set(['P', 'C', 'M']);
 	if (sub && validSubs.has(sub) && ch && ch.trim() && safeMins > 0) {
 		applySessionBoost(sub, ch.trim(), safeMins);
 	}
+}
+
+export function removeStudySession(target: StudySession): StudySession | null {
+	let removed: StudySession | null = null;
+	updateTracker((state) => {
+		if (!Array.isArray(state.log)) return;
+		const idx = state.log.findIndex(
+			(s) =>
+				s[0] === target[0] &&
+				s[1] === target[1] &&
+				s[2] === target[2] &&
+				(s[7] ?? '') === (target[7] ?? '') &&
+				(s[8] ?? '') === (target[8] ?? '')
+		);
+		if (idx === -1) return;
+		removed = state.log.splice(idx, 1)[0];
+		const mins = Number(removed[1]);
+		if (state.gamification && Number.isFinite(mins) && mins > 0) {
+			state.gamification.xp = Math.max(0, (state.gamification.xp || 0) - Math.round(mins) * 10);
+		}
+	});
+	return removed;
 }
 
 /** Trigger Ascension (Prestige) for students who reached God Tier (1600+ Elo). */

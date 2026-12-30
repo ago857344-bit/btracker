@@ -1,6 +1,7 @@
 <script lang="ts">
 	import NavIcon from '$lib/components/NavIcon.svelte';
-	import { tracker, hourDistribution } from '$lib/stores/tracker';
+	import { tracker, hourDistribution, removeStudySession, logStudySession, triggerToast } from '$lib/stores/tracker';
+	import type { StudySession } from '$lib/types/tracker';
 	import { addDaysKey, formatMinutes, longDateKey, sessionDayKey, todayKey, timeOf } from '$lib/state/dates';
 	import { subjectColor, subjectName } from '$lib/state/subjects';
 
@@ -16,6 +17,15 @@
 
 	function shift(n: number) { day = addDaysKey(day, n); }
 	function resetToToday() { day = todayKey(); }
+	function deleteSession(session: StudySession) {
+		const removed = removeStudySession(session);
+		if (!removed) return;
+		triggerToast({
+			text: `Removed ${removed[1]}m ${subjectName(removed[7] ?? null)} session`,
+			actionLabel: 'Undo',
+			onAction: () => logStudySession(removed)
+		});
+	}
 </script>
 
 <section class="daily card">
@@ -51,6 +61,15 @@
 					{#if session[2] === 'Manual'}<span class="manual">MANUAL</span>{/if}
 					<span class="when">{timeOf(new Date(session[0] * 60000))}</span>
 					<b>{session[1]}m</b>
+					<button
+						type="button"
+						class="del-btn"
+						aria-label="Remove {session[1]}m {subjectName(session[7] ?? null)} session"
+						title="Remove session"
+						on:click={() => deleteSession(session)}
+					>
+						<NavIcon name="x" size={12} />
+					</button>
 				</li>
 			{/each}
 		</ul>
@@ -87,6 +106,32 @@
 	.manual { padding: .12rem .4rem; border-radius: 5px; background: var(--accent-soft); color: var(--accent); font-size: .56rem; font-weight: 800; letter-spacing: .06em; }
 	.when { margin-left: auto; color: var(--text-secondary); font-size: .7rem; }
 	.sessions b { font-variant-numeric: tabular-nums; }
+	.del-btn {
+		display: inline-grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		padding: 0;
+		border: 1px solid transparent;
+		border-radius: 7px;
+		background: transparent;
+		color: var(--text-muted);
+		opacity: 0;
+		cursor: pointer;
+		transition: opacity .15s ease, color .15s ease, background .15s ease;
+	}
+	.sessions li:hover .del-btn,
+	.sessions li:focus-within .del-btn,
+	.del-btn:focus-visible {
+		opacity: 1;
+	}
+	.del-btn:hover {
+		color: var(--danger, #e0455a);
+		background: color-mix(in srgb, var(--danger, #e0455a) 12%, transparent);
+	}
+	@media (hover: none) {
+		.del-btn { opacity: 0.7; }
+	}
 	.empty { display: grid; gap: .25rem; justify-items: center; margin-top: 1.2rem; padding: 1.4rem 1rem; border: 1px dashed var(--border-subtle); border-radius: 14px; text-align: center; }
 	.empty p { margin: 0; font-size: .85rem; font-weight: 700; }
 	.empty span { color: var(--text-secondary); font-size: .74rem; }

@@ -8,7 +8,46 @@ import { isChapterStudied } from '$lib/state/decay';
 import { mergeNativeDefaults, mirrorWidgets, normalizeDashboard, widgetLayoutsEqual } from '$lib/dashboard/doc';
 import { reportError } from '$lib/services/errorReporter';
 import { sanitizeHiddenNav } from '$lib/state/sidebar';
-import type { TrackerState } from '$lib/types/tracker';
+import type { StudySession, TrackerState } from '$lib/types/tracker';
+
+/**
+ * Unique identity key for a Stopwatch session log entry.
+ */
+export function stopwatchLogKey(session: StudySession): string | null {
+	const act = String(session?.[2] ?? '');
+	if (!act.startsWith('Stopwatch · ')) return null;
+	return `${session[0]}|${session[1]}|${act}|${session[7] ?? ''}|${session[8] ?? ''}`;
+}
+
+/**
+ * Collapse exact duplicate `Stopwatch · *` entries (caused by the old report modal
+ * resetting `saved = false` on save). Non-stopwatch entries are never touched.
+ */
+export function dedupeDuplicateStopwatchLogs(raw: StudySession[]): {
+	log: StudySession[];
+	removedCount: number;
+	removedMinutes: number;
+} {
+	const seen = new Set<string>();
+	const log: StudySession[] = [];
+	let removedCount = 0;
+	let removedMinutes = 0;
+	for (const session of raw) {
+		if (!Array.isArray(session)) continue;
+		const key = stopwatchLogKey(session);
+		if (key) {
+			if (seen.has(key)) {
+				removedCount += 1;
+				const mins = Number(session[1]);
+				if (Number.isFinite(mins) && mins > 0) removedMinutes += Math.round(mins);
+				continue;
+			}
+			seen.add(key);
+		}
+		log.push(session);
+	}
+	return { log, removedCount, removedMinutes };
+}
 
 /**
  * Merge a raw persisted state onto fresh defaults so older saves (missing newer
@@ -374,6 +413,20 @@ export function normalizeState(savedInput: Partial<TrackerState>): TrackerState 
 				const baselineDay = parsedSaved && !isNaN(parsedSaved.getTime()) ? dayKeyOf(parsedSaved) : todayKey();
 				const baseBucket = merged.stat[baselineDay] ?? (merged.stat[baselineDay] = {});
 				baseBucket[sc] = (Number(baseBucket[sc]) || 0) + diff;
+			}
+		}
+	}
+
+	// Reconcile duplicate stopwatch logs created by the old Stopwatch Report save bug
+	if (Array.isArray(merged.log) && merged.log.length > 1) {
+		const deduped = dedupeDuplicateStopwatchLogs(merged.log);
+		if (deduped.removedCount > 0) {
+			merged.log = deduped.log;
+			if (merged.gamification && Number.isFinite(merged.gamification.xp)) {
+				merged.gamification.xp = Math.max(
+					0,
+					merged.gamification.xp - deduped.removedMinutes * 10
+				);
 			}
 		}
 	}
