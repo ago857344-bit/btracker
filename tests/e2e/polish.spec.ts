@@ -224,3 +224,74 @@ test('Settings Workspace Gallery browses pre-made and community templates, previ
 
 	expect(errors).toEqual([]);
 });
+
+test('Stopwatch Report modal saves once, shows Saved!, closes cleanly, and stays closed on reload', async ({
+	page
+}) => {
+	const errors = trackPageErrors(page);
+	await page.addInitScript(() => {
+		try {
+			if (sessionStorage.getItem('__stopwatch_test_seeded')) return;
+			sessionStorage.setItem('__stopwatch_test_seeded', '1');
+			localStorage.setItem(
+				'btracker_active_timer_session',
+				JSON.stringify({
+					running: false,
+					tab: 'stopwatch',
+					phase: 'focus',
+					subject: 'P',
+					focusChapter: '',
+					swChapter: 'Electrostatics',
+					swKind: 'theory',
+					focusKind: 'questions',
+					focusLen: 25,
+					shortLen: 5,
+					longLen: 15,
+					countdownEndsAt: null,
+					countUpStartedAt: null,
+					sessionStartedEpochMin: 0,
+					elapsed: 0,
+					remaining: 1500,
+					activeLen: 25,
+					ringProgress: 0,
+					dialTime: '00:00',
+					sessionStarted: false,
+					latestReport: {
+						sub: 'P',
+						kind: 'theory',
+						at: 1798609713000,
+						seconds: 4581,
+						done: 0,
+						correct: 0,
+						mistakes: 0
+					},
+					reportOpen: true
+				})
+			);
+		} catch {}
+	});
+
+	await openAppRoute(page, '/focus');
+
+	const dialog = page.getByRole('dialog').filter({ hasText: 'STOPWATCH REPORT' });
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByText('76m 21s')).toBeVisible();
+
+	// Adjust DONE stepper and save
+	const doneRow = dialog.locator('.stepper-row', { hasText: 'DONE' });
+	await doneRow.getByRole('button', { name: 'Increase done' }).click();
+	await doneRow.getByRole('button', { name: 'Increase done' }).click();
+	await expect(doneRow.locator('b')).toHaveText('2');
+
+	const saveBtn = dialog.getByRole('button', { name: 'Save Report' });
+	await saveBtn.click();
+	await expect(dialog.getByRole('button', { name: 'Saved!' })).toBeVisible();
+
+	// Modal closes cleanly and does not resurrect after reload
+	await expect(dialog).toBeHidden({ timeout: 3000 });
+	await page.reload({ waitUntil: 'load' });
+	await page.waitForSelector('button[aria-label="AI Mentor Assistant"]', { state: 'attached' });
+	await expect(page.getByRole('dialog').filter({ hasText: 'STOPWATCH REPORT' })).toHaveCount(0);
+
+	expect(errors).toEqual([]);
+});

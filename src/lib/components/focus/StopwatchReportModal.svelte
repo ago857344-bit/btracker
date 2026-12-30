@@ -1,17 +1,42 @@
 <script lang="ts">
-	import { createEventDispatcher } from 'svelte';
+	import { createEventDispatcher, onDestroy } from 'svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import type { StopwatchReport } from '$lib/stores/tracker';
 	import { subjectColor, subjectName } from '$lib/state/subjects';
+	import { SITE_HOST } from '$lib/seo';
 
 	export let open = false;
 	export let report: StopwatchReport | null = null;
 
-	const dispatch = createEventDispatcher<{ save: StopwatchReport }>();
+	const dispatch = createEventDispatcher<{ save: StopwatchReport; close: void }>();
 
-	let done = 0; let correct = 0; let mistakes = 0; let saved = false;
-	$: if (open && report) { done = report.done; correct = report.correct; mistakes = report.mistakes; saved = false; }
+	let done = 0;
+	let correct = 0;
+	let mistakes = 0;
+	let saved = false;
+	let lastInitializedKey = '';
+	let closeTimer: ReturnType<typeof setTimeout> | undefined;
+
+	$: currentKey = open && report ? `${report.at}:${report.seconds}:${report.sub}` : '';
+	$: if (currentKey && currentKey !== lastInitializedKey && report) {
+		lastInitializedKey = currentKey;
+		done = report.done;
+		correct = report.correct;
+		mistakes = report.mistakes;
+		saved = false;
+		if (closeTimer) {
+			clearTimeout(closeTimer);
+			closeTimer = undefined;
+		}
+	}
+	$: if (!open && lastInitializedKey) {
+		lastInitializedKey = '';
+		if (closeTimer) {
+			clearTimeout(closeTimer);
+			closeTimer = undefined;
+		}
+	}
 	$: if (correct > done) correct = done;
 	$: if (mistakes > done) mistakes = done;
 	$: accuracy = done ? Math.round((correct / done) * 100) : 0;
@@ -19,15 +44,32 @@
 	$: dateLabel = stamp ? `${stamp.getMonth() + 1}/${stamp.getDate()}/${stamp.getFullYear()}, ${stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}` : '';
 	$: totalLabel = report ? `${Math.floor(report.seconds / 60)}m ${report.seconds % 60}s` : '';
 
+	onDestroy(() => {
+		if (closeTimer) clearTimeout(closeTimer);
+	});
+
+	function handleClose() {
+		if (closeTimer) {
+			clearTimeout(closeTimer);
+			closeTimer = undefined;
+		}
+		open = false;
+		dispatch('close');
+	}
+
 	function save() {
-		if (!report) return;
-		dispatch('save', { ...report, done, correct, mistakes });
+		if (!report || saved) return;
 		saved = true;
-		setTimeout(() => { if (saved) open = false; }, 700);
+		dispatch('save', { ...report, done, correct, mistakes });
+		if (closeTimer) clearTimeout(closeTimer);
+		closeTimer = setTimeout(() => {
+			closeTimer = undefined;
+			handleClose();
+		}, 600);
 	}
 </script>
 
-<Modal bind:open title="STOPWATCH REPORT" width="440px">
+<Modal bind:open title="STOPWATCH REPORT" width="440px" on:close={handleClose}>
 	{#if report && stamp}
 		<div class="head">
 			<span class="icon"><NavIcon name="history" size={17} /></span>
@@ -46,34 +88,34 @@
 		</div>
 
 		<div class="steppers">
-			<label>
+			<div class="stepper-row">
 				<span>DONE</span>
 				<div class="stepper">
-					<button type="button" on:click={() => (done = Math.max(0, done - 1))}>−</button>
+					<button type="button" aria-label="Decrease done" on:click={() => (done = Math.max(0, done - 1))}>−</button>
 					<b>{done}</b>
-					<button type="button" on:click={() => (done += 1)}>+</button>
+					<button type="button" aria-label="Increase done" on:click={() => (done += 1)}>+</button>
 				</div>
-			</label>
-			<label>
+			</div>
+			<div class="stepper-row">
 				<span>CORRECT</span>
 				<div class="stepper">
-					<button type="button" on:click={() => (correct = Math.min(done, Math.max(0, correct - 1)))}>−</button>
+					<button type="button" aria-label="Decrease correct" on:click={() => (correct = Math.min(done, Math.max(0, correct - 1)))}>−</button>
 					<b class="green">{correct}</b>
-					<button type="button" on:click={() => (correct = Math.min(done, correct + 1))}>+</button>
+					<button type="button" aria-label="Increase correct" on:click={() => (correct = Math.min(done, correct + 1))}>+</button>
 				</div>
-			</label>
-			<label>
+			</div>
+			<div class="stepper-row">
 				<span>MISTAKES</span>
 				<div class="stepper">
-					<button type="button" on:click={() => (mistakes = Math.max(0, mistakes - 1))}>−</button>
+					<button type="button" aria-label="Decrease mistakes" on:click={() => (mistakes = Math.min(done, Math.max(0, mistakes - 1)))}>−</button>
 					<b class="red">{mistakes}</b>
-					<button type="button" on:click={() => (mistakes += 1)}>+</button>
+					<button type="button" aria-label="Increase mistakes" on:click={() => (mistakes = Math.min(done, mistakes + 1))}>+</button>
 				</div>
-			</label>
+			</div>
 		</div>
 
-		<button type="button" class="save" class:saved on:click={save}>{saved ? 'Saved!' : 'Save Report'}</button>
-		<p class="brand">BTRACKER.APP</p>
+		<button type="button" class="save" class:saved disabled={saved} on:click={save}>{saved ? 'Saved!' : 'Save Report'}</button>
+		<p class="brand">{SITE_HOST.toUpperCase()}</p>
 	{/if}
 </Modal>
 
@@ -90,7 +132,7 @@
 	.green { color: var(--success, #2f9e6e); }
 	.red { color: var(--danger, #e0455a); }
 	.steppers { display: grid; gap: .6rem; }
-	.steppers label { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .55rem .8rem; border: 1px solid var(--border-subtle); border-radius: 12px; }
+	.stepper-row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .55rem .8rem; border: 1px solid var(--border-subtle); border-radius: 12px; }
 	.steppers span { color: var(--text-secondary); font-size: .66rem; font-weight: 800; letter-spacing: .09em; }
 	.stepper { display: flex; align-items: center; gap: .7rem; }
 	.stepper button { width: 28px; height: 28px; border: 1px solid var(--border-subtle); border-radius: 9px; color: var(--text-secondary); background: var(--surface-panel); font-size: 1rem; line-height: 1; }

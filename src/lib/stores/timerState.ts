@@ -746,6 +746,7 @@ export function closeReportModal() {
 	timerSession.update((s) => {
 		s.reportOpen = false;
 		s.latestReport = null;
+		saveSession(s);
 		return s;
 	});
 }

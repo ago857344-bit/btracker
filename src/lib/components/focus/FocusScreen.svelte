@@ -335,22 +335,25 @@
 
 	function onSaveReport(event: CustomEvent<StopwatchReport>) {
 		const savedReport = event.detail;
+		const savedChapter = swChapter;
 		stopwatchReports.update((list) => [savedReport, ...list]);
 		const mins = Math.max(1, Math.round(savedReport.seconds / 60));
+		const startedEpochMinutes = Math.floor((savedReport.at - savedReport.seconds * 1000) / 60000);
 		const finalSub = savedReport.sub === 'X' ? null : savedReport.sub;
 		recordFocus({
-			startedEpochMinutes: sessionStartedEpochMin || Math.floor(savedReport.at / 60000),
+			startedEpochMinutes,
 			durationMinutes: mins,
 			activity: savedReport.kind === 'questions' ? 'Stopwatch · Questions' : savedReport.kind === 'revision' ? 'Stopwatch · Revision' : 'Stopwatch · Theory',
-			deadlineId: null, subject: finalSub, chapter: swChapter || undefined
+			deadlineId: null, subject: finalSub, chapter: savedChapter || undefined
 		});
 		if (savedReport.kind === 'questions' && savedReport.done > 0 && finalSub) {
-			addSubjectSession({ sub: finalSub, ch: swChapter || 'General', att: savedReport.done, cor: Math.min(savedReport.correct, savedReport.done) });
+			addSubjectSession({ sub: finalSub, ch: savedChapter || 'General', att: savedReport.done, cor: Math.min(savedReport.correct, savedReport.done) });
 		}
-		if (finalSub && swChapter && mins >= 5) {
-			boostChapterFromPractice(`${finalSub}-${swChapter}`, mins);
+		if (finalSub && savedChapter && mins >= 5) {
+			boostChapterFromPractice(`${finalSub}-${savedChapter}`, mins);
 		}
 		setSwChapter('');
+		celebration.set(`Stopwatch report saved · ${mins}m logged!`);
 	}
 
 	function submitLog() {
@@ -885,7 +888,7 @@
 	{/if}
 </section>
 
-<StopwatchReportModal bind:open={reportOpen} {report} on:save={onSaveReport} />
+<StopwatchReportModal bind:open={reportOpen} {report} on:save={onSaveReport} on:close={closeReportModal} />
 
 <Modal bind:open={reportsOpen} title="STOPWATCH REPORTS" width="480px">
 	{#if $stopwatchReports.length}
@@ -894,7 +897,7 @@
 				<li>
 					<span class="dot" style="background: {subjectColor(entry.sub)}"></span>
 					<div class="rl-main">
-						<b>{subjectName(entry.sub)} · {entry.kind === 'questions' ? 'Questions' : 'Theory'}</b>
+						<b>{subjectName(entry.sub)} · {entry.kind === 'questions' ? 'Questions' : entry.kind === 'revision' ? 'Revision' : 'Theory'}</b>
 						<span>{new Date(entry.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} — {Math.floor(entry.seconds / 60)}m {entry.seconds % 60}s</span>
 					</div>
 					<div class="rl-nums">
