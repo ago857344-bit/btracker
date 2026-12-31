@@ -2,7 +2,7 @@
  * Universal Native Picture-in-Picture (PiP) Engine
  * Provides OS-level always-on-top floating focus timer windows using:
  * 1. Document Picture-in-Picture API (Chrome 116+, Edge, Arc, Brave)
- * 2. Canvas-to-Video Stream PiP with MediaSession API fallback (Safari, Firefox)
+ * 2. Canvas-to-Video Stream PiP with Web Worker ticker + MediaSession API fallback (Safari, Firefox)
  */
 
 import { get, writable } from 'svelte/store';
@@ -12,11 +12,48 @@ import { celebration } from '$lib/stores/tracker';
 
 export const nativePipActive = writable<boolean>(false);
 
+const PIP_CANVAS_W = 640;
+const PIP_CANVAS_H = 360;
+
 let pipWindow: Window | null = null;
 let fallbackVideo: HTMLVideoElement | null = null;
 let fallbackCanvas: HTMLCanvasElement | null = null;
-let fallbackAnimFrame: number | null = null;
+let fallbackStream: MediaStream | null = null;
+let fallbackWorker: Worker | null = null;
+let fallbackInterval: ReturnType<typeof setInterval> | null = null;
 let timerUnsub: (() => void) | null = null;
+
+function createPipTicker(onTick: () => void, intervalMs = 500): { stop: () => void } {
+	if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+		try {
+			const code = `let t=setInterval(()=>postMessage(0),${intervalMs});onmessage=()=>{clearInterval(t);};`;
+			const url = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+			const worker = new Worker(url);
+			fallbackWorker = worker;
+			worker.onmessage = () => onTick();
+			return {
+				stop: () => {
+					try {
+						worker.postMessage(1);
+						worker.terminate();
+					} catch {}
+					try { URL.revokeObjectURL(url); } catch {}
+					if (fallbackWorker === worker) fallbackWorker = null;
+				}
+			};
+		} catch {}
+	}
+	const timer = setInterval(onTick, intervalMs);
+	fallbackInterval = timer;
+	return {
+		stop: () => {
+			clearInterval(timer);
+			if (fallbackInterval === timer) fallbackInterval = null;
+		}
+	};
+}
+
+let stopFallbackTicker: (() => void) | null = null;
 
 export function isDocumentPipSupported(): boolean {
 	return typeof window !== 'undefined' && 'documentPictureInPicture' in window;
@@ -36,11 +73,7 @@ export function isNativePipSupported(): boolean {
 export async function openNativePip(): Promise<boolean> {
 	if (typeof window === 'undefined') return false;
 
-	// Close existing window if any
-	if (pipWindow) {
-		try { pipWindow.close(); } catch {}
-		pipWindow = null;
-	}
+	closeNativePip();
 
 	// 1. Try modern Document Picture-in-Picture API
 	if (isDocumentPipSupported()) {
@@ -71,7 +104,6 @@ export async function openNativePip(): Promise<boolean> {
 			}
 		} catch (err) {
 			console.error('Canvas Video PiP failed:', err);
-			// The canvas render loop and MediaSession handlers may already be live; tear them down.
 			closeNativePip();
 		}
 	}
@@ -89,6 +121,19 @@ export function closeNativePip() {
 		pipWindow = null;
 	}
 
+	if (stopFallbackTicker) {
+		stopFallbackTicker();
+		stopFallbackTicker = null;
+	}
+	if (fallbackWorker) {
+		try { fallbackWorker.terminate(); } catch {}
+		fallbackWorker = null;
+	}
+	if (fallbackInterval) {
+		clearInterval(fallbackInterval);
+		fallbackInterval = null;
+	}
+
 	if (fallbackVideo) {
 		if (document.pictureInPictureElement === fallbackVideo) {
 			try { document.exitPictureInPicture(); } catch {}
@@ -101,10 +146,11 @@ export function closeNativePip() {
 			fallbackVideo.srcObject = null;
 		} catch {}
 	}
-
-	if (fallbackAnimFrame) {
-		cancelAnimationFrame(fallbackAnimFrame);
-		fallbackAnimFrame = null;
+	if (fallbackStream) {
+		try {
+			fallbackStream.getTracks().forEach((track) => track.stop());
+		} catch {}
+		fallbackStream = null;
 	}
 
 	if (timerUnsub) {
@@ -130,7 +176,6 @@ function setupDocumentPip(win: Window) {
 	const doc = win.document;
 	doc.title = 'BTracker Focus PiP';
 
-	// Inject styles
 	const style = doc.createElement('style');
 	style.textContent = `
 		* { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
@@ -149,6 +194,7 @@ function setupDocumentPip(win: Window) {
 			display: flex;
 			align-items: center;
 			justify-content: space-between;
+			gap: 8px;
 		}
 		.sub-pill {
 			font-size: 11px;
@@ -161,6 +207,7 @@ function setupDocumentPip(win: Window) {
 			display: inline-flex;
 			align-items: center;
 			gap: 4px;
+			white-space: nowrap;
 		}
 		.chapter-name {
 			font-size: 11px;
@@ -175,6 +222,7 @@ function setupDocumentPip(win: Window) {
 			font-weight: 800;
 			color: #38bdf8;
 			letter-spacing: 0.05em;
+			white-space: nowrap;
 		}
 		.pip-main {
 			display: flex;
@@ -185,6 +233,7 @@ function setupDocumentPip(win: Window) {
 		}
 		.timer-clock {
 			font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+			font-variant-numeric: tabular-nums;
 			font-size: 42px;
 			font-weight: 800;
 			letter-spacing: -0.04em;
@@ -239,7 +288,6 @@ function setupDocumentPip(win: Window) {
 	`;
 	doc.head.appendChild(style);
 
-	// Container HTML
 	doc.body.innerHTML = `
 		<div class="pip-header">
 			<span id="subPill" class="sub-pill">Focus</span>
@@ -266,44 +314,41 @@ function setupDocumentPip(win: Window) {
 	const addFiveBtn = doc.getElementById('addFiveBtn');
 	const endBtn = doc.getElementById('endBtn');
 
-	// Wire buttons
 	toggleBtn?.addEventListener('click', () => {
 		get(globalTimer)?.toggle();
 	});
-
 	addFiveBtn?.addEventListener('click', () => {
 		get(globalTimer)?.addFive();
 	});
-
 	endBtn?.addEventListener('click', () => {
 		get(globalTimer)?.stop();
 		closeNativePip();
 	});
 
-	// Subscribe to timer state
 	timerUnsub = globalTimer.subscribe((state) => {
 		if (!state) return;
 		const sColor = state.subject ? subjectColor(state.subject) : '#6d5dfc';
 		const sLabel = state.subject ? subjectName(state.subject) : 'Focus';
+		const dial = state.dialTime || '25:00';
 
-		if (clockEl) clockEl.textContent = state.dialTime || '25:00';
+		if (clockEl) {
+			clockEl.textContent = dial;
+			clockEl.style.fontSize = dial.length > 5 ? '34px' : '42px';
+		}
 		if (fillEl) {
 			fillEl.style.width = `${Math.min(100, Math.max(0, state.ringProgress * 100))}%`;
 			fillEl.style.background = sColor;
 		}
-
 		if (subPillEl) {
 			subPillEl.textContent = sLabel;
 			subPillEl.style.color = sColor;
 			subPillEl.style.borderColor = sColor;
 		}
-
 		if (chapterEl) chapterEl.textContent = state.chapter || '';
 		if (phaseEl) {
 			phaseEl.textContent = state.phase === 'break' ? 'COOLDOWN BREAK' : 'DEEP FOCUS';
 			phaseEl.style.color = state.phase === 'break' ? '#4ade80' : '#38bdf8';
 		}
-
 		if (toggleBtn) {
 			toggleBtn.innerHTML = state.running ? '⏸ Pause' : '▶ Resume';
 			toggleBtn.style.background = state.running ? sColor : '#6d5dfc';
@@ -322,101 +367,156 @@ function setupDocumentPip(win: Window) {
 }
 
 /**
- * Setup Video PiP streaming from an offscreen Canvas
+ * Draw a single crisp 16:9 frame at fixed logical dimensions so Safari/WebKit
+ * Video PiP never crops, zooms, or clips on Retina displays.
+ */
+function drawCanvasFrame(ctx: CanvasRenderingContext2D, w: number, h: number) {
+	const state = get(globalTimer);
+	const sColor = state?.subject ? subjectColor(state.subject) : '#6d5dfc';
+	const sLabel = state?.subject ? subjectName(state.subject) : 'Focus Session';
+	const dialTime = (state?.dialTime || '25:00').trim();
+	const progress = Math.min(1, Math.max(0, state?.ringProgress || 0));
+
+	ctx.save();
+	ctx.setTransform(1, 0, 0, 1, 0, 0);
+	ctx.clearRect(0, 0, w, h);
+
+	// Background gradient
+	const grad = ctx.createLinearGradient(0, 0, w, h);
+	grad.addColorStop(0, '#090912');
+	grad.addColorStop(1, '#121024');
+	ctx.fillStyle = grad;
+	ctx.fillRect(0, 0, w, h);
+
+	// Subtle radial accent glow behind the ring
+	const centerX = w / 2;
+	const centerY = h / 2 + 2;
+	const radius = 104;
+	const glow = ctx.createRadialGradient(centerX, centerY, radius * 0.25, centerX, centerY, radius * 1.6);
+	glow.addColorStop(0, `${sColor}28`);
+	glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+	ctx.fillStyle = glow;
+	ctx.fillRect(0, 0, w, h);
+
+	// Status label at top
+	ctx.font = '700 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+	ctx.fillStyle = state?.running ? '#38bdf8' : 'rgba(255, 255, 255, 0.65)';
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	ctx.fillText(state?.running ? '● FOCUSING' : '❚❚ PAUSED', centerX, 34);
+
+	// Track ring
+	ctx.beginPath();
+	ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+	ctx.lineWidth = 11;
+	ctx.lineCap = 'round';
+	ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+	ctx.stroke();
+
+	// Active progress ring
+	if (progress > 0) {
+		ctx.beginPath();
+		ctx.arc(centerX, centerY, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+		ctx.lineWidth = 11;
+		ctx.lineCap = 'round';
+		ctx.strokeStyle = sColor;
+		ctx.stroke();
+	}
+
+	// Clock text centered and strictly fitted inside the ring
+	const fontPx = dialTime.length > 5 ? 36 : 52;
+	ctx.font = `800 ${fontPx}px -apple-system, BlinkMacSystemFont, "SF Pro Display", ui-monospace, monospace`;
+	ctx.fillStyle = '#ffffff';
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	ctx.fillText(dialTime, centerX, centerY + 1, radius * 1.66);
+
+	// Subject label centered cleanly below the ring
+	ctx.font = '700 21px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+	ctx.fillStyle = sColor;
+	ctx.textAlign = 'center';
+	ctx.textBaseline = 'middle';
+	ctx.fillText(sLabel, centerX, h - 34, w - 64);
+
+	ctx.restore();
+}
+
+/**
+ * Setup Video PiP streaming from an offscreen Canvas with Web Worker ticking
+ * so frames keep advancing even when switching tabs or browser windows.
  */
 async function setupCanvasPip(): Promise<boolean> {
 	if (!fallbackCanvas) {
 		fallbackCanvas = document.createElement('canvas');
-		fallbackCanvas.width = 480;
-		fallbackCanvas.height = 300;
+		fallbackCanvas.style.position = 'fixed';
+		fallbackCanvas.style.left = '-9999px';
+		fallbackCanvas.style.top = '-9999px';
+		fallbackCanvas.style.pointerEvents = 'none';
+		fallbackCanvas.style.opacity = '0.001';
+		document.body.appendChild(fallbackCanvas);
 	}
+	fallbackCanvas.width = PIP_CANVAS_W;
+	fallbackCanvas.height = PIP_CANVAS_H;
+	fallbackCanvas.style.width = `${PIP_CANVAS_W}px`;
+	fallbackCanvas.style.height = `${PIP_CANVAS_H}px`;
 
 	if (!fallbackVideo) {
 		fallbackVideo = document.createElement('video');
 		fallbackVideo.muted = true;
 		fallbackVideo.playsInline = true;
+		fallbackVideo.autoplay = true;
 		fallbackVideo.style.position = 'fixed';
-		fallbackVideo.style.opacity = '0';
+		fallbackVideo.style.left = '-9999px';
+		fallbackVideo.style.top = '-9999px';
 		fallbackVideo.style.pointerEvents = 'none';
-		fallbackVideo.style.zIndex = '-9999';
+		fallbackVideo.style.opacity = '0.001';
+		fallbackVideo.style.objectFit = 'contain';
 		document.body.appendChild(fallbackVideo);
 	}
+	// Explicit HTML dimensions prevent WebKit from sizing the PiP buffer to 300x150 defaults.
+	fallbackVideo.width = PIP_CANVAS_W;
+	fallbackVideo.height = PIP_CANVAS_H;
+	fallbackVideo.style.width = `${PIP_CANVAS_W}px`;
+	fallbackVideo.style.height = `${PIP_CANVAS_H}px`;
 
 	const ctx = fallbackCanvas.getContext('2d');
 	if (!ctx) return false;
 
-	// Render canvas loop
-	function drawFrame() {
-		const state = get(globalTimer);
+	const renderAndPush = () => {
+		if (!fallbackCanvas) return;
+		drawCanvasFrame(ctx, fallbackCanvas.width, fallbackCanvas.height);
+		const track = fallbackStream?.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
+		try { track?.requestFrame?.(); } catch {}
+	};
 
-		if (!ctx || !fallbackCanvas) return;
-		const w = fallbackCanvas.width;
-		const h = fallbackCanvas.height;
-
-		// Dark background with gradient
-		const grad = ctx.createLinearGradient(0, 0, w, h);
-		grad.addColorStop(0, '#0a0a14');
-		grad.addColorStop(1, '#110f22');
-		ctx.fillStyle = grad;
-		ctx.fillRect(0, 0, w, h);
-
-		const sColor = state?.subject ? subjectColor(state.subject) : '#6d5dfc';
-		const sLabel = state?.subject ? subjectName(state.subject) : 'Focus Session';
-		const dialTime = state?.dialTime || '25:00';
-		const progress = Math.min(1, Math.max(0, state?.ringProgress || 0));
-
-		// Circular progress ring
-		const centerX = w / 2;
-		const centerY = h / 2 - 10;
-		const radius = 85;
-
-		ctx.beginPath();
-		ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
-		ctx.lineWidth = 10;
-		ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-		ctx.stroke();
-
-		// Active ring
-		if (progress > 0) {
-			ctx.beginPath();
-			ctx.arc(centerX, centerY, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
-			ctx.lineWidth = 10;
-			ctx.strokeStyle = sColor;
-			ctx.lineCap = 'round';
-			ctx.stroke();
-		}
-
-		// Text: Time
-		ctx.font = '800 52px ui-monospace, monospace';
-		ctx.fillStyle = '#ffffff';
-		ctx.textAlign = 'center';
-		ctx.textBaseline = 'middle';
-		ctx.fillText(dialTime, centerX, centerY);
-
-		// Subject badge
-		ctx.font = '700 16px -apple-system, sans-serif';
-		ctx.fillStyle = sColor;
-		ctx.fillText(sLabel, centerX, centerY + radius + 28);
-
-		// Status pill
-		ctx.font = '600 13px -apple-system, sans-serif';
-		ctx.fillStyle = state?.running ? '#38bdf8' : 'rgba(255, 255, 255, 0.6)';
-		ctx.fillText(state?.running ? '● FOCUSING' : '❚❚ PAUSED', centerX, 28);
-
-		fallbackAnimFrame = requestAnimationFrame(drawFrame);
-	}
-
-	drawFrame();
+	renderAndPush();
 
 	// @ts-ignore
-	const stream = fallbackCanvas.captureStream(30);
-	fallbackVideo.srcObject = stream;
+	fallbackStream = fallbackCanvas.captureStream(10);
+	fallbackVideo.srcObject = fallbackStream;
 	await fallbackVideo.play();
+
+	// Wait briefly for metadata so Safari reads the exact 640x360 frame size before opening PiP.
+	if (fallbackVideo.readyState < 1 || fallbackVideo.videoWidth === 0) {
+		await new Promise<void>((resolve) => {
+			const done = () => resolve();
+			fallbackVideo?.addEventListener('loadedmetadata', done, { once: true });
+			setTimeout(done, 400);
+		});
+	}
+
 	await fallbackVideo.requestPictureInPicture();
 
 	fallbackVideo.addEventListener('leavepictureinpicture', () => closeNativePip(), { once: true });
 
-	// Hook media session for lockscreen / PiP controls
+	// Redraw immediately on every timer change AND keep ticking via Web Worker when tab is hidden.
+	timerUnsub = globalTimer.subscribe(() => {
+		renderAndPush();
+	});
+	stopFallbackTicker = createPipTicker(() => {
+		renderAndPush();
+	}, 500).stop;
+
 	if ('mediaSession' in navigator) {
 		navigator.mediaSession.metadata = new MediaMetadata({
 			title: 'BTracker Focus Timer',
@@ -427,7 +527,6 @@ async function setupCanvasPip(): Promise<boolean> {
 		navigator.mediaSession.setActionHandler('play', () => {
 			const cur = get(globalTimer);
 			if (!cur) return;
-			// Resume an in-flight session instead of restarting it at the full 25:00.
 			const sessionActive = cur.sessionStarted || cur.elapsed > 0 || cur.remaining < (cur.activeLen || 25) * 60;
 			if (sessionActive) {
 				if (!cur.running) cur.toggle();

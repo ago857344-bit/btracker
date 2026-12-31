@@ -204,6 +204,9 @@ function saveSession(s: ActiveTimerSession) {
 }
 
 let tickTimer: ReturnType<typeof setInterval> | undefined;
+let tickWorker: Worker | null = null;
+let tickWorkerUrl: string | null = null;
+let visibilityBound = false;
 let pendingCompleteTimer: ReturnType<typeof setTimeout> | undefined;
 
 type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
@@ -237,13 +240,60 @@ async function pushTrayStatus(s: ActiveTimerSession) {
 	}
 }
 
+function bindVisibilityResync() {
+	if (!browser || isHudWindow || visibilityBound) return;
+	visibilityBound = true;
+	const resync = () => {
+		if (get(timerSession).running) tick();
+	};
+	document.addEventListener('visibilitychange', () => {
+		if (document.visibilityState === 'visible') resync();
+	});
+	window.addEventListener('focus', resync);
+}
+
 function startTicking() {
 	if (!browser || isHudWindow) return;
-	if (tickTimer) clearInterval(tickTimer);
+	stopTickWorker();
+	if (tickTimer) {
+		clearInterval(tickTimer);
+		tickTimer = undefined;
+	}
+	bindVisibilityResync();
+	// Web Worker intervals stay unthrottled in background browser tabs/windows.
+	if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+		try {
+			const url = URL.createObjectURL(
+				new Blob(['let t=setInterval(()=>postMessage(0),250);onmessage=()=>clearInterval(t);'], {
+					type: 'application/javascript'
+				})
+			);
+			const worker = new Worker(url);
+			tickWorker = worker;
+			tickWorkerUrl = url;
+			worker.onmessage = () => tick();
+			return;
+		} catch {}
+	}
 	tickTimer = setInterval(tick, 250);
 }
 
+function stopTickWorker() {
+	if (tickWorker) {
+		try {
+			tickWorker.postMessage(1);
+			tickWorker.terminate();
+		} catch {}
+		tickWorker = null;
+	}
+	if (tickWorkerUrl) {
+		try { URL.revokeObjectURL(tickWorkerUrl); } catch {}
+		tickWorkerUrl = null;
+	}
+}
+
 function stopTicking() {
+	stopTickWorker();
 	if (tickTimer) {
 		clearInterval(tickTimer);
 		tickTimer = undefined;
