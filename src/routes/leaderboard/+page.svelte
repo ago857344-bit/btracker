@@ -45,7 +45,8 @@
 
 	const OVERALL_METRICS: Array<{ id: LeaderboardMetric; label: string }> = [
 		{ id: 'score', label: 'Score' },
-		{ id: 'focus', label: 'Focus Time' },
+		{ id: 'focus', label: 'Verified Focus' },
+		{ id: 'manual', label: 'Manual Focus' },
 		{ id: 'elo', label: 'Elo' },
 		{ id: 'questions', label: 'Questions' },
 		{ id: 'streak', label: 'Streak' }
@@ -53,7 +54,8 @@
 
 	const SUBJECT_METRICS: Array<{ id: LeaderboardMetric; label: string }> = [
 		{ id: 'elo', label: 'Subject Elo' },
-		{ id: 'focus', label: 'Focus Time' },
+		{ id: 'focus', label: 'Verified Focus' },
+		{ id: 'manual', label: 'Manual Focus' },
 		{ id: 'solved', label: 'Solved' }
 	];
 
@@ -154,7 +156,10 @@
 	$: aboveMeRow = meRow && meRow.rank > 1 ? rows.find((r) => r.rank === meRow.rank - 1) ?? null : null;
 	$: meProfile = payload?.me ?? null;
 	$: showOnBoard = meProfile?.show_on_leaderboard ?? true;
-	$: todayMins = meProfile?.today_verified_mins ?? meRow?.today_verified_mins ?? 0;
+	$: isManualTab = metric === 'manual';
+	$: todayMins = isManualTab
+		? (meProfile?.today_manual_mins ?? meRow?.today_manual_mins ?? 0)
+		: (meProfile?.today_verified_mins ?? meRow?.today_verified_mins ?? 0);
 	$: capPct = Math.min(100, Math.round((todayMins / HEALTHY_FOCUS_CAP_MINS) * 100));
 	$: capHit = todayMins >= HEALTHY_FOCUS_CAP_MINS;
 	$: taperZone = todayMins >= HEALTHY_FOCUS_FULL_MINS && !capHit;
@@ -259,7 +264,7 @@
 			</span>
 			<h1>Leaderboard</h1>
 			<p class="lb-sub">
-				Overall &amp; subject rankings combining live timer sessions and manually logged focus time. Daily competitive credit caps at 10h focus and 250 Qs; stay active 2+ days in the past 7 days to remain listed.
+				Overall &amp; subject rankings with separate tabs for <strong>Verified Focus</strong> (Stopwatch / Deep Work timers) and <strong>Manual Focus</strong> (self-reported logs). Daily cap is 10h focus and 250 Qs; stay active 2+ days in the past 7 days to remain listed.
 			</p>
 		</div>
 
@@ -325,15 +330,17 @@
 				<div>
 					<span class="lb-cap-title">
 						<NavIcon name="check-circle" size={14} />
-						Today’s Focus Credit
+						{isManualTab ? 'Today’s Manual Focus Logged' : 'Today’s Verified Focus Credit'}
 					</span>
 					<small class="lb-cap-note">
 						{#if capHit}
 							Daily leaderboard cap reached — great work, rest up for tomorrow!
 						{:else if taperZone}
 							Past 8h today (0.5× credit until 10h cap). Pace yourself!
+						{:else if isManualTab}
+							Self-reported logs · Separate from Verified Focus &amp; competitive score
 						{:else}
-							0–8h counts 1.0× · 8–10h counts 0.5× · Includes timer &amp; manually logged focus
+							0–8h counts 1.0× · 8–10h counts 0.5× · Live Stopwatch &amp; Deep Work timers only
 						{/if}
 					</small>
 				</div>
@@ -463,7 +470,7 @@
 						</h3>
 						<p class="lb-podium-val tabular-nums">{formatMetricValue(metric, row.metric_value)}</p>
 						<div class="lb-podium-meta tabular-nums">
-							<span><NavIcon name="focus" size={11} /> {formatVerifiedDuration(row.verified_focus_mins)}</span>
+							<span><NavIcon name="focus" size={11} /> {formatVerifiedDuration(isManualTab ? (row.manual_focus_mins ?? 0) : row.verified_focus_mins)}</span>
 							<span>Elo {subjectEloOf(row)}</span>
 						</div>
 					</div>
@@ -524,7 +531,7 @@
 				<div class="lb-table-head">
 					<span>Rank</span>
 					<span>Aspirant</span>
-					<span class="hide-sm">Focus Time</span>
+					<span class="hide-sm">{isManualTab ? 'Manual Focus' : 'Verified Focus'}</span>
 					<span class="hide-sm">Questions</span>
 					<span class="hide-sm">Elo</span>
 					<span class="right">{metricOptions.find((m) => m.id === metric)?.label ?? 'Score'}</span>
@@ -556,10 +563,17 @@
 							</span>
 						</span>
 						<span class="lb-col-num hide-sm tabular-nums">
-							<span class="lb-verified-badge" title="Timer + manually logged focus time (capped at 10h/day)">
-								<NavIcon name="check-circle" size={11} />
-								{formatVerifiedDuration(row.verified_focus_mins)}
-							</span>
+							{#if isManualTab}
+								<span class="lb-manual-badge" title="Self-reported manual study logs (capped at 10h/day)">
+									<NavIcon name="edit" size={11} />
+									{formatVerifiedDuration(row.manual_focus_mins ?? 0)}
+								</span>
+							{:else}
+								<span class="lb-verified-badge" title="Live Stopwatch / Deep Work verified focus time">
+									<NavIcon name="check-circle" size={11} />
+									{formatVerifiedDuration(row.verified_focus_mins)}
+								</span>
+							{/if}
 						</span>
 						<span class="lb-col-num hide-sm tabular-nums">{row.questions}</span>
 						<span class="lb-col-num hide-sm tabular-nums">{subjectEloOf(row)}</span>
@@ -994,6 +1008,14 @@
 		align-items: center;
 		gap: 0.25rem;
 		color: color-mix(in srgb, #10b981 82%, var(--text-primary));
+		font-weight: 700;
+		font-size: 0.76rem;
+	}
+	.lb-manual-badge {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		color: color-mix(in srgb, #f59e0b 84%, var(--text-primary));
 		font-weight: 700;
 		font-size: 0.76rem;
 	}

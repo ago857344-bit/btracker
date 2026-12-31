@@ -20,7 +20,9 @@ test('leaderboard renders hybrid Overall/Subject boards, podium, and zero overfl
 	await page.route('**/rest/v1/rpc/get_leaderboard', async (route) => {
 		const body = route.request().postDataJSON() as { p_scope?: string; p_metric?: string };
 		const scope = body?.p_scope ?? 'overall';
+		const reqMetric = body?.p_metric ?? 'score';
 		const isSubject = scope === 'P' || scope === 'C' || scope === 'M';
+		const isManual = reqMetric === 'manual';
 		await route.fulfill({
 			status: 200,
 			contentType: 'application/json',
@@ -35,13 +37,15 @@ test('leaderboard renders hybrid Overall/Subject boards, podium, and zero overfl
 						avatar_seed: 'riya',
 						prestige_count: 1,
 						level: 12,
-						metric_value: isSubject ? 1420 : 880,
+						metric_value: isManual ? 210 : isSubject ? 1420 : 880,
 						avg_elo: 1380,
 						elo_p: 1420,
 						elo_c: 1350,
 						elo_m: 1370,
 						verified_focus_mins: 420,
+						manual_focus_mins: 210,
 						today_verified_mins: 150,
+						today_manual_mins: 60,
 						questions: 190,
 						best_streak: 24,
 						active_days: 6,
@@ -79,6 +83,14 @@ test('leaderboard renders hybrid Overall/Subject boards, podium, and zero overfl
 
 	await page.getByRole('button', { name: 'Physics' }).click();
 	await expect(page.getByText('1420').first()).toBeVisible();
+
+	await page.getByRole('tab', { name: 'Manual Focus' }).click();
+	await expect(page.getByRole('tab', { name: 'Manual Focus' })).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByText('3h 30m').first()).toBeVisible();
+
+	await page.getByRole('tab', { name: 'Verified Focus' }).click();
+	await expect(page.getByRole('tab', { name: 'Verified Focus' })).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByText('7h').first()).toBeVisible();
 
 	await expectNoHorizontalOverflow(page);
 	expect(errors).toEqual([]);

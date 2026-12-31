@@ -1,6 +1,6 @@
 export type LeaderboardScope = 'overall' | 'P' | 'C' | 'M';
 export type LeaderboardWindow = 'week' | 'season' | 'all';
-export type LeaderboardMetric = 'score' | 'focus' | 'elo' | 'questions' | 'solved' | 'streak';
+export type LeaderboardMetric = 'score' | 'focus' | 'manual' | 'elo' | 'questions' | 'solved' | 'streak';
 
 export const HEALTHY_FOCUS_FULL_MINS = 480; // 8 hours @ 1.0x
 export const HEALTHY_FOCUS_CAP_MINS = 600; // 10 hours hard cap (0x beyond)
@@ -23,7 +23,9 @@ export interface LeaderboardRow {
 	elo_c: number;
 	elo_m: number;
 	verified_focus_mins: number;
+	manual_focus_mins?: number;
 	today_verified_mins: number;
+	today_manual_mins?: number;
 	questions: number;
 	best_streak: number;
 	active_days: number;
@@ -34,6 +36,7 @@ export interface LeaderboardMe {
 	display_name: string;
 	show_on_leaderboard: boolean;
 	today_verified_mins: number;
+	today_manual_mins?: number;
 	flagged: boolean;
 	total_questions: number;
 	recent_active_days?: number;
@@ -100,7 +103,7 @@ export function formatVerifiedDuration(mins: number): string {
 }
 
 export function formatMetricValue(metric: LeaderboardMetric, value: number): string {
-	if (metric === 'focus') return formatVerifiedDuration(value);
+	if (metric === 'focus' || metric === 'manual') return formatVerifiedDuration(value);
 	if (metric === 'streak') return `${Math.max(0, Math.floor(value || 0))}d`;
 	if (metric === 'elo') return `${Math.round(value || 0)}`;
 	if (metric === 'questions' || metric === 'solved') return `${Math.max(0, Math.floor(value || 0))}`;

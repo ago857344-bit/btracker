@@ -107,8 +107,8 @@
 			<div class="lb-feat">
 				<span class="lb-fic"><NavIcon name="focus" size={17} /></span>
 				<div>
-					<b>Focus Hours (Timer + Manual)</b>
-					<span>Live timer sessions and manually logged study time count toward the leaderboard (capped at 10h/day).</span>
+					<b>Verified &amp; Manual Focus Tabs</b>
+					<span>Stopwatch and Deep Work timers rank under Verified Focus; manually logged time gets its own separate Manual Focus tab.</span>
 				</div>
 			</div>
 			<div class="lb-feat">
