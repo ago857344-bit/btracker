@@ -314,6 +314,7 @@ begin
     end if;
   end loop;
 
+  -- Include active days from manual/non-timer logs in tracker_state.log
   select count(distinct d) into v_count
   from (
     select unnest(v_days) as d
@@ -324,6 +325,19 @@ begin
        and week_start = p_week
        and verified_mins > 0
        and ist_day <= v_today
+    union
+    select public.btracker_ist_date(to_timestamp((public.btracker_safe_int(e->>0, 0))::double precision * 60)) as d
+      from jsonb_array_elements(
+        case when v_data is not null and jsonb_typeof(v_data->'log') = 'array' then v_data->'log' else '[]'::jsonb end
+      ) as e
+     where jsonb_typeof(e) = 'array'
+       and public.btracker_safe_int(e->>0, 0) > 0
+       and public.btracker_safe_int(e->>1, 0) > 0
+       and public.btracker_safe_int(e->>1, 0) <= 1440
+       and coalesce(e->>2, '') not like 'Focus · %'
+       and coalesce(e->>2, '') not like 'Stopwatch · %'
+       and public.btracker_ist_date(to_timestamp((public.btracker_safe_int(e->>0, 0))::double precision * 60)) >= p_week
+       and public.btracker_ist_date(to_timestamp((public.btracker_safe_int(e->>0, 0))::double precision * 60)) <= v_today
   ) active;
 
   return least(7, coalesce(v_count, 0));
@@ -377,9 +391,183 @@ begin
        and ist_day >= v_start
        and ist_day <= v_today
        and verified_mins > 0
+    union
+    select public.btracker_ist_date(to_timestamp((public.btracker_safe_int(e->>0, 0))::double precision * 60)) as d
+      from jsonb_array_elements(
+        case when v_data is not null and jsonb_typeof(v_data->'log') = 'array' then v_data->'log' else '[]'::jsonb end
+      ) as e
+     where jsonb_typeof(e) = 'array'
+       and public.btracker_safe_int(e->>0, 0) > 0
+       and public.btracker_safe_int(e->>1, 0) > 0
+       and public.btracker_safe_int(e->>1, 0) <= 1440
+       and coalesce(e->>2, '') not like 'Focus · %'
+       and coalesce(e->>2, '') not like 'Stopwatch · %'
+       and public.btracker_ist_date(to_timestamp((public.btracker_safe_int(e->>0, 0))::double precision * 60)) >= v_start
+       and public.btracker_ist_date(to_timestamp((public.btracker_safe_int(e->>0, 0))::double precision * 60)) <= v_today
   ) active;
 
   return coalesce(v_count, 0);
+end;
+$$;
+
+-- Recompute season + current-week focus totals combining live timer sessions
+-- (public.focus_sessions) with manual/non-timer logs (tracker_state.data->'log').
+-- Timer entries ('Focus · %' / 'Stopwatch · %') in tracker_state.log are skipped
+-- so they are never double-counted. Daily healthy cap (8h taper, 10h max) applies.
+create or replace function public.btracker_recalc_user_focus_totals(p_user_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_today date := public.btracker_ist_date(now());
+  v_week date := public.btracker_ist_week_start(now());
+  v_data jsonb;
+  v_log jsonb;
+  v_season_mins int := 0;
+  v_season_score numeric := 0;
+  v_season_p int := 0;
+  v_season_c int := 0;
+  v_season_m int := 0;
+  v_today_mins int := 0;
+  v_week_mins int := 0;
+  v_week_score numeric := 0;
+  v_week_p int := 0;
+  v_week_c int := 0;
+  v_week_m int := 0;
+  v_week_cap_hit boolean := false;
+  v_day record;
+  v_credit record;
+  v_scale numeric;
+  v_cp int;
+  v_cc int;
+  v_cm int;
+begin
+  select data into v_data from public.tracker_state where user_id::text = p_user_id::text;
+  v_log := case when v_data is not null and jsonb_typeof(v_data->'log') = 'array' then v_data->'log' else '[]'::jsonb end;
+
+  for v_day in
+    with combined as (
+      select
+        fs.ist_day as d,
+        fs.verified_mins as mins,
+        case when fs.subject = 'P' then fs.verified_mins else 0 end as p_mins,
+        case when fs.subject = 'C' then fs.verified_mins else 0 end as c_mins,
+        case when fs.subject = 'M' then fs.verified_mins else 0 end as m_mins
+      from public.focus_sessions fs
+      where fs.user_id = p_user_id
+        and fs.verified_mins > 0
+        and fs.ist_day <= v_today
+
+      union all
+
+      select
+        public.btracker_ist_date(to_timestamp((public.btracker_safe_int(e->>0, 0))::double precision * 60)) as d,
+        least(1440, public.btracker_safe_int(e->>1, 0)) as mins,
+        case when upper(coalesce(e->>7, '')) = 'P' then least(1440, public.btracker_safe_int(e->>1, 0)) else 0 end as p_mins,
+        case when upper(coalesce(e->>7, '')) = 'C' then least(1440, public.btracker_safe_int(e->>1, 0)) else 0 end as c_mins,
+        case when upper(coalesce(e->>7, '')) = 'M' then least(1440, public.btracker_safe_int(e->>1, 0)) else 0 end as m_mins
+      from jsonb_array_elements(v_log) as e
+      where jsonb_typeof(e) = 'array'
+        and public.btracker_safe_int(e->>0, 0) > 0
+        and public.btracker_safe_int(e->>1, 0) > 0
+        and public.btracker_safe_int(e->>1, 0) <= 1440
+        and coalesce(e->>2, '') not like 'Focus · %'
+        and coalesce(e->>2, '') not like 'Stopwatch · %'
+        and public.btracker_ist_date(to_timestamp((public.btracker_safe_int(e->>0, 0))::double precision * 60)) <= v_today
+    )
+    select
+      d,
+      sum(mins)::int as raw_mins,
+      sum(p_mins)::int as raw_p,
+      sum(c_mins)::int as raw_c,
+      sum(m_mins)::int as raw_m
+    from combined
+    group by d
+  loop
+    select * into v_credit from public.btracker_credit_focus_mins(0, v_day.raw_mins);
+    if v_day.raw_mins > 0 and v_credit.credited_mins < v_day.raw_mins then
+      v_scale := v_credit.credited_mins::numeric / v_day.raw_mins::numeric;
+      v_cp := floor(v_day.raw_p * v_scale)::int;
+      v_cc := floor(v_day.raw_c * v_scale)::int;
+      v_cm := floor(v_day.raw_m * v_scale)::int;
+    else
+      v_cp := v_day.raw_p;
+      v_cc := v_day.raw_c;
+      v_cm := v_day.raw_m;
+    end if;
+
+    v_season_mins := v_season_mins + v_credit.credited_mins;
+    v_season_score := v_season_score + v_credit.weighted_score;
+    v_season_p := v_season_p + v_cp;
+    v_season_c := v_season_c + v_cc;
+    v_season_m := v_season_m + v_cm;
+
+    if v_day.d = v_today then
+      v_today_mins := v_credit.credited_mins;
+    end if;
+
+    if v_day.d >= v_week then
+      v_week_mins := v_week_mins + v_credit.credited_mins;
+      v_week_score := v_week_score + v_credit.weighted_score;
+      v_week_p := v_week_p + v_cp;
+      v_week_c := v_week_c + v_cc;
+      v_week_m := v_week_m + v_cm;
+      if v_credit.cap_hit then
+        v_week_cap_hit := true;
+      end if;
+    end if;
+  end loop;
+
+  perform public.btracker_ensure_profile(p_user_id);
+
+  insert into public.leaderboard_current (
+    user_id,
+    verified_focus_mins, verified_focus_score,
+    verified_focus_p, verified_focus_c, verified_focus_m,
+    today_verified_mins, today_ist_day, season_score, updated_at
+  )
+  values (
+    p_user_id,
+    v_season_mins, v_season_score,
+    v_season_p, v_season_c, v_season_m,
+    v_today_mins, v_today, round(v_season_score)::int, now()
+  )
+  on conflict (user_id) do update
+    set verified_focus_mins = excluded.verified_focus_mins,
+        verified_focus_score = excluded.verified_focus_score,
+        verified_focus_p = excluded.verified_focus_p,
+        verified_focus_c = excluded.verified_focus_c,
+        verified_focus_m = excluded.verified_focus_m,
+        today_verified_mins = excluded.today_verified_mins,
+        today_ist_day = excluded.today_ist_day,
+        season_score = round(excluded.verified_focus_score)::int + (leaderboard_current.total_questions * 2),
+        updated_at = now();
+
+  insert into public.leaderboard_weekly (
+    week_start, user_id, week_verified_mins, week_focus_score,
+    week_focus_p, week_focus_c, week_focus_m, week_active_days,
+    daily_cap_hit_at, updated_at
+  )
+  values (
+    v_week, p_user_id, v_week_mins, v_week_score,
+    v_week_p, v_week_c, v_week_m,
+    public.btracker_recalc_week_active_days(v_week, p_user_id),
+    case when v_week_cap_hit then now() else null end,
+    now()
+  )
+  on conflict (week_start, user_id) do update
+    set week_verified_mins = excluded.week_verified_mins,
+        week_focus_score = excluded.week_focus_score,
+        week_focus_p = excluded.week_focus_p,
+        week_focus_c = excluded.week_focus_c,
+        week_focus_m = excluded.week_focus_m,
+        week_active_days = excluded.week_active_days,
+        daily_cap_hit_at = case when v_week_cap_hit then coalesce(leaderboard_weekly.daily_cap_hit_at, now()) else null end,
+        updated_at = now();
+
+  perform public.btracker_recalc_week_score(v_week, p_user_id);
 end;
 $$;
 
@@ -480,58 +668,7 @@ begin
    where id = s.id;
 
   if v_credit.credited_mins > 0 then
-    perform public.btracker_ensure_profile(s.user_id);
-
-    insert into public.leaderboard_current (
-      user_id,
-      verified_focus_mins, verified_focus_score,
-      verified_focus_p, verified_focus_c, verified_focus_m,
-      today_verified_mins, today_ist_day, season_score, updated_at
-    )
-    values (
-      s.user_id,
-      v_credit.credited_mins, v_credit.weighted_score,
-      case when s.subject = 'P' then v_credit.credited_mins else 0 end,
-      case when s.subject = 'C' then v_credit.credited_mins else 0 end,
-      case when s.subject = 'M' then v_credit.credited_mins else 0 end,
-      v_credit.credited_mins, v_day, round(v_credit.weighted_score)::int, now()
-    )
-    on conflict (user_id) do update
-      set verified_focus_mins = leaderboard_current.verified_focus_mins + v_credit.credited_mins,
-          verified_focus_score = leaderboard_current.verified_focus_score + v_credit.weighted_score,
-          verified_focus_p = leaderboard_current.verified_focus_p + case when s.subject = 'P' then v_credit.credited_mins else 0 end,
-          verified_focus_c = leaderboard_current.verified_focus_c + case when s.subject = 'C' then v_credit.credited_mins else 0 end,
-          verified_focus_m = leaderboard_current.verified_focus_m + case when s.subject = 'M' then v_credit.credited_mins else 0 end,
-          today_verified_mins = case when leaderboard_current.today_ist_day = v_day then leaderboard_current.today_verified_mins + v_credit.credited_mins else v_credit.credited_mins end,
-          today_ist_day = v_day,
-          season_score = round(leaderboard_current.verified_focus_score + v_credit.weighted_score)::int + (leaderboard_current.total_questions * 2),
-          updated_at = now();
-
-    insert into public.leaderboard_weekly (
-      week_start, user_id, week_verified_mins, week_focus_score,
-      week_focus_p, week_focus_c, week_focus_m, week_active_days,
-      daily_cap_hit_at, updated_at
-    )
-    values (
-      v_week, s.user_id, v_credit.credited_mins, v_credit.weighted_score,
-      case when s.subject = 'P' then v_credit.credited_mins else 0 end,
-      case when s.subject = 'C' then v_credit.credited_mins else 0 end,
-      case when s.subject = 'M' then v_credit.credited_mins else 0 end,
-      public.btracker_recalc_week_active_days(v_week, s.user_id),
-      case when v_credit.cap_hit then now() else null end,
-      now()
-    )
-    on conflict (week_start, user_id) do update
-      set week_verified_mins = leaderboard_weekly.week_verified_mins + v_credit.credited_mins,
-          week_focus_score = leaderboard_weekly.week_focus_score + v_credit.weighted_score,
-          week_focus_p = leaderboard_weekly.week_focus_p + case when s.subject = 'P' then v_credit.credited_mins else 0 end,
-          week_focus_c = leaderboard_weekly.week_focus_c + case when s.subject = 'C' then v_credit.credited_mins else 0 end,
-          week_focus_m = leaderboard_weekly.week_focus_m + case when s.subject = 'M' then v_credit.credited_mins else 0 end,
-          week_active_days = public.btracker_recalc_week_active_days(v_week, s.user_id),
-          daily_cap_hit_at = coalesce(leaderboard_weekly.daily_cap_hit_at, case when v_credit.cap_hit then now() else null end),
-          updated_at = now();
-
-    perform public.btracker_recalc_week_score(v_week, s.user_id);
+    perform public.btracker_recalc_user_focus_totals(s.user_id);
   end if;
 
   return jsonb_build_object(
@@ -881,7 +1018,7 @@ begin
         week_active_days = excluded.week_active_days,
         updated_at = now();
 
-  perform public.btracker_recalc_week_score(v_week, v_uid);
+  perform public.btracker_recalc_user_focus_totals(v_uid);
   return new;
 exception when others then
   -- Never block a user's core tracker_state cloud save due to leaderboard projection issues.
@@ -1039,6 +1176,7 @@ $$;
 revoke execute on function public.btracker_ensure_profile(uuid, text) from public, anon, authenticated;
 revoke execute on function public.btracker_recalc_week_active_days(date, uuid) from public, anon, authenticated;
 revoke execute on function public.btracker_recent_active_days(uuid, int) from public, anon, authenticated;
+revoke execute on function public.btracker_recalc_user_focus_totals(uuid) from public, anon, authenticated;
 revoke execute on function public.btracker_recalc_week_score(date, uuid) from public, anon, authenticated;
 revoke execute on function public.btracker_finalize_session(uuid, boolean) from public, anon, authenticated;
 revoke execute on function public.btracker_sync_leaderboard_from_state() from public, anon, authenticated;
@@ -1059,3 +1197,20 @@ grant execute on function public.resume_focus_session(uuid) to authenticated;
 grant execute on function public.end_focus_session(uuid) to authenticated;
 grant execute on function public.set_leaderboard_profile(text, boolean) to authenticated;
 grant execute on function public.get_leaderboard(text, text, text) to authenticated, anon;
+
+-- Backfill existing users so previously logged manual time counts immediately.
+do $$
+declare
+  v_user_id uuid;
+begin
+  for v_user_id in
+    select distinct public.btracker_safe_uuid(user_id::text) as uid
+    from public.tracker_state
+    where public.btracker_safe_uuid(user_id::text) is not null
+    union
+    select distinct user_id as uid from public.focus_sessions
+  loop
+    perform public.btracker_recalc_user_focus_totals(v_user_id);
+  end loop;
+end;
+$$;

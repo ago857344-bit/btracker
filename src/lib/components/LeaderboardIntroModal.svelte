@@ -107,8 +107,8 @@
 			<div class="lb-feat">
 				<span class="lb-fic"><NavIcon name="focus" size={17} /></span>
 				<div>
-					<b>Server-Verified Focus Hours</b>
-					<span>Live timer sessions (≥ 5 min) verify your focus time with periodic heartbeats.</span>
+					<b>Focus Hours (Timer + Manual)</b>
+					<span>Live timer sessions and manually logged study time count toward the leaderboard (capped at 10h/day).</span>
 				</div>
 			</div>
 			<div class="lb-feat">

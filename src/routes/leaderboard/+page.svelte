@@ -45,7 +45,7 @@
 
 	const OVERALL_METRICS: Array<{ id: LeaderboardMetric; label: string }> = [
 		{ id: 'score', label: 'Score' },
-		{ id: 'focus', label: 'Verified Focus' },
+		{ id: 'focus', label: 'Focus Time' },
 		{ id: 'elo', label: 'Elo' },
 		{ id: 'questions', label: 'Questions' },
 		{ id: 'streak', label: 'Streak' }
@@ -53,7 +53,7 @@
 
 	const SUBJECT_METRICS: Array<{ id: LeaderboardMetric; label: string }> = [
 		{ id: 'elo', label: 'Subject Elo' },
-		{ id: 'focus', label: 'Verified Focus' },
+		{ id: 'focus', label: 'Focus Time' },
 		{ id: 'solved', label: 'Solved' }
 	];
 
@@ -259,7 +259,7 @@
 			</span>
 			<h1>Leaderboard</h1>
 			<p class="lb-sub">
-				Overall &amp; subject rankings powered by server-verified focus sessions. Daily competitive credit caps at 10h focus and 250 Qs; stay active 2+ days in the past 7 days to remain listed.
+				Overall &amp; subject rankings combining live timer sessions and manually logged focus time. Daily competitive credit caps at 10h focus and 250 Qs; stay active 2+ days in the past 7 days to remain listed.
 			</p>
 		</div>
 
@@ -325,7 +325,7 @@
 				<div>
 					<span class="lb-cap-title">
 						<NavIcon name="check-circle" size={14} />
-						Today’s Verified Focus Credit
+						Today’s Focus Credit
 					</span>
 					<small class="lb-cap-note">
 						{#if capHit}
@@ -333,7 +333,7 @@
 						{:else if taperZone}
 							Past 8h today (0.5× credit until 10h cap). Pace yourself!
 						{:else}
-							0–8h counts 1.0× · 8–10h counts 0.5× · Server-verified via timer heartbeats
+							0–8h counts 1.0× · 8–10h counts 0.5× · Includes timer &amp; manually logged focus
 						{/if}
 					</small>
 				</div>
@@ -524,7 +524,7 @@
 				<div class="lb-table-head">
 					<span>Rank</span>
 					<span>Aspirant</span>
-					<span class="hide-sm">Verified Focus</span>
+					<span class="hide-sm">Focus Time</span>
 					<span class="hide-sm">Questions</span>
 					<span class="hide-sm">Elo</span>
 					<span class="right">{metricOptions.find((m) => m.id === metric)?.label ?? 'Score'}</span>
@@ -556,7 +556,7 @@
 							</span>
 						</span>
 						<span class="lb-col-num hide-sm tabular-nums">
-							<span class="lb-verified-badge" title="Server-verified focus time">
+							<span class="lb-verified-badge" title="Timer + manually logged focus time (capped at 10h/day)">
 								<NavIcon name="check-circle" size={11} />
 								{formatVerifiedDuration(row.verified_focus_mins)}
 							</span>
