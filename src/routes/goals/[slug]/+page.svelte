@@ -60,8 +60,8 @@
 	<meta name="twitter:title" content={data.goal.title} />
 	<meta name="twitter:description" content={data.goal.description} />
 	<meta name="twitter:image" content={`${origin}/landing/og-welcome.jpg`} />
-	{@html `<script type="application/ld+json">${JSON.stringify(articleLd)}</script>`}
-	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd)}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(articleLd).replace(/</g, '\\u003c')}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd).replace(/</g, '\\u003c')}</script>`}
 </svelte:head>
 
 <GuideShell>

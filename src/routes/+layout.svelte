@@ -499,6 +499,8 @@
 			root.setAttribute('data-wallpaper', 'true');
 			if (isVideoWallpaper(effectiveWallpaper) && !eco) {
 				root.setAttribute('data-live-wallpaper', 'true');
+			} else {
+				root.removeAttribute('data-live-wallpaper');
 			}
 			root.style.setProperty('--user-wallpaper', wallpaperCss(effectiveWallpaper));
 		} else {
@@ -768,6 +770,9 @@
 			stopOsScheme();
 			stopWakeWatch();
 			releaseFocusWake?.();
+			sheetCleanupTimers.forEach((id) => clearTimeout(id));
+			sheetCleanupTimers = [];
+			clearTimeout(gTimer);
 			stopErrorReporter();
 		};
 	});
@@ -857,18 +862,20 @@
 
 	$: anyOverlayOpen = Boolean($shortcutsModalOpen || $formulaVaultOpen || $formulaDrillOpen || $testDaySheetOpen || $feynmanDuckOpen || $wrappedStoryOpen || $aiToolkitOpen || $commandPaletteOpen || $targetsModalOpen || $quickLogOpen || $studySessionOpen);
 
+	let sheetCleanupTimers: ReturnType<typeof setTimeout>[] = [];
 	$: if (typeof document !== 'undefined') {
+		sheetCleanupTimers.forEach((id) => clearTimeout(id));
+		sheetCleanupTimers = [];
 		if (anyOverlayOpen) {
 			document.body.dataset.sheetOpen = 'true';
 		} else if (document.body.dataset.sheetOpen) {
 			const clean = () => {
-				if (!document.querySelector('.modal-backdrop, .gm-backdrop, .vault-backdrop, .overlay, .island-scrim')) {
+				if (!anyOverlayOpen && !document.querySelector('.modal-backdrop, .gm-backdrop, .vault-backdrop, .overlay, .island-scrim')) {
 					delete document.body.dataset.sheetOpen;
 				}
 			};
 			clean();
-			setTimeout(clean, 60);
-			setTimeout(clean, 220);
+			sheetCleanupTimers = [setTimeout(clean, 60), setTimeout(clean, 220)];
 		}
 	}
 
@@ -933,6 +940,7 @@
 		const tag = target?.tagName?.toLowerCase();
 		const isEditable = target?.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
 		if (isEditable) return;
+		const isInteractive = Boolean(target?.closest('button, a, summary, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="option"]'));
 
 		if (event.key === 'Escape') {
 			mobileOpen = false;
@@ -998,6 +1006,7 @@
 				formulaVaultOpen.update((v) => !v);
 				return;
 			} else if (event.key === ' ') {
+				if (isInteractive) return;
 				event.preventDefault();
 				$globalTimer.toggle();
 				return;

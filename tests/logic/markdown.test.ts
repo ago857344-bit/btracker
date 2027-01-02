@@ -44,6 +44,19 @@ describe('sanitizeHtml', () => {
 		expect(sanitizeHtml('')).toBe('');
 		expect(sanitizeHtml(null as never)).toBe('');
 	});
+
+	it('strips nested tag reconstruction and SVG/tab/newline URI bypasses', () => {
+		const nested = sanitizeHtml('<scr<script>ipt>alert(1)</scr</script>ipt>');
+		expect(nested.toLowerCase()).not.toContain('<script');
+		for (const href of [
+			'data:image/svg+xml,<svg onload=alert(1)>',
+			'java&tab;script:alert(1)',
+			'java&newline;script:alert(1)'
+		]) {
+			const clean = sanitizeHtml(`<a href="${href}">x</a>`);
+			expect(clean).toContain('href="#"');
+		}
+	});
 });
 
 describe('preprocessMath', () => {

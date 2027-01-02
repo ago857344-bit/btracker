@@ -2337,6 +2337,8 @@ export function logBulkQuestions(sc: string, ch: number, count: number, name = '
 	updateTracker((state) => {
 		const ckey = `${sc}${ch}`;
 		if (!state.x) state.x = { exs: {}, cnt: {} } as any;
+		if (!state.x.exs) state.x.exs = {};
+		if (!state.x.cnt) state.x.cnt = {};
 		if (!state.x.exs[ckey]) state.x.exs[ckey] = [];
 		const code = `AI${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 4)}`;
 		state.x.exs[ckey].push({ code, name });

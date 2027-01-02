@@ -13,6 +13,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 		if (!response.headers.has('x-robots-tag')) {
 			response.headers.set('x-robots-tag', 'noindex, nofollow');
 		}
+		if (!response.headers.has('cache-control')) {
+			response.headers.set('cache-control', 'private, no-store');
+		}
 		return response;
 	}
 

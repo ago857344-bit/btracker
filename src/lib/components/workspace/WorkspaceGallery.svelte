@@ -61,6 +61,7 @@
 		communityItems = res.items;
 		setupNeeded = res.setupNeeded;
 		loadError = res.error || '';
+		if (res.error) communityLoaded = false;
 		loading = false;
 	}
 

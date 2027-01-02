@@ -232,3 +232,55 @@ describe('hasMeaningfulStateDiff', () => {
 		expect(hasMeaningfulStateDiff(a, null)).toBe(true);
 	});
 });
+
+describe('sync merge regression guards', () => {
+	it('lets newer cloud items win in mergeMistakes and mergeQuestionStringMaps when localNewer is false', () => {
+		const localMistake = [mistake('m1', { updated: 100, note: 'old local' } as any)];
+		const cloudMistake = [mistake('m1', { updated: 200, note: 'new cloud' } as any)];
+		expect((mergeMistakes(localMistake, cloudMistake, false)[0] as any).note).toBe('new cloud');
+
+		const notes = mergeQuestionStringMaps({ k: 'old local' }, { k: 'new cloud' }, false);
+		expect(notes.k).toBe('new cloud');
+	});
+
+	it('preserves offline-created secondary todos when not tombstoned', () => {
+		const local = baseState('2026-05-20T10:00:00.000Z');
+		local.todos = [{ id: 't-offline', text: 'Offline todo', done: false, created: 100 } as any];
+		const cloud = baseState('2026-05-20T12:00:00.000Z');
+		cloud.todos = [{ id: 't-cloud', text: 'Cloud todo', done: false, created: 200 } as any];
+
+		const merged = mergeTrackerStates(local, cloud);
+		expect(merged.todos?.map((t) => t.id).sort()).toEqual(['t-cloud', 't-offline']);
+	});
+
+	it('drops non-finite tombstone timestamps during merge', () => {
+		const local = baseState('2026-05-20T10:00:00.000Z');
+		local.deletedIds = { bad: Number.NaN, valid: Date.now() };
+		const cloud = baseState('2026-05-20T10:00:00.000Z');
+
+		const merged = mergeTrackerStates(local, cloud);
+		expect(merged.deletedIds?.bad).toBeUndefined();
+		expect(merged.deletedIds?.valid).toBeDefined();
+	});
+
+	it('keeps a newer shorter AI mentor session over an older longer one', () => {
+		const local = baseState('2026-05-20T10:00:00.000Z');
+		local.aiMentorSessions = [
+			{ id: 's1', title: 'Chat', updatedAt: 500, createdAt: 100, messages: [{ role: 'user', text: 'new' }] } as any
+		];
+		const cloud = baseState('2026-05-20T10:00:00.000Z');
+		cloud.aiMentorSessions = [
+			{
+				id: 's1',
+				title: 'Chat',
+				updatedAt: 200,
+				createdAt: 100,
+				messages: [{ role: 'user', text: 'a' }, { role: 'model', text: 'b' }, { role: 'user', text: 'c' }]
+			} as any
+		];
+
+		const merged = mergeTrackerStates(local, cloud);
+		expect(merged.aiMentorSessions?.[0].updatedAt).toBe(500);
+		expect(merged.aiMentorSessions?.[0].messages).toHaveLength(1);
+	});
+});

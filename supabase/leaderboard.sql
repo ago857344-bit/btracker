@@ -82,11 +82,11 @@ language plpgsql
 immutable
 as $$
 declare
-  v_start int := greatest(0, coalesce(p_already_today, 0));
-  v_add   int := greatest(0, coalesce(p_add_mins, 0));
-  v_end   int := least(600, v_start + v_add);
-  v_full  int := greatest(0, least(v_end, 480) - least(v_start, 480));
-  v_half  int := greatest(0, least(v_end, 600) - greatest(v_start, 480));
+  v_start bigint := greatest(0, coalesce(p_already_today, 0)::bigint);
+  v_add   bigint := greatest(0, coalesce(p_add_mins, 0)::bigint);
+  v_end   int := least(600::bigint, v_start + v_add)::int;
+  v_full  int := greatest(0, least(v_end, 480) - least(v_start, 480::bigint)::int);
+  v_half  int := greatest(0, least(v_end, 600) - least(greatest(v_start, 480::bigint), 600::bigint)::int);
 begin
   credited_mins := v_full + v_half;
   weighted_score := (v_full * 1.0) + (v_half * 0.5);
@@ -282,7 +282,7 @@ declare
   v_clean text;
   v_default text := 'Aspirant_' || substr(replace(p_user_id::text, '-', ''), 1, 4);
 begin
-  v_clean := left(regexp_replace(trim(coalesce(p_fallback_name, '')), '[^a-zA-Z0-9 _.-]', '', 'g'), 28);
+  v_clean := trim(left(regexp_replace(trim(coalesce(p_fallback_name, '')), '[^a-zA-Z0-9 _.-]', '', 'g'), 28));
   if char_length(v_clean) < 2 then
     v_clean := v_default;
   end if;
@@ -758,6 +758,9 @@ begin
     raise exception 'Authentication required';
   end if;
 
+  -- Serialize concurrent session starts for the same user so idx_focus_sessions_one_live cannot 23505-race.
+  perform pg_advisory_xact_lock(hashtext('btracker_focus:' || v_uid::text));
+
   -- Auto-close any existing live session before opening a new one.
   for v_existing in
     select id from public.focus_sessions where user_id = v_uid and status in ('active', 'paused')
@@ -884,7 +887,7 @@ begin
 
   v_name := null;
   if p_display_name is not null then
-    v_name := left(regexp_replace(trim(p_display_name), '[^a-zA-Z0-9 _.-]', '', 'g'), 28);
+    v_name := trim(left(regexp_replace(trim(p_display_name), '[^a-zA-Z0-9 _.-]', '', 'g'), 28));
     if char_length(v_name) < 2 then
       return jsonb_build_object('ok', false, 'error', 'Display name must be 2–28 letters, numbers, spaces, _, ., or -.');
     end if;
@@ -925,13 +928,13 @@ declare
   v_level int := greatest(1, public.btracker_safe_int(g->>'level', 1));
   v_prestige_hist int := case when jsonb_typeof(v_prestige_obj->'history') = 'array' then jsonb_array_length(v_prestige_obj->'history') else 0 end;
   v_prestige int := greatest(greatest(0, public.btracker_safe_int(v_prestige_obj->>'count', 0)), v_prestige_hist);
-  v_best_streak int := greatest(0, public.btracker_safe_int(v_meta_obj->>'bestStreak', 0));
+  v_best_streak int := greatest(0, least(3650, public.btracker_safe_int(v_meta_obj->>'bestStreak', 0)));
   v_today date := public.btracker_ist_date(now());
   v_week date := public.btracker_ist_week_start(now());
-  v_solved_p int := 0;
-  v_solved_c int := 0;
-  v_solved_m int := 0;
-  v_total_q int := 0;
+  v_solved_p bigint := 0;
+  v_solved_c bigint := 0;
+  v_solved_m bigint := 0;
+  v_total_q bigint := 0;
   v_week_q int := 0;
   v_week_sp int := 0;
   v_week_sc int := 0;
@@ -939,10 +942,10 @@ declare
   v_week_days int := 0;
   v_streak_days int := 0;
   v_cursor date;
-  v_day_p int;
-  v_day_c int;
-  v_day_m int;
-  v_day_sum int;
+  v_day_p bigint;
+  v_day_c bigint;
+  v_day_m bigint;
+  v_day_sum bigint;
   v_day_cap int;
   v_scale numeric;
   v_prev_q int := 0;
@@ -1007,7 +1010,10 @@ begin
     v_cursor := v_cursor - 1;
   end loop;
 
-  v_total_q := v_solved_p + v_solved_c + v_solved_m;
+  v_total_q := least(2147483647::bigint, v_solved_p + v_solved_c + v_solved_m);
+  v_solved_p := least(2147483647::bigint, v_solved_p);
+  v_solved_c := least(2147483647::bigint, v_solved_c);
+  v_solved_m := least(2147483647::bigint, v_solved_m);
   v_best_streak := greatest(v_best_streak, v_streak_days);
 
   select last_q_snapshot, last_q_sync_at, flagged
@@ -1030,9 +1036,9 @@ begin
   )
   values (
     v_uid, v_avg_elo, v_elo_p, v_elo_c, v_elo_m, v_prestige,
-    v_xp, v_level, v_streak_days, v_best_streak, v_total_q,
-    v_solved_p, v_solved_c, v_solved_m, (v_total_q * 2),
-    coalesce(v_flagged, false), now(), v_total_q, now()
+    v_xp, v_level, v_streak_days, v_best_streak, v_total_q::int,
+    v_solved_p::int, v_solved_c::int, v_solved_m::int, least(2147483647::bigint, v_total_q * 2)::int,
+    coalesce(v_flagged, false), now(), v_total_q::int, now()
   )
   on conflict (user_id) do update
     set avg_elo = excluded.avg_elo,
@@ -1049,7 +1055,7 @@ begin
         solved_c = excluded.solved_c,
         solved_m = excluded.solved_m,
         -- Preserve tapered 0.5x weighting via verified_focus_score!
-        season_score = round(leaderboard_current.verified_focus_score)::int + (excluded.total_questions * 2),
+        season_score = least(2147483647::bigint, round(leaderboard_current.verified_focus_score)::bigint + (excluded.total_questions::bigint * 2))::int,
         flagged = coalesce(leaderboard_current.flagged, false) or excluded.flagged,
         last_q_sync_at = now(),
         last_q_snapshot = excluded.total_questions,
@@ -1163,15 +1169,15 @@ as $$
         when p_scope = 'P' and p_metric = 'elo' then elo_p
         when p_scope = 'P' and p_metric = 'focus' then case when p_window = 'week' then week_focus_p else verified_focus_p end
         when p_scope = 'P' and p_metric = 'manual' then case when p_window = 'week' then week_manual_p else manual_focus_p end
-        when p_scope = 'P' and p_metric = 'solved' then case when p_window = 'week' then week_solved_p else solved_p end
+        when p_scope = 'P' and p_metric in ('solved', 'questions') then case when p_window = 'week' then week_solved_p else solved_p end
         when p_scope = 'C' and p_metric = 'elo' then elo_c
         when p_scope = 'C' and p_metric = 'focus' then case when p_window = 'week' then week_focus_c else verified_focus_c end
         when p_scope = 'C' and p_metric = 'manual' then case when p_window = 'week' then week_manual_c else manual_focus_c end
-        when p_scope = 'C' and p_metric = 'solved' then case when p_window = 'week' then week_solved_c else solved_c end
+        when p_scope = 'C' and p_metric in ('solved', 'questions') then case when p_window = 'week' then week_solved_c else solved_c end
         when p_scope = 'M' and p_metric = 'elo' then elo_m
         when p_scope = 'M' and p_metric = 'focus' then case when p_window = 'week' then week_focus_m else verified_focus_m end
         when p_scope = 'M' and p_metric = 'manual' then case when p_window = 'week' then week_manual_m else manual_focus_m end
-        when p_scope = 'M' and p_metric = 'solved' then case when p_window = 'week' then week_solved_m else solved_m end
+        when p_scope = 'M' and p_metric in ('solved', 'questions') then case when p_window = 'week' then week_solved_m else solved_m end
         when p_metric = 'elo' then avg_elo
         when p_metric = 'focus' then case when p_window = 'week' then week_verified_mins else verified_focus_mins end
         when p_metric = 'manual' then case when p_window = 'week' then week_manual_mins else manual_focus_mins end
@@ -1198,7 +1204,7 @@ as $$
         else case when p_window = 'week' then week_questions else total_questions end
       end as display_questions
     from joined
-    where (p_metric <> 'elo' or total_questions >= 30)
+    where (coalesce(p_metric, 'score') <> 'elo' or total_questions >= 30)
   ),
   ranked as (
     select
@@ -1283,13 +1289,18 @@ declare
   v_user_id uuid;
 begin
   for v_user_id in
-    select distinct public.btracker_safe_uuid(user_id::text) as uid
-    from public.tracker_state
-    where public.btracker_safe_uuid(user_id::text) is not null
+    select distinct public.btracker_safe_uuid(ts.user_id::text) as uid
+    from public.tracker_state ts
+    where public.btracker_safe_uuid(ts.user_id::text) is not null
+      and exists (select 1 from auth.users u where u.id = public.btracker_safe_uuid(ts.user_id::text))
     union
-    select distinct user_id as uid from public.focus_sessions
+    select distinct fs.user_id as uid from public.focus_sessions fs
   loop
-    perform public.btracker_recalc_user_focus_totals(v_user_id);
+    begin
+      perform public.btracker_recalc_user_focus_totals(v_user_id);
+    exception when others then
+      raise warning 'leaderboard backfill skipped for %: %', v_user_id, sqlerrm;
+    end;
   end loop;
 end;
 $$;

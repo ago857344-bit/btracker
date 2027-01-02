@@ -1330,7 +1330,6 @@ h1 {
 :root[data-wallpaper="true"] .widget,
 :root[data-wallpaper="true"] .auth-card,
 :root[data-wallpaper="true"] .question-list,
-:root[data-wallpaper="true"] .celebration,
 :root[data-wallpaper="true"] .hint,
 :root[data-wallpaper="true"] .rec:not(.embedded) {
 	backdrop-filter: var(--glass-filter);
@@ -1372,7 +1371,6 @@ h1 {
 :root[data-theme="light"][data-wallpaper="true"] .widget,
 :root[data-theme="light"][data-wallpaper="true"] .auth-card,
 :root[data-theme="light"][data-wallpaper="true"] .question-list,
-:root[data-theme="light"][data-wallpaper="true"] .celebration,
 :root[data-theme="light"][data-wallpaper="true"] .hint,
 :root[data-theme="light"][data-wallpaper="true"] .rec:not(.embedded),
 :root[data-theme="duolingo"][data-wallpaper="true"] .panel,
@@ -1533,7 +1531,6 @@ input[type="date"]::-webkit-datetime-edit-year-field {
 .gm-card,
 .overlay .modal,
 .command-palette-modal,
-.celebration,
 .tour-tooltip,
 .tip-bubble,
 .sheet,
@@ -2039,14 +2036,14 @@ input[type="date"]::-webkit-datetime-edit-year-field {
 /* UNIVERSAL POPUP, MENU, SIDEBAR & BOTTOM-NAV IMMUNITY                      */
 /* Popups and floating overlays strictly maintain 96% dense smoked acrylic  */
 /* ========================================================================= */
-:root[data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
+:root[data-clear-glass="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
 	background: var(--surface-popup, rgba(18, 16, 32, 0.96)) !important;
 	backdrop-filter: blur(36px) saturate(210%) !important;
 	-webkit-backdrop-filter: blur(36px) saturate(210%) !important;
 	border: 1px solid var(--surface-popup-border, color-mix(in srgb, var(--border-subtle) 70%, rgba(255, 255, 255, 0.16))) !important;
 }
 
-:root[data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .celebration, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
+:root[data-eco="true"] :is(.modal-card, .menu, [role="menu"], .popover, [role="dialog"]:not(.block-menu):not(.wb-root), .vault-drawer, .gm-card, .overlay .modal, .command-palette-modal, .tour-tooltip, .tip-bubble, .sheet, .selbar, .rangebar, .ai-report, .chat-panel, .mentor-bubble, .duck-modal, .preview-modal-card, .wrapped-modal, .reader-shell, .sheet-modal-wrapper, .theater-modal, .btracker-dl-dialog, .mig-dialog, .wx-dialog-card, .pip-floating-island, .mega, .m-sheet) {
 	background: var(--surface-popup-solid, #121020) !important;
 	backdrop-filter: none !important;
 	-webkit-backdrop-filter: none !important;

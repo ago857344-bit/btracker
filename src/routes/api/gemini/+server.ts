@@ -29,7 +29,10 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT_MAX = 30; // 30 requests per minute
 const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_ENTRIES = 10_000;
 const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024; // 4MB, under Vercel's ~4.5MB function body limit
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
+const MIN_FALLBACK_BUDGET_MS = 2_000;
 let lastRateLimitSweep = Date.now();
 
 async function readJsonPayload(
@@ -75,11 +78,15 @@ async function readJsonPayload(
 
 function checkRateLimit(ip: string): boolean {
 	const now = Date.now();
-	// Lazy sweep every 5 minutes — avoids leaking setInterval timers across HMR reloads
-	if (now - lastRateLimitSweep > 300_000) {
+	// Lazy sweep every 5 minutes (or when map approaches capacity) — avoids leaking setInterval timers across HMR reloads
+	if (now - lastRateLimitSweep > 300_000 || rateLimitMap.size >= RATE_LIMIT_MAX_ENTRIES) {
 		lastRateLimitSweep = now;
 		for (const [k, v] of rateLimitMap.entries()) {
 			if (now > v.resetAt) rateLimitMap.delete(k);
+		}
+		if (rateLimitMap.size >= RATE_LIMIT_MAX_ENTRIES) {
+			const oldestKey = rateLimitMap.keys().next().value;
+			if (oldestKey !== undefined) rateLimitMap.delete(oldestKey);
 		}
 	}
 	const entry = rateLimitMap.get(ip);
@@ -136,24 +143,40 @@ function toOpenAIMessages(history: any[], systemInstruction?: string, jsonMode?:
 	}
 	const safeHistory = Array.isArray(history) ? history : [];
 	for (const turn of safeHistory) {
-		if (!turn) continue;
+		if (!turn || typeof turn !== 'object') continue;
 		const role = turn.role === 'model' || turn.role === 'assistant' ? 'assistant' : 'user';
-		const hasImages = Array.isArray(turn.parts) && turn.parts.some((p: any) => p?.inlineData);
+		const parts = Array.isArray(turn.parts) ? turn.parts : [];
+		const hasImages = parts.some(
+			(p: any) =>
+				p?.inlineData &&
+				typeof p.inlineData.mimeType === 'string' &&
+				typeof p.inlineData.data === 'string' &&
+				p.inlineData.mimeType.trim().length > 0 &&
+				p.inlineData.data.length > 0
+		);
 		if (hasImages) {
 			const content: any[] = [];
-			for (const part of turn.parts || []) {
-				if (part?.inlineData) {
+			for (const part of parts) {
+				if (
+					part?.inlineData &&
+					typeof part.inlineData.mimeType === 'string' &&
+					typeof part.inlineData.data === 'string' &&
+					part.inlineData.mimeType.trim().length > 0 &&
+					part.inlineData.data.length > 0
+				) {
 					content.push({
 						type: 'image_url',
 						image_url: { url: `data:${part.inlineData.mimeType};base64,${part.inlineData.data}` }
 					});
-				} else if (part?.text) {
+				} else if (typeof part?.text === 'string') {
 					content.push({ type: 'text', text: part.text });
 				}
 			}
-			messages.push({ role, content });
+			if (content.length > 0) {
+				messages.push({ role, content });
+			}
 		} else {
-			const text = (turn.parts || []).map((p: any) => p?.text || '').join('');
+			const text = parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
 			if (text.trim()) {
 				messages.push({ role, content: text });
 			}
@@ -177,6 +200,20 @@ function toOpenAIMessages(history: any[], systemInstruction?: string, jsonMode?:
 
 function streamOpenAICompatible(response: Response): Response {
 	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+	const encoder = new TextEncoder();
+	const emitLine = (line: string, controller: ReadableStreamDefaultController<Uint8Array>) => {
+		const trimmed = line.trim();
+		if (!trimmed.startsWith('data:')) return;
+		const jsonStr = trimmed.slice(5).trim();
+		if (jsonStr === '[DONE]') return;
+		try {
+			const parsed = JSON.parse(jsonStr);
+			const delta = parsed.choices?.[0]?.delta?.content;
+			if (delta) {
+				controller.enqueue(encoder.encode(delta));
+			}
+		} catch {}
+	};
 	const textStream = new ReadableStream({
 		async start(controller) {
 			reader = response.body?.getReader();
@@ -194,19 +231,11 @@ function streamOpenAICompatible(response: Response): Response {
 					const lines = buffer.split('\n');
 					buffer = lines.pop() || '';
 					for (const line of lines) {
-						const trimmed = line.trim();
-						if (!trimmed.startsWith('data:')) continue;
-						const jsonStr = trimmed.slice(5).trim();
-						if (jsonStr === '[DONE]') continue;
-						try {
-							const parsed = JSON.parse(jsonStr);
-							const delta = parsed.choices?.[0]?.delta?.content;
-							if (delta) {
-								controller.enqueue(new TextEncoder().encode(delta));
-							}
-						} catch {}
+						emitLine(line, controller);
 					}
 				}
+				buffer += decoder.decode();
+				if (buffer.trim()) emitLine(buffer, controller);
 				controller.close();
 			} catch (err) {
 				controller.error(err);
@@ -224,14 +253,26 @@ function streamOpenAICompatible(response: Response): Response {
 	return new Response(textStream, {
 		headers: {
 			'Content-Type': 'text/plain; charset=utf-8',
-			'Transfer-Encoding': 'chunked',
-			'Cache-Control': 'no-cache, no-transform'
+			'Cache-Control': 'no-cache, no-store, no-transform'
 		}
 	});
 }
 
 function streamGeminiCompatible(response: Response): Response {
 	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+	const encoder = new TextEncoder();
+	const emitLine = (line: string, controller: ReadableStreamDefaultController<Uint8Array>) => {
+		const trimmed = line.trim();
+		if (!trimmed.startsWith('data:')) return;
+		const jsonStr = trimmed.slice(5).trim();
+		try {
+			const parsed = JSON.parse(jsonStr);
+			const text = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
+			if (text) {
+				controller.enqueue(encoder.encode(text));
+			}
+		} catch {}
+	};
 	const textStream = new ReadableStream({
 		async start(controller) {
 			reader = response.body?.getReader();
@@ -249,18 +290,11 @@ function streamGeminiCompatible(response: Response): Response {
 					const lines = buffer.split('\n');
 					buffer = lines.pop() || '';
 					for (const line of lines) {
-						const trimmed = line.trim();
-						if (!trimmed.startsWith('data:')) continue;
-						const jsonStr = trimmed.slice(5).trim();
-						try {
-							const parsed = JSON.parse(jsonStr);
-							const text = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
-							if (text) {
-								controller.enqueue(new TextEncoder().encode(text));
-							}
-						} catch {}
+						emitLine(line, controller);
 					}
 				}
+				buffer += decoder.decode();
+				if (buffer.trim()) emitLine(buffer, controller);
 				controller.close();
 			} catch (err) {
 				controller.error(err);
@@ -278,8 +312,7 @@ function streamGeminiCompatible(response: Response): Response {
 	return new Response(textStream, {
 		headers: {
 			'Content-Type': 'text/plain; charset=utf-8',
-			'Transfer-Encoding': 'chunked',
-			'Cache-Control': 'no-cache, no-transform'
+			'Cache-Control': 'no-cache, no-store, no-transform'
 		}
 	});
 }
@@ -296,18 +329,22 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		}
 
 		if (!checkRateLimit(clientIp)) {
-			return json({ error: 'Rate limit exceeded (30 requests/minute). Please slow down.' }, { status: 429 });
+			return json({ error: 'Rate limit exceeded (30 requests/minute). Please slow down.' }, { status: 429, headers: NO_STORE_HEADERS });
 		}
 
 		// 2. Payload size guard (also streams the body so a missing Content-Length cannot bypass it)
 		const parsed = await readJsonPayload(request);
 		if (!parsed.ok) {
-			return json({ error: parsed.error }, { status: parsed.status });
+			return json({ error: parsed.error }, { status: parsed.status, headers: NO_STORE_HEADERS });
+		}
+		if (!parsed.body || typeof parsed.body !== 'object' || Array.isArray(parsed.body)) {
+			return json({ error: 'Malformed JSON payload.' }, { status: 400, headers: NO_STORE_HEADERS });
 		}
 		const body: any = parsed.body;
 		const deadline = Date.now() + REQUEST_BUDGET_MS;
 
-		const { history, systemInstruction, jsonMode, stream } = body || {};
+		const { history, systemInstruction: rawSystemInstruction, jsonMode, stream } = body;
+		const systemInstruction = typeof rawSystemInstruction === 'string' ? rawSystemInstruction : undefined;
 		const safeHistory = Array.isArray(history) ? history : [];
 
 		const groqKey = env.GROQ_API_KEY;
@@ -316,11 +353,11 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		const openrouterKey = env.OPENROUTER_API_KEY;
 
 		if (!groqKey && !geminiKey && !openaiKey && !openrouterKey) {
-			return json({ error: 'No AI provider is configured on the server. Set GROQ_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY in your environment variables.' }, { status: 500 });
+			return json({ error: 'No AI provider is configured on the server. Set GROQ_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY in your environment variables.' }, { status: 500, headers: NO_STORE_HEADERS });
 		}
 
 		const hasVision = safeHistory.some((turn: any) =>
-			turn?.parts?.some((part: any) => part?.inlineData)
+			Array.isArray(turn?.parts) && turn.parts.some((part: any) => part?.inlineData)
 		);
 
 		const isStreaming = Boolean(stream && !jsonMode);
@@ -358,14 +395,15 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 			const messages = toOpenAIMessages(safeHistory, systemInstruction, jsonMode);
 
 			for (const model of groqCandidateModels.slice(0, 3)) {
+				if (deadline - Date.now() < MIN_FALLBACK_BUDGET_MS) break;
 				try {
-					const body: any = {
+					const groqPayload: any = {
 						model,
 						messages,
 						temperature: DEFAULT_TEMPERATURE,
 						stream: isStreaming
 					};
-					if (jsonMode) body.response_format = { type: 'json_object' };
+					if (jsonMode) groqPayload.response_format = { type: 'json_object' };
 
 					const groqRes = await fetchWithTimeout(
 						'https://api.groq.com/openai/v1/chat/completions',
@@ -375,7 +413,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 								'Content-Type': 'application/json',
 								Authorization: `Bearer ${groqKey}`
 							},
-							body: JSON.stringify(body)
+							body: JSON.stringify(groqPayload)
 						},
 						remainingMs(deadline)
 					);
@@ -386,7 +424,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 						}
 						const data = await groqRes.json();
 						const text = data.choices?.[0]?.message?.content ?? '';
-						return json({ text }, { headers: { 'Cache-Control': 'no-store' } });
+						return json({ text }, { headers: NO_STORE_HEADERS });
 					}
 
 					const errData = await groqRes.json().catch(() => ({}));
@@ -398,12 +436,12 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 
 			// If no fallback keys exist, return Groq's error directly
 			if (!geminiKey && !openaiKey && !openrouterKey) {
-				return json({ error: `Groq error: ${groqErr || 'No usable models found.'}` }, { status: 500 });
+				return json({ error: `Groq error: ${groqErr || 'No usable models found.'}` }, { status: 500, headers: NO_STORE_HEADERS });
 			}
 		}
 
 		// ── 2. Fallback: OpenAI ───────────────────────────────────────────────
-		if (openaiKey) {
+		if (openaiKey && deadline - Date.now() >= MIN_FALLBACK_BUDGET_MS) {
 			try {
 				const openaiMessages = toOpenAIMessages(safeHistory, systemInstruction, jsonMode);
 				const openaiBody: any = {
@@ -434,15 +472,16 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 					}
 					const data = await res.json();
 					const text = data.choices?.[0]?.message?.content ?? '';
-					return json({ text });
+					return json({ text }, { headers: NO_STORE_HEADERS });
 				}
+				await res.body?.cancel().catch(() => {});
 			} catch (e) {
 				console.warn('OpenAI fallback failed:', e);
 			}
 		}
 
 		// ── 3. Fallback: OpenRouter ───────────────────────────────────────────
-		if (openrouterKey) {
+		if (openrouterKey && deadline - Date.now() >= MIN_FALLBACK_BUDGET_MS) {
 			try {
 				const openrouterMessages = toOpenAIMessages(safeHistory, systemInstruction, jsonMode);
 				const primaryModel = hasVision ? 'meta-llama/llama-3.2-11b-vision-instruct:free' : 'meta-llama/llama-3.3-70b-instruct:free';
@@ -478,8 +517,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 					const data = await res.json();
 					const text = data.choices?.[0]?.message?.content ?? '';
 					if (text && text.trim().length >= 2) {
-						return json({ text });
+						return json({ text }, { headers: NO_STORE_HEADERS });
 					}
+				} else {
+					await res.body?.cancel().catch(() => {});
 				}
 			} catch (e: any) {
 				console.warn('OpenRouter fallback failed:', e?.message ?? e);
@@ -487,7 +528,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		}
 
 		// ── 4. Fallback: Gemini ────────────────────────────────────────────────
-		if (geminiKey) {
+		if (geminiKey && deadline - Date.now() >= MIN_FALLBACK_BUDGET_MS) {
 			const normalizedContents = safeHistory
 				.map((turn: any) => ({
 					role: turn?.role === 'model' || turn?.role === 'assistant' ? 'model' : 'user',
@@ -510,16 +551,20 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 
 			let geminiRes: Response | null = null;
 			for (const model of GEMINI_MODELS) {
+				if (deadline - Date.now() < MIN_FALLBACK_BUDGET_MS) break;
 				try {
 					const endpoint = isStreaming
-						? `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${geminiKey}`
-						: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
+						? `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`
+						: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
 					geminiRes = await fetchWithTimeout(
 						endpoint,
 						{
 							method: 'POST',
-							headers: { 'Content-Type': 'application/json' },
+							headers: {
+								'Content-Type': 'application/json',
+								'x-goog-api-key': geminiKey
+							},
 							body: JSON.stringify(geminiBody)
 						},
 						remainingMs(deadline)
@@ -530,6 +575,10 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 				if (geminiRes && (geminiRes.ok || (geminiRes.status !== 503 && geminiRes.status !== 429 && geminiRes.status !== 404))) {
 					break;
 				}
+				if (geminiRes) {
+					await geminiRes.body?.cancel().catch(() => {});
+					geminiRes = null;
+				}
 			}
 
 			if (geminiRes && geminiRes.ok) {
@@ -538,13 +587,14 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 				}
 				const data = await geminiRes.json();
 				const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-				return json({ text });
+				return json({ text }, { headers: NO_STORE_HEADERS });
 			}
+			await geminiRes?.body?.cancel().catch(() => {});
 		}
 
-		return json({ error: `AI request failed. ${groqErr || 'Please check your GROQ_API_KEY.'}` }, { status: 500 });
+		return json({ error: `AI request failed. ${groqErr || 'Please check your GROQ_API_KEY.'}` }, { status: 500, headers: NO_STORE_HEADERS });
 
 	} catch (e: any) {
-		return json({ error: e.message ?? 'Unknown error occurred.' }, { status: 500 });
+		return json({ error: e.message ?? 'Unknown error occurred.' }, { status: 500, headers: NO_STORE_HEADERS });
 	}
 };

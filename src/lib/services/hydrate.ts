@@ -168,12 +168,14 @@ export function normalizeState(savedInput: Partial<TrackerState>): TrackerState 
 	const delIdMap = { ...(saved.deletedIds || base.deletedIds || {}) };
 	const tombstoneCutoff = Date.now() - TOMBSTONE_TTL_MS;
 	for (const id of Object.keys(delIdMap)) {
-		if (delIdMap[id] < tombstoneCutoff) delete delIdMap[id];
+		const ts = delIdMap[id];
+		if (!Number.isFinite(ts) || ts < tombstoneCutoff) delete delIdMap[id];
 	}
 
 	const cleanDeletedTodos = { ...(base.deletedTodos || {}), ...(saved.deletedTodos || {}) };
 	for (const id of Object.keys(cleanDeletedTodos)) {
-		if (cleanDeletedTodos[id] < tombstoneCutoff) delete cleanDeletedTodos[id];
+		const ts = cleanDeletedTodos[id];
+		if (!Number.isFinite(ts) || ts < tombstoneCutoff) delete cleanDeletedTodos[id];
 	}
 
 	const merged: TrackerState = {

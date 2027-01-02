@@ -48,6 +48,7 @@ import { buildAcademicConstraintPrompt } from '$lib/services/aiContext';
 let triaging = false;
 
 async function runAiTriage() {
+    if (triaging) return;
     const openTodos = ($tracker.todos || []).filter(t => !t.done);
     if (!openTodos.length) return;
     

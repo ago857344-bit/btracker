@@ -200,8 +200,8 @@
 		content="Spaced repetition, error taxonomy, interleaving, and deep work — mechanized into daily habits."
 	/>
 	<meta name="twitter:image" content={`${origin}/landing/og-welcome.jpg`} />
-	{@html `<script type="application/ld+json">${JSON.stringify(pageLd)}</script>`}
-	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd)}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(pageLd).replace(/</g, '\\u003c')}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd).replace(/</g, '\\u003c')}</script>`}
 </svelte:head>
 
 <div class="system mx-auto w-[min(1180px,92vw)]">

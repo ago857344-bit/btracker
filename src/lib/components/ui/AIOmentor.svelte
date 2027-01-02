@@ -93,6 +93,11 @@
 		}
 	}
 	onDestroy(() => {
+		streamAbort?.abort();
+		streamAbort = null;
+		clearTimeout(flowMergeTimer);
+		clearTimeout(flowCleanTimer);
+		stopOrbLoop();
 		if (typeof document !== 'undefined') {
 			delete document.body.dataset.aiChatOpen;
 		}

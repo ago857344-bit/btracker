@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createEventDispatcher } from 'svelte';
+	import { createEventDispatcher, onDestroy } from 'svelte';
 	import { browser } from '$app/environment';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import NavIcon from '$lib/components/NavIcon.svelte';
@@ -57,6 +57,11 @@
 	let importText = '';
 	let status = '';
 	let error = '';
+	let statusTimer: ReturnType<typeof setTimeout> | undefined;
+
+	onDestroy(() => {
+		clearTimeout(statusTimer);
+	});
 
 	$: shareCode = open ? encodeWorkspaceTemplate(draft, templateName || title) : '';
 	$: shareUrl =
@@ -102,7 +107,8 @@
 		try {
 			await navigator.clipboard.writeText(val);
 			status = `${label} copied!`;
-			setTimeout(() => (status = ''), 2200);
+			clearTimeout(statusTimer);
+			statusTimer = setTimeout(() => { status = ''; }, 2200);
 		} catch {
 			error = 'Clipboard unavailable — copy the code manually below.';
 		}

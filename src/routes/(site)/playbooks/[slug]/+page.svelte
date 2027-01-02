@@ -92,8 +92,8 @@
 	<meta name="twitter:title" content={data.playbook.title} />
 	<meta name="twitter:description" content={data.playbook.description} />
 	<meta name="twitter:image" content={`${origin}/landing/og-welcome.jpg`} />
-	{@html `<script type="application/ld+json">${JSON.stringify(articleLd)}</script>`}
-	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd)}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(articleLd).replace(/</g, '\\u003c')}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd).replace(/</g, '\\u003c')}</script>`}
 </svelte:head>
 
 <div class="reading" aria-hidden="true"><span style:width={`${progress * 100}%`}></span></div>

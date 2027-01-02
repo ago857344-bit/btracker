@@ -62,8 +62,8 @@
 		content="Six free JEE goal plans built around your stage: Class 11, Class 12, dropper year, 90-day sprint, Main and Advanced."
 	/>
 	<meta name="twitter:image" content="{SITE_URL}/landing/og-welcome.jpg" />
-	{@html `<script type="application/ld+json">${JSON.stringify(collectionLd)}</script>`}
-	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd)}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(collectionLd).replace(/</g, '\\u003c')}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd).replace(/</g, '\\u003c')}</script>`}
 </svelte:head>
 
 <GuideShell>

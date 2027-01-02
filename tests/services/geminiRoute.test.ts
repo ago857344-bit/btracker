@@ -226,9 +226,49 @@ describe('provider routing', () => {
 		const res = await POST(event(post({ history: [{ role: 'user', parts: [{ text: 'hi' }] }] })));
 
 		expect((await res.json()).text).toBe('gemini answer');
-		const [url] = vi.mocked(fetch).mock.calls[0];
+		const [url, init] = vi.mocked(fetch).mock.calls[0];
 		expect(String(url)).toContain('generativelanguage.googleapis.com');
-		expect(String(url)).toContain('key=gem-test');
+		expect(String(url)).not.toContain('key=');
+		expect((init as RequestInit & { headers: Record<string, string> }).headers['x-goog-api-key']).toBe(
+			'gem-test'
+		);
+		expect(res.headers.get('cache-control')).toBe('no-store');
+	});
+
+	it('handles non-array turn.parts and non-object JSON bodies without crashing', async () => {
+		const { POST, env } = await loadRoute();
+		clearEnv(env);
+		env.GROQ_API_KEY = 'gsk-test';
+
+		const arrRes = await POST(event(post('[]')));
+		expect(arrRes.status).toBe(400);
+		expect(arrRes.headers.get('cache-control')).toBe('no-store');
+
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(jsonResponse({ data: [{ id: 'llama-3.3-70b-versatile' }] }))
+			.mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: 'ok' } }] }));
+
+		const badPartsRes = await POST(
+			event(post({ history: [{ role: 'user', parts: 'not-an-array' }] }))
+		);
+		expect(badPartsRes.status).toBe(200);
+		expect((await badPartsRes.json()).text).toBe('ok');
+	});
+
+	it('flushes a trailing SSE line without a newline and omits Transfer-Encoding', async () => {
+		const { POST, env } = await loadRoute();
+		clearEnv(env);
+		env.GROQ_API_KEY = 'gsk-test';
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(jsonResponse({ data: [{ id: 'llama-3.3-70b-versatile' }] }))
+			.mockResolvedValueOnce(sseResponse('data: {"choices":[{"delta":{"content":"EOF"}}]}'));
+
+		const res = await POST(
+			event(post({ stream: true, history: [{ role: 'user', parts: [{ text: 'hi' }] }] }))
+		);
+		expect(res.headers.get('transfer-encoding')).toBeNull();
+		expect(res.headers.get('cache-control')).toContain('no-store');
+		expect(await res.text()).toBe('EOF');
 	});
 
 	it('surfaces the provider error when every Groq model fails without fallbacks', async () => {

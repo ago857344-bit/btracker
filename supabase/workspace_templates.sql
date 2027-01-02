@@ -48,7 +48,12 @@ drop policy if exists "workspace_templates_insert_own" on public.workspace_templ
 create policy "workspace_templates_insert_own"
   on public.workspace_templates
   for insert
-  with check (auth.uid() = author_id and is_official = false);
+  with check (
+    auth.uid() = author_id
+    and is_official = false
+    and uses_count = 0
+    and stars_count = 0
+  );
 
 drop policy if exists "workspace_templates_update_own" on public.workspace_templates;
 create policy "workspace_templates_update_own"
@@ -56,6 +61,23 @@ create policy "workspace_templates_update_own"
   for update
   using (auth.uid() = author_id)
   with check (auth.uid() = author_id and is_official = false);
+
+-- Prevent direct client tampering with server-managed counters, authorship, or official flag.
+-- In PostgreSQL, revoking a column privilege is a no-op when table-level UPDATE is granted,
+-- so revoke table-level UPDATE and grant only author-editable columns.
+revoke update on public.workspace_templates from anon, authenticated;
+grant update (
+  author_name,
+  title,
+  description,
+  tags,
+  template_json,
+  columns,
+  pages_count,
+  widgets_count,
+  is_public,
+  updated_at
+) on public.workspace_templates to authenticated;
 
 drop policy if exists "workspace_templates_delete_own" on public.workspace_templates;
 create policy "workspace_templates_delete_own"
@@ -73,13 +95,22 @@ drop policy if exists "workspace_template_stars_insert_own" on public.workspace_
 create policy "workspace_template_stars_insert_own"
   on public.workspace_template_stars
   for insert
-  with check (auth.uid() = user_id);
+  with check (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.workspace_templates wt
+      where wt.id = template_id and (wt.is_public = true or wt.author_id = auth.uid())
+    )
+  );
 
 drop policy if exists "workspace_template_stars_delete_own" on public.workspace_template_stars;
 create policy "workspace_template_stars_delete_own"
   on public.workspace_template_stars
   for delete
   using (auth.uid() = user_id);
+
+-- All star mutations must go through toggle_workspace_star() so stars_count stays in sync.
+revoke insert, update, delete on public.workspace_template_stars from anon, authenticated;
 
 create or replace function public.list_workspace_templates(
   p_sort text default 'popular',
@@ -138,9 +169,9 @@ as $$
     and (p_tag is null or p_tag = '' or p_tag = any(wt.tags))
     and (
       p_search is null or btrim(p_search) = ''
-      or wt.title ilike '%' || btrim(p_search) || '%'
-      or wt.description ilike '%' || btrim(p_search) || '%'
-      or wt.author_name ilike '%' || btrim(p_search) || '%'
+      or wt.title ilike '%' || replace(replace(replace(btrim(p_search), '\', '\\'), '%', '\%'), '_', '\_') || '%' escape '\'
+      or wt.description ilike '%' || replace(replace(replace(btrim(p_search), '\', '\\'), '%', '\%'), '_', '\_') || '%' escape '\'
+      or wt.author_name ilike '%' || replace(replace(replace(btrim(p_search), '\', '\\'), '%', '\%'), '_', '\_') || '%' escape '\'
     )
   order by
     case when p_sort = 'popular' then wt.stars_count end desc nulls last,
@@ -184,6 +215,15 @@ begin
     raise exception 'Sign in required to star templates.';
   end if;
 
+  -- Lock parent template row to prevent double-tap unique violations and stale stars_count.
+  perform 1
+  from public.workspace_templates wt
+  where wt.id = p_id and (wt.is_public = true or wt.author_id = v_uid)
+  for update;
+  if not found then
+    raise exception 'Template not found.';
+  end if;
+
   if exists (
     select 1 from public.workspace_template_stars
     where template_id = p_id and user_id = v_uid
@@ -193,12 +233,8 @@ begin
     v_starred := false;
   else
     insert into public.workspace_template_stars (template_id, user_id)
-    select p_id, v_uid
-    from public.workspace_templates wt
-    where wt.id = p_id and (wt.is_public = true or wt.author_id = v_uid);
-    if not found then
-      raise exception 'Template not found.';
-    end if;
+    values (p_id, v_uid)
+    on conflict (template_id, user_id) do nothing;
     v_starred := true;
   end if;
 

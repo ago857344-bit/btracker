@@ -4,7 +4,7 @@
 	import NavIcon from '$lib/components/NavIcon.svelte';
 	import SegmentedGlass from '$lib/components/dashboard/bento/SegmentedGlass.svelte';
 	import { JEE_FORMULAS, type FormulaItem } from '$lib/data/formulas';
-	import { ensureKatex, renderMath } from '$lib/utils/katex';
+	import { ensureKatex, escapeHtml, renderMath } from '$lib/utils/katex';
 	import { tracker } from '$lib/stores/tracker';
 	import { acquireWakeLock } from '$lib/utils/os';
 
@@ -171,7 +171,11 @@
 
 	$: currentCard = deck[index] ?? null;
 	$: renderedMath =
-		currentCard && katexReady ? renderMath(currentCard.latex, true) : currentCard?.latex ?? '';
+		currentCard && katexReady
+			? renderMath(currentCard.latex, true)
+			: currentCard
+				? escapeHtml(currentCard.latex)
+				: '';
 	$: mins = Math.floor(secondsLeft / 60);
 	$: secs = String(secondsLeft % 60).padStart(2, '0');
 </script>

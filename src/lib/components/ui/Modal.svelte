@@ -26,9 +26,15 @@
 	let backdropEl: HTMLElement | null = null;
 
 	let previouslyFocusedElement: HTMLElement | null = null;
+	let sheetCleanupTimers: ReturnType<typeof setTimeout>[] = [];
+
+	function clearSheetCleanupTimers() {
+		sheetCleanupTimers.forEach((id) => clearTimeout(id));
+		sheetCleanupTimers = [];
+	}
 
 	function cleanupSheetOpen() {
-		if (typeof document === 'undefined') return;
+		if (typeof document === 'undefined' || open) return;
 		const otherBackdrops = Array.from(
 			document.querySelectorAll('.modal-backdrop, .sheet-modal-backdrop, .preview-modal-backdrop, .wx-modal-backdrop, .gm-backdrop, .vault-backdrop, .overlay, .island-scrim')
 		).filter((el) => el !== backdropEl && !el.classList.contains('outro'));
@@ -61,21 +67,24 @@
 	}
 
 	$: if (typeof document !== 'undefined') {
+		clearSheetCleanupTimers();
 		if (open) {
 			document.body.dataset.sheetOpen = 'true';
 		} else {
 			cleanupSheetOpen();
-			setTimeout(cleanupSheetOpen, 60);
-			setTimeout(cleanupSheetOpen, 220);
+			sheetCleanupTimers = [setTimeout(cleanupSheetOpen, 60), setTimeout(cleanupSheetOpen, 220)];
 		}
 	}
 
 	onDestroy(() => {
+		clearSheetCleanupTimers();
 		if (previouslyFocusedElement && previouslyFocusedElement.isConnected) {
 			try { previouslyFocusedElement.focus(); } catch {}
 		}
+		if (open) {
+			open = false;
+		}
 		cleanupSheetOpen();
-		setTimeout(cleanupSheetOpen, 0);
 	});
 
 	onMount(() => {

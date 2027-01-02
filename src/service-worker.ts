@@ -8,12 +8,19 @@ const ASSETS = [
   ...files.filter((f: string) => {
     const lower = f.toLowerCase();
     if (lower.endsWith('.mp4') || lower.endsWith('.webm')) return false;
+    if (lower.includes('/videos/') || lower.endsWith('/.ds_store')) return false;
     if (lower.includes('/downloads/') || lower.endsWith('.zip') || lower.endsWith('install.sh')) return false;
     if (lower.includes('/landing/') || lower.startsWith('/landing/')) return false;
     if (lower === '/robots.txt' || lower === '/sitemap.xml') return false;
     return true;
   })
 ];
+
+function isCacheable(response: Response): boolean {
+  if (response.redirected) return false;
+  const cacheControl = response.headers?.get('cache-control')?.toLowerCase() ?? '';
+  return !cacheControl.includes('no-store');
+}
 
 const ROUTES = [
   '/', '/home', '/log', '/plan', '/focus', '/revise', '/flashcards', '/todo',
@@ -31,14 +38,17 @@ self.addEventListener('install', (event: any) => {
       ROUTES.map(async (route) => {
         try {
           const resp = await fetch(route);
-          if (resp.ok) await cache.put(route, resp);
+          if (resp.ok && isCacheable(resp)) await cache.put(route, resp);
         } catch {}
       })
     );
   }
-  event.waitUntil(addFilesToCache());
-  // @ts-ignore
-  self.skipWaiting();
+  event.waitUntil(
+    addFilesToCache().then(() => {
+      // @ts-ignore
+      return self.skipWaiting();
+    })
+  );
 });
 
 self.addEventListener('activate', (event: any) => {
@@ -48,9 +58,12 @@ self.addEventListener('activate', (event: any) => {
       if (key !== CACHE && key.startsWith('btracker-cache-')) await caches.delete(key);
     }
   }
-  event.waitUntil(deleteOldCaches());
-  // @ts-ignore
-  self.clients.claim();
+  event.waitUntil(
+    deleteOldCaches().then(() => {
+      // @ts-ignore
+      return self.clients.claim();
+    })
+  );
 });
 
 self.addEventListener('fetch', (event: any) => {
@@ -60,18 +73,26 @@ self.addEventListener('fetch', (event: any) => {
   // Never intercept cross-origin requests (Supabase / Groq / Analytics)
   if (url.origin !== self.location.origin) return;
 
-  // Skip Chrome extensions, api calls, range requests, downloads, and media streams (mp4/webm require native range requests)
+  const lowerPath = url.pathname.toLowerCase();
+
+  // Skip non-HTTP schemes, API/auth/data endpoints, range requests, installers, downloads, and media streams
   if (
     event.request.headers.get('range') ||
-    url.protocol.startsWith('chrome-extension') ||
-    url.pathname.startsWith('/api/') ||
-    url.pathname === '/robots.txt' ||
-    url.pathname === '/sitemap.xml' ||
-    url.pathname.endsWith('.mp4') ||
-    url.pathname.endsWith('.webm') ||
-    url.pathname.startsWith('/videos/') ||
-    url.pathname.startsWith('/downloads/') ||
-    url.pathname.endsWith('.zip')
+    (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+    lowerPath === '/api' ||
+    lowerPath.startsWith('/api/') ||
+    lowerPath === '/auth' ||
+    lowerPath.startsWith('/auth/') ||
+    lowerPath.endsWith('/__data.json') ||
+    lowerPath === '/robots.txt' ||
+    lowerPath === '/sitemap.xml' ||
+    lowerPath === '/install.sh' ||
+    lowerPath.endsWith('/install.sh') ||
+    lowerPath.endsWith('.mp4') ||
+    lowerPath.endsWith('.webm') ||
+    lowerPath.startsWith('/videos/') ||
+    lowerPath.startsWith('/downloads/') ||
+    lowerPath.endsWith('.zip')
   ) {
     return;
   }
@@ -83,7 +104,7 @@ self.addEventListener('fetch', (event: any) => {
     if (event.request.mode === 'navigate') {
         try {
             const response = await fetch(event.request);
-            if (response.ok) {
+            if (response.ok && isCacheable(response)) {
                 // Await the write: the worker may be terminated as soon as the
                 // response settles, which would silently drop the cache entry.
                 try { await cache.put(event.request, response.clone()); } catch {}
@@ -92,6 +113,10 @@ self.addEventListener('fetch', (event: any) => {
         } catch {
             const cachedResponse = await cache.match(event.request);
             if (cachedResponse) return cachedResponse;
+            if (url.search) {
+                const pathResponse = await cache.match(url.pathname);
+                if (pathResponse) return pathResponse;
+            }
             // Fallback to offline page or root if needed
             const rootResponse = await cache.match('/');
             if (rootResponse) return rootResponse;
@@ -108,7 +133,11 @@ self.addEventListener('fetch', (event: any) => {
 
     try {
       const response = await fetch(event.request);
-      if (response.status === 200 && (response.type === 'basic' || response.type === 'cors')) {
+      if (
+        response.status === 200 &&
+        (response.type === 'basic' || response.type === 'cors') &&
+        isCacheable(response)
+      ) {
         try { await cache.put(event.request, response.clone()); } catch {}
       }
       return response;

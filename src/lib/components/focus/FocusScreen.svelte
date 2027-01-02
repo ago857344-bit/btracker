@@ -387,7 +387,14 @@
 		ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
 
 		// Rounded clip
-		ctx.save(); ctx.beginPath(); (ctx as any).roundRect(0, 0, W, H, 28); ctx.clip();
+		ctx.save();
+		ctx.beginPath();
+		if (typeof (ctx as any).roundRect === 'function') {
+			(ctx as any).roundRect(0, 0, W, H, 28);
+		} else {
+			ctx.rect(0, 0, W, H);
+		}
+		ctx.clip();
 
 		// Glow orbs
 		const glow = (x: number, y: number, r: number, c: string) => {
@@ -535,6 +542,7 @@
 
 	onDestroy(() => {
 		if (clockTimer) clearInterval(clockTimer);
+		try { voiceLogger.stop(); } catch { /* noop */ }
 		try { ambient?.src.stop(); } catch { /* noop */ }
 		try { void ambient?.ctx.close(); } catch { /* noop */ }
 	});

@@ -48,6 +48,7 @@
 		);
 
 	async function runAutoBalance() {
+		if (aiBalancing) return;
 		aiBalancing = true;
 		aiError = '';
 		try {

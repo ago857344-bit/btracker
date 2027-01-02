@@ -1,10 +1,53 @@
+import { lookup } from 'node:dns/promises';
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
 export const config = { maxDuration: 30 };
 
+function isPrivateIpAddress(address: string): boolean {
+	const raw = address.trim().toLowerCase().replace(/^\[|\]$/g, '');
+	if (!raw) return true;
+
+	if (raw.includes(':')) {
+		if (
+			raw === '::' ||
+			raw === '::1' ||
+			raw === '0:0:0:0:0:0:0:1' ||
+			raw.startsWith('fc') ||
+			raw.startsWith('fd') ||
+			raw.startsWith('fe8') ||
+			raw.startsWith('fe9') ||
+			raw.startsWith('fea') ||
+			raw.startsWith('feb') ||
+			raw.startsWith('ff') ||
+			raw.startsWith('::ffff:') ||
+			raw.startsWith('0:0:0:0:0:ffff:')
+		) {
+			return true;
+		}
+		return false;
+	}
+
+	const parts = raw.split('.');
+	if (parts.length !== 4 || !parts.every((p) => /^\d+$/.test(p))) return true;
+	const nums = parts.map(Number);
+	if (nums.some((n) => isNaN(n) || n < 0 || n > 255)) return true;
+	const [a, b] = nums;
+	if (a === 0) return true; // 0.0.0.0/8
+	if (a === 10) return true; // 10.0.0.0/8
+	if (a === 127) return true; // 127.0.0.0/8
+	if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local & cloud metadata)
+	if (a === 192 && b === 168) return true; // 192.168.0.0/16
+	if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+	if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
+	if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15
+	if (a >= 224) return true; // Multicast & reserved
+	return false;
+}
+
 function isPrivateIpOrHost(hostname: string): boolean {
-	const raw = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+	// Strip IPv6 brackets and trailing DNS root dots (e.g. `localhost.` / `metadata.google.internal.`)
+	const raw = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
 	if (!raw) return true;
 
 	if (
@@ -23,46 +66,38 @@ function isPrivateIpOrHost(hostname: string): boolean {
 		return true;
 	}
 
-	// Block IPv6 private/local ranges: loopback, unique local (fc00::/7 -> fc.. or fd..), link-local (fe80::/10), IPv4-mapped (::ffff:...)
+	// Disallow raw IPv6 literals on image proxy
 	if (raw.includes(':')) {
-		if (
-			raw.startsWith('fc') ||
-			raw.startsWith('fd') ||
-			raw.startsWith('fe8') ||
-			raw.startsWith('fe9') ||
-			raw.startsWith('fea') ||
-			raw.startsWith('feb') ||
-			raw.startsWith('::ffff:') ||
-			raw.startsWith('0:0:0:0:0:ffff:')
-		) {
-			return true;
-		}
-		return true; // Disallow raw IPv6 literals on image proxy
-	}
-
-	// Reject single-integer (dword), hex (0x...), or octal (0177...) IPv4 encodings
-	if (/^\d+$/.test(raw) || /(?:^|\.)0x[0-9a-f]+/i.test(raw) || /(?:^|\.)0\d+/.test(raw)) {
 		return true;
 	}
 
-	// Check standard dotted IPv4 private/reserved ranges
+	// Reject single-integer (dword), hex (0x...), octal (0177...), or shorthand numeric IPv4 (127.1, 10.0.1)
+	if (/^\d+$/.test(raw) || /(?:^|\.)0x[0-9a-f]+/i.test(raw) || /(?:^|\.)0\d+/.test(raw)) {
+		return true;
+	}
 	const parts = raw.split('.');
-	if (parts.length === 4 && parts.every((p) => /^\d+$/.test(p))) {
-		const nums = parts.map(Number);
-		if (nums.some((n) => isNaN(n) || n < 0 || n > 255)) return true;
-		const [a, b] = nums;
-		if (a === 0) return true; // 0.0.0.0/8
-		if (a === 10) return true; // 10.0.0.0/8
-		if (a === 127) return true; // 127.0.0.0/8
-		if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local & cloud metadata)
-		if (a === 192 && b === 168) return true; // 192.168.0.0/16
-		if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-		if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
-		if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15
-		if (a >= 224) return true; // Multicast & reserved
+	if (parts.length <= 4 && parts.every((p) => /^\d+$/.test(p))) {
+		if (parts.length < 4) return true;
+		return isPrivateIpAddress(raw);
 	}
 
 	return false;
+}
+
+async function assertPublicHost(hostname: string): Promise<void> {
+	if (isPrivateIpOrHost(hostname)) {
+		throw error(403, 'Access to private or local network resources is forbidden');
+	}
+	const normalized = hostname.trim().toLowerCase().replace(/\.+$/, '');
+	let records: Array<{ address: string; family: number }>;
+	try {
+		records = await lookup(normalized, { all: true, verbatim: true });
+	} catch {
+		throw error(502, 'Could not resolve upstream image host');
+	}
+	if (!records.length || records.some((r) => isPrivateIpAddress(r.address))) {
+		throw error(403, 'Access to private or local network resources is forbidden');
+	}
 }
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15MB
@@ -90,10 +125,8 @@ export const GET: RequestHandler = async ({ url }) => {
 				throw error(400, 'Only secure HTTPS image URLs are supported');
 			}
 
-			// 2. Block private/internal addresses on every hop
-			if (isPrivateIpOrHost(currentUrl.hostname)) {
-				throw error(403, 'Access to private or local network resources is forbidden');
-			}
+			// 2. Block private/internal addresses and DNS-resolved private IPs on every hop
+			await assertPublicHost(currentUrl.hostname);
 
 			response = await fetch(currentUrl.toString(), {
 				headers: {
@@ -106,27 +139,34 @@ export const GET: RequestHandler = async ({ url }) => {
 
 			if (response.status >= 300 && response.status < 400) {
 				const location = response.headers.get('location');
-				await response.body?.cancel();
+				await response.body?.cancel().catch(() => {});
 				if (!location) {
 					throw error(502, 'Upstream redirect missing Location header');
 				}
 				if (hop === MAX_REDIRECTS) {
 					throw error(502, 'Too many redirects');
 				}
-				currentUrl = new URL(location, currentUrl);
+				try {
+					currentUrl = new URL(location, currentUrl);
+				} catch {
+					throw error(502, 'Upstream redirect contained an invalid Location URL');
+				}
 				continue;
 			}
 			break;
 		}
 
 		if (!response || !response.ok) {
-			const status = response?.status || 502;
-			throw error(status, `Upstream image server returned HTTP ${status}`);
+			await response?.body?.cancel().catch(() => {});
+			const rawStatus = response?.status ?? 502;
+			const status = rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 502;
+			throw error(status, `Upstream image server returned HTTP ${rawStatus}`);
 		}
 
 		// 3. Verify Content-Type is an image
 		const contentType = (response.headers.get('content-type') || '').toLowerCase().trim();
 		if (!contentType.startsWith('image/')) {
+			await response.body?.cancel().catch(() => {});
 			throw error(415, `Target URL returned non-image content type: ${contentType || 'unknown'}`);
 		}
 
@@ -135,6 +175,7 @@ export const GET: RequestHandler = async ({ url }) => {
 		if (contentLengthStr) {
 			const len = parseInt(contentLengthStr, 10);
 			if (!isNaN(len) && len > MAX_IMAGE_BYTES) {
+				await response.body?.cancel().catch(() => {});
 				throw error(413, 'Image size exceeds maximum allowed limit (15MB)');
 			}
 		}
@@ -185,6 +226,9 @@ export const GET: RequestHandler = async ({ url }) => {
 		});
 	} catch (e: any) {
 		if (e?.status) throw e;
+		if (e?.name === 'AbortError') {
+			throw error(504, 'Upstream image request timed out');
+		}
 		console.error('Proxy fetch failed:', e);
 		throw error(500, `Failed to proxy image: ${e?.message || 'Network error'}`);
 	} finally {

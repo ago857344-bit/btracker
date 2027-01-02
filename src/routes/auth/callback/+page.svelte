@@ -8,8 +8,13 @@
 
 	onMount(async () => {
 		const url = new URL(window.location.href);
+		const hashParams = url.hash ? new URLSearchParams(url.hash.slice(1)) : null;
 		const code = url.searchParams.get('code');
-		const errorParam = url.searchParams.get('error_description') ?? url.searchParams.get('error');
+		const errorParam =
+			url.searchParams.get('error_description') ??
+			url.searchParams.get('error') ??
+			hashParams?.get('error_description') ??
+			hashParams?.get('error');
 		try {
 			if (errorParam) throw new Error(errorParam);
 			if (!code) throw new Error('Invalid sign-in link: missing authorization code.');

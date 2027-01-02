@@ -92,8 +92,8 @@
 		content="Straight answers about the tracker: pricing, data and sync, and JEE syllabus coverage."
 	/>
 	<meta name="twitter:image" content={`${origin}/landing/og-welcome.jpg`} />
-	{@html `<script type="application/ld+json">${JSON.stringify(faqLd)}</script>`}
-	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd)}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(faqLd).replace(/</g, '\\u003c')}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd).replace(/</g, '\\u003c')}</script>`}
 </svelte:head>
 
 <svelte:window on:keydown={handleGlobalKey} />

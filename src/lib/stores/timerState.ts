@@ -5,7 +5,7 @@ import { playChime } from '$lib/services/chime';
 import { notifyUser } from '$lib/utils/notifications';
 import { formatClock } from '$lib/state/dates';
 import { DEFAULT_POMODORO } from '$lib/state/defaults';
-import { applySessionBoost, setRolloverBlockProbe } from '$lib/stores/timer-bridge';
+import { setRolloverBlockProbe } from '$lib/stores/timer-bridge';
 import {
 	beginVerifiedFocusSession,
 	endVerifiedFocusSession,
@@ -312,6 +312,7 @@ function shouldChime(kind: 'focus' | 'break') {
 }
 
 function logSession(minutes: number, activity: string, s: ActiveTimerSession) {
+	// `recordFocus` -> `logStudySession` already applies the recall boost for valid subjects/chapters.
 	recordFocus({
 		startedEpochMinutes: s.sessionStartedEpochMin || Math.floor(Date.now() / 60000) - minutes,
 		durationMinutes: minutes,
@@ -320,9 +321,6 @@ function logSession(minutes: number, activity: string, s: ActiveTimerSession) {
 		subject: s.subject,
 		chapter: s.focusChapter || undefined
 	});
-	if (s.subject && s.focusChapter && minutes >= 5) {
-		applySessionBoost(s.subject, s.focusChapter, minutes);
-	}
 	celebration.set(`${minutes} min focus logged!`);
 }
 
@@ -347,6 +345,7 @@ function onCountdownComplete() {
 				});
 			}
 			s.phase = 'break';
+			s.sessionStartedEpochMin = 0;
 			s.remaining = s.shortLen * 60;
 			if (pom.autoBrk) {
 				s.countdownEndsAt = Date.now() + s.shortLen * 60 * 1000;
@@ -362,8 +361,10 @@ function onCountdownComplete() {
 				});
 			}
 			s.phase = 'focus';
+			s.sessionStartedEpochMin = 0;
 			s.remaining = s.focusLen * 60;
 			if (pom.autoFocus) {
+				s.sessionStartedEpochMin = Math.floor(Date.now() / 60000);
 				s.countdownEndsAt = Date.now() + s.focusLen * 60 * 1000;
 				s.running = true;
 				startTicking();
@@ -428,21 +429,12 @@ function tick() {
 function initTimer() {
 	// Check if restored session should be running
 	const initSession = get(timerSession);
+	bindVisibilityResync();
 	if (initSession.running) {
 		startTicking();
 	}
 	if (initSession.tab === 'stopwatch' || (initSession.tab === 'focus' && initSession.phase === 'focus')) {
 		void restoreVerifiedFocusHeartbeat(initSession.running);
-	}
-
-	if (typeof document !== 'undefined') {
-		document.addEventListener('visibilitychange', () => {
-			if (document.visibilityState === 'visible') {
-				// Background tabs throttle setInterval; tick immediately so expired
-				// countdowns resolve and chime as soon as the screen unlocks.
-				tick();
-			}
-		});
 	}
 }
 
@@ -782,6 +774,7 @@ export function skipBreakAction() {
 	timerSession.update((s) => {
 		s.running = false;
 		s.countdownEndsAt = null;
+		s.sessionStartedEpochMin = 0;
 		s.phase = 'focus';
 		s.remaining = s.focusLen * 60;
 		s.activeLen = s.focusLen;

@@ -625,7 +625,11 @@
 		velocityX = 0;
 		suppressClickUntil = Date.now() + 700;
 		window.addEventListener('click', suppressCardClick, true);
-		window.setTimeout(() => window.removeEventListener('click', suppressCardClick, true), 720);
+		if (suppressClickTimer) window.clearTimeout(suppressClickTimer);
+		suppressClickTimer = window.setTimeout(() => {
+			suppressClickTimer = 0;
+			window.removeEventListener('click', suppressCardClick, true);
+		}, 720);
 		registerDragListeners();
 		beginPointerDrag(pointerDrag);
 		updateDropTargetAt(startX, startY);
@@ -778,9 +782,18 @@
 		bentoUi.update((state) => ({ ...state, panel: 'add', railOpen: true }));
 	}
 
+	let suppressClickTimer = 0;
+
 	onDestroy(() => {
 		clearCardHold();
 		stopPointerDrag();
+		if (suppressClickTimer) {
+			window.clearTimeout(suppressClickTimer);
+			suppressClickTimer = 0;
+		}
+		if (typeof window !== 'undefined') {
+			window.removeEventListener('click', suppressCardClick, true);
+		}
 	});
 </script>
 

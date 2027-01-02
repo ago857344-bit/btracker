@@ -22,10 +22,12 @@ export const RECOVERY_KEY = 'btracker_recovery_snapshot';
 const tauriAvailable = () => browser && '__TAURI_INTERNALS__' in window;
 
 let cachedPrimaryDb: IDBDatabase | null = null;
+let primaryDbPromise: Promise<IDBDatabase> | null = null;
 
 async function browserDb(): Promise<IDBDatabase> {
 	if (cachedPrimaryDb) return cachedPrimaryDb;
-	return new Promise((resolve, reject) => {
+	if (primaryDbPromise) return primaryDbPromise;
+	primaryDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
 		const request = indexedDB.open(DB_NAME, DB_VERSION);
 		request.onupgradeneeded = () => {
 			const db = request.result;
@@ -46,10 +48,19 @@ async function browserDb(): Promise<IDBDatabase> {
 				if (cachedPrimaryDb === db) cachedPrimaryDb = null;
 			};
 			cachedPrimaryDb = db;
+			primaryDbPromise = null;
 			resolve(db);
 		};
-		request.onerror = () => reject(request.error);
+		request.onerror = () => {
+			primaryDbPromise = null;
+			reject(request.error);
+		};
+		request.onblocked = () => {
+			primaryDbPromise = null;
+			reject(new Error('IndexedDB open blocked by another tab'));
+		};
 	});
+	return primaryDbPromise;
 }
 
 async function browserLoad() {
@@ -159,55 +170,66 @@ async function removeOutboxEntry(id: number): Promise<void> {
 	});
 }
 
+let outboxDrainInFlight: Promise<{ processed: number; errors: number }> | null = null;
+
 /**
  * Replays queued mutations in FIFO order with exponential backoff. Network
  * failures keep the entry (and everything after it) queued for the next
  * `online` event; malformed entries are discarded so they cannot wedge the queue.
  */
 export async function drainOfflineOutbox(): Promise<{ processed: number; errors: number }> {
-	const result = { processed: 0, errors: 0 };
-	if (!browser || !outboxExecutor) return result;
+	if (!browser || !outboxExecutor) return { processed: 0, errors: 0 };
+	if (outboxDrainInFlight) return outboxDrainInFlight;
+	outboxDrainInFlight = (async () => {
+		const result = { processed: 0, errors: 0 };
+		if (!outboxExecutor) return result;
 
-	let entries: OfflineMutation[];
-	try {
-		entries = await readOutbox();
-	} catch {
-		return result;
-	}
-
-	for (const entry of entries) {
-		if (entry.id === undefined) continue;
-		let resolved = false;
-		let networkBlocked = false;
-
-		for (let attempt = 1; attempt <= OUTBOX_MAX_ATTEMPTS; attempt++) {
-			try {
-				await outboxExecutor(entry.action, entry.payload);
-				await removeOutboxEntry(entry.id);
-				result.processed += 1;
-				resolved = true;
-				break;
-			} catch (error) {
-				networkBlocked = isLikelyNetworkError(error);
-				if (attempt === OUTBOX_MAX_ATTEMPTS) {
-					result.errors += 1;
-					if (!networkBlocked) {
-						console.warn(`Dropping unreplayable offline mutation "${entry.action}":`, error);
-						try {
-							await removeOutboxEntry(entry.id);
-						} catch {}
-					}
-					break;
-				}
-				await wait(OUTBOX_BASE_DELAY_MS * 2 ** (attempt - 1));
-			}
+		let entries: OfflineMutation[];
+		try {
+			entries = await readOutbox();
+		} catch {
+			return result;
 		}
 
-		// Still offline: preserve order and leave the remaining entries queued.
-		if (!resolved && networkBlocked) break;
-	}
+		for (const entry of entries) {
+			if (entry.id === undefined) continue;
+			let resolved = false;
+			let networkBlocked = false;
 
-	return result;
+			for (let attempt = 1; attempt <= OUTBOX_MAX_ATTEMPTS; attempt++) {
+				try {
+					await outboxExecutor(entry.action, entry.payload);
+					await removeOutboxEntry(entry.id);
+					result.processed += 1;
+					resolved = true;
+					break;
+				} catch (error) {
+					networkBlocked = isLikelyNetworkError(error);
+					if (attempt === OUTBOX_MAX_ATTEMPTS) {
+						result.errors += 1;
+						if (!networkBlocked) {
+							console.warn(`Dropping unreplayable offline mutation "${entry.action}":`, error);
+							try {
+								await removeOutboxEntry(entry.id);
+							} catch {}
+						}
+						break;
+					}
+					await wait(OUTBOX_BASE_DELAY_MS * 2 ** (attempt - 1));
+				}
+			}
+
+			// Still offline: preserve order and leave the remaining entries queued.
+			if (!resolved && networkBlocked) break;
+		}
+
+		return result;
+	})();
+	try {
+		return await outboxDrainInFlight;
+	} finally {
+		outboxDrainInFlight = null;
+	}
 }
 
 /* ------------------------------------------------------------------ *
@@ -245,11 +267,15 @@ async function mirrorToEmergencyDb(state: TrackerState): Promise<boolean> {
 
 async function loadEmergencyMirror(): Promise<TrackerState | null> {
 	const db = await emergencyDb();
-	return new Promise<TrackerState | null>((resolve, reject) => {
-		const request = db.transaction(EMERGENCY_STORE, 'readonly').objectStore(EMERGENCY_STORE).get(KEY);
-		request.onsuccess = () => resolve((request.result as TrackerState | undefined) ?? null);
-		request.onerror = () => reject(request.error);
-	});
+	try {
+		return await new Promise<TrackerState | null>((resolve, reject) => {
+			const request = db.transaction(EMERGENCY_STORE, 'readonly').objectStore(EMERGENCY_STORE).get(KEY);
+			request.onsuccess = () => resolve((request.result as TrackerState | undefined) ?? null);
+			request.onerror = () => reject(request.error);
+		});
+	} finally {
+		db.close();
+	}
 }
 
 /* ------------------------------------------------------------------ *
@@ -331,7 +357,8 @@ export function pruneForStorage(state: TrackerState): { state: TrackerState; pru
 	for (const map of [clone.deletedIds, clone.deletedTodos]) {
 		if (!map) continue;
 		for (const id of Object.keys(map)) {
-			if (map[id] < tombstoneCutoff) {
+			const ts = map[id];
+			if (!Number.isFinite(ts) || ts < tombstoneCutoff) {
 				delete map[id];
 				pruned = true;
 			}
@@ -488,9 +515,14 @@ export async function takeSnapshot(
 		const all = await listSnapshots();
 		if (all.length > 15) {
 			const toRemove = all.slice(15);
-			const tx = db.transaction(SNAPSHOT_STORE, 'readwrite');
-			const store = tx.objectStore(SNAPSHOT_STORE);
-			for (const old of toRemove) store.delete(old.id);
+			await new Promise<void>((resolve) => {
+				const tx = db.transaction(SNAPSHOT_STORE, 'readwrite');
+				const store = tx.objectStore(SNAPSHOT_STORE);
+				for (const old of toRemove) store.delete(old.id);
+				tx.oncomplete = () => resolve();
+				tx.onerror = () => resolve();
+				tx.onabort = () => resolve();
+			});
 		}
 	} catch {}
 

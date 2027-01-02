@@ -7,9 +7,9 @@ export default defineConfig({
 	clearScreen: false,
 	server: {
 		port: 1420,
-		strictPort: false,
+		strictPort: Boolean(process.env.TAURI_ENV_PLATFORM),
 		watch: {
-			ignored: ['**/.vercel/**', '**/.svelte-kit/**', '**/build-desktop/**']
+			ignored: ['**/.vercel/**', '**/.svelte-kit/**', '**/build-desktop/**', '**/src-tauri/**']
 		}
 	},
 	envPrefix: ['VITE_', 'TAURI_', 'PUBLIC_'],

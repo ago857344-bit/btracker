@@ -320,8 +320,8 @@ export async function uploadFilesToSection(
 		const file = item.file;
 		const id = `dump_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-		// Clean filename and handle collision
-		let safeName = file.name.trim();
+		// Strip directory segments to prevent path traversal inside ZIP archives and handle collisions
+		let safeName = file.name.trim().replace(/[\\/]/g, '_').replace(/\.\.+/g, '_') || `file_${Date.now()}`;
 		const nameCollides = currentManifest.files.some((f) => (f?.name || '').toLowerCase() === safeName.toLowerCase());
 		if (nameCollides) {
 			const dotIdx = safeName.lastIndexOf('.');
@@ -596,9 +596,9 @@ export function guessMimeType(fileName: string): string {
  * Format bytes to human readable string (KB, MB, GB)
  */
 export function formatBytes(bytes: number): string {
-	if (!bytes || bytes <= 0) return '0 B';
+	if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
 	const k = 1024;
-	const sizes = ['B', 'KB', 'MB', 'GB'];
-	const i = Math.floor(Math.log(bytes) / Math.log(k));
+	const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+	const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
 	return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }

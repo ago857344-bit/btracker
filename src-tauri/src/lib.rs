@@ -45,6 +45,7 @@ fn is_safe_backup_name(name: &str) -> bool {
             .bytes()
             .enumerate()
             .all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })
+        && chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok()
 }
 
 fn write_daily_backup(dir: &Path, date_key: &str, encoded: &[u8]) -> Result<(), String> {
@@ -147,8 +148,12 @@ fn write_state_file(path: &Path, encoded: &[u8]) -> Result<(), String> {
 #[tauri::command]
 fn load_state(
     app: AppHandle,
-    _repository: State<'_, Repository>,
+    repository: State<'_, Repository>,
 ) -> Result<Option<serde_json::Value>, String> {
+    let _guard = repository
+        .0
+        .lock()
+        .map_err(|_| "State repository lock failed")?;
     let path = state_path(&app)?;
     if !path.exists() && !path.with_extension("json.tmp").exists() {
         return Ok(None);
@@ -173,7 +178,8 @@ fn save_state(
     let version = state
         .get("stateVersion")
         .and_then(serde_json::Value::as_u64)
-        .unwrap_or(4) as u32;
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(4);
     let envelope = DocumentEnvelope {
         state_version: version,
         saved_at: Utc::now().to_rfc3339(),
@@ -233,122 +239,202 @@ pub struct DistractionCheckResult {
     pub matched_term: String,
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn parse_frontmost_output(combined: &str) -> (String, String) {
+    match combined.split_once("|||") {
+        Some((app_name, title)) => (app_name.trim().to_string(), title.trim().to_string()),
+        None => (combined.trim().to_string(), String::new()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn run_osascript_with_timeout(script: &str, timeout: std::time::Duration) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let mut child = Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+
+    if !status.success() {
+        return None;
+    }
+
+    let mut stdout = child.stdout.take()?;
+    let mut buf = Vec::new();
+    let _ = stdout.by_ref().take(16 * 1024).read_to_end(&mut buf);
+    Some(String::from_utf8_lossy(&buf).trim().to_string())
+}
+
+#[cfg(target_os = "macos")]
+static DISTRACTION_CHECK_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+struct InFlightGuard;
+
+#[cfg(target_os = "macos")]
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        DISTRACTION_CHECK_IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 #[tauri::command]
-fn check_distraction_and_refocus(
+async fn check_distraction_and_refocus(
     app: AppHandle,
     custom_blacklist: Option<Vec<String>>,
 ) -> Result<DistractionCheckResult, String> {
     #[cfg(target_os = "macos")]
     {
-        let script = r#"
-            tell application "System Events"
-                set frontApp to ""
-                set winTitle to ""
-                try
-                    set frontApp to name of first application process whose frontmost is true
-                end try
-                try
-                    set winTitle to title of window 1 of (first application process whose frontmost is true)
-                end try
-                return frontApp & "|||" & winTitle
-            end tell
-        "#;
+        if DISTRACTION_CHECK_IN_FLIGHT
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_err()
+        {
+            return Ok(DistractionCheckResult {
+                blocked: false,
+                frontmost_app: String::new(),
+                window_title: String::new(),
+                matched_term: String::new(),
+            });
+        }
 
-        let output = std::process::Command::new("osascript")
-            .arg("-e")
-            .arg(script)
-            .output();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _in_flight = InFlightGuard;
+            let script = r#"
+                tell application "System Events"
+                    set frontApp to ""
+                    set winTitle to ""
+                    try
+                        set frontApp to name of first application process whose frontmost is true
+                    end try
+                    try
+                        set winTitle to title of window 1 of (first application process whose frontmost is true)
+                    end try
+                    return frontApp & "|||" & winTitle
+                end tell
+            "#;
 
-        let (frontmost_app, window_title) = match output {
-            Ok(out) => {
-                let combined = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                let parts: Vec<&str> = combined.split("|||").collect();
-                let app = parts.first().unwrap_or(&"").trim().to_string();
-                let title = parts.get(1).unwrap_or(&"").trim().to_string();
-                (app, title)
-            }
-            Err(_) => (String::new(), String::new()),
-        };
+            let (frontmost_app, window_title) = match run_osascript_with_timeout(
+                script,
+                std::time::Duration::from_millis(1600),
+            ) {
+                Some(combined) => parse_frontmost_output(&combined),
+                None => (String::new(), String::new()),
+            };
 
-        let app_lower = frontmost_app.to_lowercase();
-        let title_lower = window_title.to_lowercase();
+            let app_lower = frontmost_app.to_lowercase();
+            let title_lower = window_title.to_lowercase();
 
-        // Default blacklisted applications during Deep Work
-        let default_blocked_apps = [
-            "discord", "steam", "slack", "telegram", "whatsapp", "spotify",
-            "twitter", "reddit", "league of legends", "valorant", "csgo",
-            "counter-strike", "minecraft", "roblox", "battle.net", "epic games",
-            "dota 2", "tiktok", "netflix", "twitch"
-        ];
+            // Default blacklisted applications during Deep Work
+            let default_blocked_apps = [
+                "discord", "steam", "slack", "telegram", "whatsapp", "spotify",
+                "twitter", "reddit", "league of legends", "valorant", "csgo",
+                "counter-strike", "minecraft", "roblox", "battle.net", "epic games",
+                "dota 2", "tiktok", "netflix", "twitch"
+            ];
 
-        // Default blacklisted window title keywords
-        let default_blocked_titles = [
-            "youtube", "shorts", "twitter", "x.com", "instagram", "reddit",
-            "tiktok", "netflix", "twitch.tv", "anime", "facebook", "hulu", "disney+"
-        ];
+            // Default blacklisted window title keywords
+            let default_blocked_titles = [
+                "youtube", "shorts", "twitter", "x.com", "instagram", "reddit",
+                "tiktok", "netflix", "twitch.tv", "anime", "facebook", "hulu", "disney+"
+            ];
 
-        let mut matched_term = String::new();
-        let mut is_blocked = false;
+            let mut matched_term = String::new();
+            let mut is_blocked = false;
 
-        // Never self-block BTracker or our own windows
-        let is_self = app_lower.contains("btracker") || app_lower.contains("tauri") || title_lower.contains("btracker");
+            // Never self-block BTracker or our own windows
+            let is_self = app_lower.contains("btracker") || app_lower.contains("tauri") || title_lower.contains("btracker");
 
-        if !is_self {
-            for item in &default_blocked_apps {
-                if app_lower.contains(item) {
-                    is_blocked = true;
-                    matched_term = item.to_string();
-                    break;
-                }
-            }
-
-            if !is_blocked {
-                for item in &default_blocked_titles {
-                    if title_lower.contains(item) {
+            if !is_self {
+                for item in &default_blocked_apps {
+                    if app_lower.contains(item) {
                         is_blocked = true;
                         matched_term = item.to_string();
                         break;
                     }
                 }
-            }
 
-            if !is_blocked {
-                if let Some(custom) = custom_blacklist {
-                    for item in custom {
-                        let item_clean = item.trim().to_lowercase();
-                        if !item_clean.is_empty() && (app_lower.contains(&item_clean) || title_lower.contains(&item_clean)) {
+                if !is_blocked {
+                    for item in &default_blocked_titles {
+                        if title_lower.contains(item) {
                             is_blocked = true;
-                            matched_term = item_clean;
+                            matched_term = item.to_string();
                             break;
                         }
                     }
                 }
-            }
-        }
 
-        // If distraction detected, force BTracker window back to foreground
-        if is_blocked {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+                if !is_blocked {
+                    if let Some(custom) = custom_blacklist {
+                        for item in custom {
+                            let item_clean = item.trim().to_lowercase();
+                            if !item_clean.is_empty() && (app_lower.contains(&item_clean) || title_lower.contains(&item_clean)) {
+                                is_blocked = true;
+                                matched_term = item_clean;
+                                break;
+                            }
+                        }
+                    }
+                }
             }
-            let _ = std::process::Command::new("osascript")
-                .arg("-e")
-                .arg("tell application \"BTracker Next\" to activate")
-                .output();
-        }
 
-        Ok(DistractionCheckResult {
-            blocked: is_blocked,
-            frontmost_app,
-            window_title,
-            matched_term,
+            // If distraction detected, force BTracker window back to foreground
+            if is_blocked {
+                let app_for_focus = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    focus_main_window(&app_for_focus);
+                });
+                let _ = run_osascript_with_timeout(
+                    "tell application \"BTracker Next\" to activate",
+                    std::time::Duration::from_millis(1200),
+                );
+            }
+
+            Ok(DistractionCheckResult {
+                blocked: is_blocked,
+                frontmost_app,
+                window_title,
+                matched_term,
+            })
         })
+        .await
+        .map_err(|error| error.to_string())?
     }
 
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = (app, custom_blacklist);
         Ok(DistractionCheckResult {
             blocked: false,
             frontmost_app: String::new(),
@@ -512,6 +598,18 @@ pub fn run() {
             list_backups,
             restore_backup
         ])
+        .on_window_event(|window, event| match (window.label(), event) {
+            (HUD_WINDOW, tauri::WindowEvent::CloseRequested { api, .. }) => {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            (MAIN_WINDOW, tauri::WindowEvent::Destroyed) => {
+                if let Some(hud) = window.app_handle().get_webview_window(HUD_WINDOW) {
+                    let _ = hud.destroy();
+                }
+            }
+            _ => {}
+        })
         .setup(|app| {
             build_tray(app.handle())?;
             register_global_hotkeys(app.handle());
@@ -616,7 +714,20 @@ mod tests {
         assert!(is_safe_backup_name("tracker-state-2026-12-22.json"));
         assert!(!is_safe_backup_name("../tracker-state-2026-12-22.json"));
         assert!(!is_safe_backup_name("tracker-state-bad.json"));
+        assert!(!is_safe_backup_name("tracker-state-9999-99-99.json"));
+        assert!(!is_safe_backup_name("tracker-state-2026-02-30.json"));
         assert!(!is_safe_backup_name("other.json"));
+    }
+
+    #[test]
+    fn parses_frontmost_output_preserving_delimiters_in_title() {
+        let (app, title) = parse_frontmost_output("Safari|||Part 1 ||| Part 2");
+        assert_eq!(app, "Safari");
+        assert_eq!(title, "Part 1 ||| Part 2");
+
+        let (app_only, empty_title) = parse_frontmost_output("Finder");
+        assert_eq!(app_only, "Finder");
+        assert_eq!(empty_title, "");
     }
 
     #[test]

@@ -1,4 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const dnsMock = vi.hoisted(() => ({
+	lookup: vi.fn(async () => [{ address: '93.184.216.34', family: 4 }])
+}));
+
+vi.mock('node:dns/promises', () => ({ lookup: dnsMock.lookup }));
+
 import { GET } from '../../src/routes/api/proxy-image/+server';
 
 function event(target: string | null) {
@@ -27,6 +34,8 @@ function streamedResponse(chunks: Uint8Array[], headers: Record<string, string> 
 }
 
 beforeEach(() => {
+	dnsMock.lookup.mockReset();
+	dnsMock.lookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
 	vi.stubGlobal('fetch', vi.fn());
 });
 
@@ -49,11 +58,15 @@ describe('proxy-image request validation', () => {
 
 	it.each([
 		'https://localhost/x.png',
+		'https://localhost./x.png',
 		'https://foo.localhost/x.png',
 		'https://foo.internal/x.png',
 		'https://metadata.google.internal/computeMetadata/v1',
+		'https://metadata.google.internal./computeMetadata/v1',
 		'https://metadata/x.png',
 		'https://127.0.0.1/x.png',
+		'https://127.1/x.png',
+		'https://10.0.1/x.png',
 		'https://0.0.0.0/x.png',
 		'https://10.1.2.3/x.png',
 		'https://169.254.169.254/latest/meta-data',
@@ -168,5 +181,26 @@ describe('proxy-image redirects', () => {
 			'https://images.example.com/final.png',
 			expect.anything()
 		);
+	});
+
+	it.each([
+		[{ address: '127.0.0.1', family: 4 }],
+		[{ address: '169.254.169.254', family: 4 }],
+		[{ address: '::ffff:127.0.0.1', family: 6 }]
+	])('blocks hostnames resolving to private DNS record %j', async (record) => {
+		dnsMock.lookup.mockResolvedValueOnce([record]);
+		await expect(GET(event('https://rebind.example.com/pic.png'))).rejects.toMatchObject({
+			status: 403
+		});
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it('returns 504 on upstream AbortError timeout', async () => {
+		const abortErr = new Error('timed out');
+		abortErr.name = 'AbortError';
+		vi.mocked(fetch).mockRejectedValueOnce(abortErr);
+		await expect(GET(event('https://images.example.com/slow.png'))).rejects.toMatchObject({
+			status: 504
+		});
 	});
 });

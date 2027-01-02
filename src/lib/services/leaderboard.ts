@@ -227,7 +227,9 @@ export async function restoreVerifiedFocusHeartbeat(timerRunning: boolean): Prom
 	if (!browser) return;
 	const saved = readPersistedActiveSession();
 	if (!saved) return;
+	const myEpoch = sessionEpoch;
 	const uid = await getSignedInUserId();
+	if (myEpoch !== sessionEpoch) return;
 	if (!uid || uid !== saved.ownerId) {
 		if (uid && uid !== saved.ownerId) persistActiveSession(null, null);
 		return;

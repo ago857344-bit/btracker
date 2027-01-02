@@ -11,14 +11,18 @@
 	let copyTimeout: ReturnType<typeof setTimeout> | undefined;
 	let saveDebounce: ReturnType<typeof setTimeout> | undefined;
 	let isFocused = false;
+	let dirty = false;
 
 	// Keep local text in sync with store only when not actively typing/focused
-	$: if (!isFocused && $tracker.brainDump !== undefined && $tracker.brainDump !== text) {
+	$: if (!isFocused && !dirty && $tracker.brainDump !== undefined && $tracker.brainDump !== text) {
 		text = $tracker.brainDump;
 	}
 
 	function commitToStore(val: string) {
 		clearTimeout(saveDebounce);
+		saveDebounce = undefined;
+		dirty = false;
+		if (val === ($tracker.brainDump ?? '')) return;
 		updateTracker((draft) => {
 			draft.brainDump = val;
 		});
@@ -26,6 +30,7 @@
 
 	function handleInput(e: Event & { currentTarget: HTMLTextAreaElement }) {
 		text = e.currentTarget.value;
+		dirty = true;
 		clearTimeout(saveDebounce);
 		saveDebounce = setTimeout(() => {
 			commitToStore(text);
@@ -34,13 +39,14 @@
 
 	function handleBlur() {
 		isFocused = false;
-		commitToStore(text);
+		if (dirty) commitToStore(text);
 	}
 
 	onDestroy(() => {
 		clearTimeout(saveDebounce);
+		saveDebounce = undefined;
 		clearTimeout(copyTimeout);
-		commitToStore(text);
+		if (dirty) commitToStore(text);
 	});
 
 	function insertSnippet(snippet: string) {
@@ -58,22 +64,27 @@
 		commitToStore(text);
 		
 		setTimeout(() => {
+			if (!textareaEl) return;
 			textareaEl.focus();
 			const newPos = start + prefix.length + snippet.length;
 			textareaEl.setSelectionRange(newPos, newPos);
 		}, 10);
 	}
 
-	function copyText() {
+	async function copyText() {
 		uiClick();
 		if (!text.trim()) return;
-		navigator.clipboard.writeText(text);
-		copied = true;
-		clearTimeout(copyTimeout);
-		copyTimeout = setTimeout(() => {
-			copied = false;
-		}, 1600);
-		celebration.set('Copied notes to clipboard.');
+		try {
+			await navigator.clipboard.writeText(text);
+			copied = true;
+			clearTimeout(copyTimeout);
+			copyTimeout = setTimeout(() => {
+				copied = false;
+			}, 1600);
+			celebration.set('Copied notes to clipboard.');
+		} catch {
+			celebration.set('Clipboard unavailable — select and copy manually.');
+		}
 	}
 
 	function clearNotes() {

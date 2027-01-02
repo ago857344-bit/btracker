@@ -136,7 +136,7 @@ export function closeNativePip() {
 
 	if (fallbackVideo) {
 		if (document.pictureInPictureElement === fallbackVideo) {
-			try { document.exitPictureInPicture(); } catch {}
+			try { void document.exitPictureInPicture().catch(() => {}); } catch {}
 		}
 		try {
 			fallbackVideo.pause();
@@ -144,6 +144,12 @@ export function closeNativePip() {
 				fallbackVideo.srcObject.getTracks().forEach((track) => track.stop());
 			}
 			fallbackVideo.srcObject = null;
+		} catch {}
+	}
+	if ('mediaSession' in navigator) {
+		try {
+			navigator.mediaSession.setActionHandler('play', null);
+			navigator.mediaSession.setActionHandler('pause', null);
 		} catch {}
 	}
 	if (fallbackStream) {

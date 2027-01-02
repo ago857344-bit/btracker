@@ -27,12 +27,14 @@
 		}
 	});
 
-	function copyToClipboard(text: string, key: string) {
-		navigator.clipboard.writeText(text);
-		copiedKey = key;
-		setTimeout(() => {
-			if (copiedKey === key) copiedKey = '';
-		}, 2000);
+	async function copyToClipboard(text: string, key: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			copiedKey = key;
+			setTimeout(() => {
+				if (copiedKey === key) copiedKey = '';
+			}, 2000);
+		} catch {}
 	}
 
 	async function installPWA() {

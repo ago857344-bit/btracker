@@ -354,6 +354,21 @@ describe('bento studio migration', () => {
 		expect(types).not.toContain('quote');
 		expect(state.ui.widgets.some((widget) => widget.id === 'quote')).toBe(false);
 	});
+
+	it('drops non-finite tombstone timestamps during normalization', () => {
+		const saved = createInitialTrackerState();
+		const now = Date.now();
+		saved.deletedIds = { nan: Number.NaN, inf: Number.POSITIVE_INFINITY, ok: now };
+		saved.deletedTodos = { nanTodo: Number.NaN, okTodo: now };
+
+		const state = normalizeState(saved);
+
+		expect(state.deletedIds?.nan).toBeUndefined();
+		expect(state.deletedIds?.inf).toBeUndefined();
+		expect(state.deletedIds?.ok).toBe(now);
+		expect(state.deletedTodos?.nanTodo).toBeUndefined();
+		expect(state.deletedTodos?.okTodo).toBe(now);
+	});
 });
 
 describe('hydrateTracker', () => {

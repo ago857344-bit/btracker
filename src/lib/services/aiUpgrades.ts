@@ -10,12 +10,15 @@ async function callGroqJson<T>(systemInstruction: string, prompt: string): Promi
 				jsonMode: true,
 				stream: false,
 				history: [{ role: 'user', parts: [{ text: prompt }] }]
-			})
+			}),
+			signal: AbortSignal.timeout(60_000)
 		});
 		if (!res.ok) return null;
 		const data = (await res.json()) as { text?: string };
 		if (!data?.text) return null;
-		return JSON.parse(data.text) as T;
+		const cleaned = data.text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '').trim();
+		const match = cleaned.match(/\{[\s\S]*\}/);
+		return JSON.parse(match ? match[0] : cleaned) as T;
 	} catch {
 		return null;
 	}
@@ -232,11 +235,14 @@ export function localMockPostMortem(mock: MockTest, mistakes: MistakeLog[]): Moc
 		weights.time = t / sum;
 	}
 
-	const entries = (['P', 'C', 'M'] as SubjectCode[]).map((sub) => ({
-		sub,
-		score: mock.subjects?.[sub]?.score ?? 0,
-		wrong: mock.subjects?.[sub]?.incorrect ?? 0
-	}));
+	const entries = (['P', 'C', 'M'] as SubjectCode[]).map((sub) => {
+		const entry = mock.subjects?.[sub] || mock.subjects?.[SUB_NAME[sub]];
+		return {
+			sub,
+			score: entry?.score ?? 0,
+			wrong: entry?.incorrect ?? 0
+		};
+	});
 	const worst = entries.sort((a, b) => a.score - b.score || b.wrong - a.wrong)[0];
 
 	return {

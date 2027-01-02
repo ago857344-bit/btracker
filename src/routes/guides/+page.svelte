@@ -74,8 +74,8 @@
 		content="Nine free, practical guides for JEE prep: revision, mocks, focus and energy."
 	/>
 	<meta name="twitter:image" content="{SITE_URL}/landing/og-welcome.jpg" />
-	{@html `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>`}
-	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd)}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd).replace(/</g, '\\u003c')}</script>`}
 </svelte:head>
 
 {#snippet guideCard(guide: Guide)}

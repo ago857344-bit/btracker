@@ -94,6 +94,10 @@
 	}
 
 	function handleClearScratchpad() {
+		if (scratchpadSaveTimer) {
+			clearTimeout(scratchpadSaveTimer);
+			scratchpadSaveTimer = undefined;
+		}
 		scratchpadText = '';
 		updateTracker((d) => { d.brainDump = ''; });
 	}

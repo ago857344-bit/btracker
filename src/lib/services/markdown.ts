@@ -35,31 +35,42 @@ const DANGEROUS_TAGS = 'script|iframe|object|embed|form|meta|link|style|base|app
 function decodeHtmlEntities(str: string): string {
     return str
         .replace(/&colon;/gi, ':')
+        .replace(/&tab;/gi, '\t')
+        .replace(/&newline;/gi, '\n')
         .replace(/&#(?:x([0-9a-f]+)|([0-9]+));?/gi, (_, hex, dec) => {
-            return String.fromCharCode(hex ? parseInt(hex, 16) : parseInt(dec, 10));
+            const code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+            return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
         });
 }
 
 function isDangerousUri(val: string): boolean {
     const normalized = decodeHtmlEntities(val).replace(/[\u0000-\u001f\s\\]/g, '').toLowerCase();
-    return /^(?:javascript:|vbscript:|data:(?!image\/))/i.test(normalized);
+    return /^(?:javascript:|vbscript:|data:image\/svg\+xml|data:(?!image\/))/i.test(normalized);
 }
 
 export function sanitizeHtml(html: string): string {
     if (!html) return '';
     let clean = html;
 
-    // 1. Remove dangerous tag blocks and self-closing elements (including svg, style, base, applet)
+    // 1. Remove dangerous tag blocks and self-closing elements (repeat until fixed point to prevent nested reconstruction)
     const blockRegex = new RegExp(`<\\s*(?:${DANGEROUS_TAGS})\\b[\\s\\S]*?(?:<\\/\\s*(?:${DANGEROUS_TAGS})\\s*>|\\/>)`, 'gi');
     const openOrCloseRegex = new RegExp(`<\\/?\\s*(?:${DANGEROUS_TAGS})\\b[^>]*>`, 'gi');
-    clean = clean.replace(blockRegex, '');
-    clean = clean.replace(openOrCloseRegex, '');
+    for (let i = 0; i < 5; i++) {
+        const prev = clean;
+        clean = clean.replace(blockRegex, '');
+        clean = clean.replace(openOrCloseRegex, '');
+        if (clean === prev) break;
+    }
 
     // 2. Remove inline event handler attributes (e.g., onclick="...", onerror=...) and srcdoc/formaction
     // Supports both whitespace and slash delimiters (e.g. <img/onerror=alert(1)>)
-    clean = clean.replace(/[\s/]+(?:on[a-z0-9_-]+|srcdoc|formaction)\s*=\s*(?:"[^"]*"|'[^']*'|[^>\s]+)/gi, ' ');
+    for (let i = 0; i < 5; i++) {
+        const prev = clean;
+        clean = clean.replace(/[\s/]+(?:on[a-z0-9_-]+|srcdoc|formaction)\s*=\s*(?:"[^"]*"|'[^']*'|[^>\s]+)/gi, ' ');
+        if (clean === prev) break;
+    }
 
-    // 3. Neutralize dangerous protocols (javascript:, vbscript:, non-image data:) in href, src, xlink:href, action
+    // 3. Neutralize dangerous protocols (javascript:, vbscript:, non-image/SVG data:) in href, src, xlink:href, action
     // Accounts for entity encoding, control character injection, and whitespace bypasses
     clean = clean.replace(/([\s/]+(?:href|src|xlink:href|action)\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^>\s]+))/gi, (match, prefix, q1, q2, bare) => {
         const rawVal = q1 ?? q2 ?? bare ?? '';

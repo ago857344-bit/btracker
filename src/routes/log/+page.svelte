@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { fade, slide } from 'svelte/transition';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
@@ -55,6 +55,9 @@
 	let quickSub: 'P' | 'C' | 'M' = 'P';
 	let inlineLogSuccess = '';
 	let successTimer: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => {
+		clearTimeout(successTimer);
+	});
 
 	function handleInlineQuickLog(count: number) {
 		const chapters = allChapters(quickSub);

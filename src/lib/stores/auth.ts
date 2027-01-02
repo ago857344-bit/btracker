@@ -67,7 +67,13 @@ function readStoredSupabaseUser(): AuthUser | null {
 		for (const key of candidates) {
 			const raw = localStorage.getItem(key);
 			if (!raw) continue;
-			const parsed = JSON.parse(raw) as { user?: Session['user']; currentSession?: { user?: Session['user'] } } | null;
+			const parsed = JSON.parse(raw) as {
+				expires_at?: number;
+				user?: Session['user'];
+				currentSession?: { expires_at?: number; user?: Session['user'] };
+			} | null;
+			const expiresAt = parsed?.expires_at ?? parsed?.currentSession?.expires_at;
+			if (typeof expiresAt === 'number' && expiresAt * 1000 <= Date.now()) continue;
 			const rawUser = parsed?.user ?? parsed?.currentSession?.user;
 			if (rawUser?.id) {
 				return userFromSession({ user: rawUser } as Session);
@@ -113,6 +119,7 @@ function resolvePersistedSession() {
 				// Supabase explicitly confirmed the stored session is gone/revoked.
 				lastSignInUserId = null;
 				currentUser.set(null);
+				onSignOut?.();
 			}
 		})
 		.catch(() => {

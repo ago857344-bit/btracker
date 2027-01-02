@@ -73,8 +73,8 @@
 		content="Class 11, Class 12, and dropper plans with monthly targets, revision cadence, and realistic logging limits."
 	/>
 	<meta name="twitter:image" content={`${origin}/landing/og-welcome.jpg`} />
-	{@html `<script type="application/ld+json">${JSON.stringify(webPageLd)}</script>`}
-	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd)}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(webPageLd).replace(/</g, '\\u003c')}</script>`}
+	{@html `<script type="application/ld+json">${JSON.stringify(breadcrumbLd).replace(/</g, '\\u003c')}</script>`}
 </svelte:head>
 
 <div class="stages mx-auto w-[min(1180px,92vw)]">

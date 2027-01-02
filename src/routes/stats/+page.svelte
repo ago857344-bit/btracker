@@ -44,21 +44,24 @@
 	let streamRenderGen = 0;
 
 	async function handleGenerateAIReport() {
+		if (aiLoading) return;
 		aiLoading = true;
 		aiError = '';
 		const gen = ++streamRenderGen;
+		let finalized = false;
 		let accumulated = '';
 		try {
 			await streamWeaknessAnalysis($tracker, async (chunk) => {
 				accumulated += chunk;
 				const rendered = await renderMarkdown(accumulated);
-				if (gen === streamRenderGen) {
+				if (!finalized && gen === streamRenderGen) {
 					aiReportHtml = rendered;
 				}
 			});
-			if (accumulated.trim()) {
+			if (accumulated.trim() && gen === streamRenderGen) {
+				finalized = true;
 				const finalHtml = await renderMarkdown(accumulated);
-				streamRenderGen++;
+				if (gen !== streamRenderGen) return;
 				aiReportHtml = finalHtml;
 				aiReportGeneratedAt = Date.now();
 				try {
@@ -69,9 +72,13 @@
 				} catch {}
 			}
 		} catch (e: any) {
-			aiError = e.message || 'Failed to generate report.';
+			if (gen === streamRenderGen) {
+				aiError = e.message || 'Failed to generate report.';
+			}
 		} finally {
-			aiLoading = false;
+			if (gen === streamRenderGen) {
+				aiLoading = false;
+			}
 		}
 	}
 

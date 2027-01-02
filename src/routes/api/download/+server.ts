@@ -1,4 +1,3 @@
-import { redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ url, request }) => {
@@ -12,5 +11,12 @@ export const GET: RequestHandler = async ({ url, request }) => {
 
 	// Static assets are served from the CDN in production; reading them from
 	// the serverless filesystem would fail because `static/` is not bundled.
-	throw redirect(302, `/downloads/${targetFile}`);
+	return new Response(null, {
+		status: 302,
+		headers: {
+			Location: `/downloads/${targetFile}`,
+			'Cache-Control': 'private, no-store',
+			Vary: 'User-Agent'
+		}
+	});
 };

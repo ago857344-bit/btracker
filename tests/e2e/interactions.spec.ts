@@ -4,6 +4,11 @@ import { openAppRoute, useGuestMode } from './helpers';
 test.beforeEach(async ({ page }, testInfo) => {
 	test.skip(testInfo.project.name !== 'desktop', 'desktop interaction coverage');
 	await useGuestMode(page);
+	await page.addInitScript(() => {
+		try {
+			localStorage.setItem('btracker_seen_leaderboard_intro_v1', 'true');
+		} catch {}
+	});
 });
 
 test.describe('global interactions', () => {

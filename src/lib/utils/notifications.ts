@@ -73,7 +73,13 @@ export async function notifyUser(title: string, options?: NotificationOptions): 
 
 	try {
 		if ('serviceWorker' in navigator) {
-			const registration = await navigator.serviceWorker.ready;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const registration = await Promise.race([
+				navigator.serviceWorker.ready,
+				new Promise<null>((resolve) => {
+					timer = setTimeout(() => resolve(null), 1000);
+				})
+			]).finally(() => clearTimeout(timer));
 			if (registration && 'showNotification' in registration) {
 				await registration.showNotification(title, defaultOptions as any);
 				return;

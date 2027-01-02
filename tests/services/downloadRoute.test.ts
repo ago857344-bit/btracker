@@ -10,13 +10,11 @@ function load(query = '', userAgent = '') {
 }
 
 async function redirectFrom(query = '', userAgent = '') {
-	try {
-		const response = await load(query, userAgent);
-		throw new Error(`Expected a redirect, received ${response?.status}`);
-	} catch (error: any) {
-		expect(error.status).toBe(302);
-		return error.location as string;
-	}
+	const response = await load(query, userAgent);
+	expect(response.status).toBe(302);
+	expect(response.headers.get('cache-control')).toBe('private, no-store');
+	expect(response.headers.get('vary')).toBe('User-Agent');
+	return response.headers.get('location') as string;
 }
 
 describe('download route', () => {

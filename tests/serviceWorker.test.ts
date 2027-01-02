@@ -327,3 +327,70 @@ describe('service worker asset strategy', () => {
 		expect(await response.text()).toBe('Offline');
 	});
 });
+
+describe('service worker bypass and cache safety regressions', () => {
+	it.each(['/auth/callback?code=abc', '/home/__data.json', '/install.sh'])(
+		'bypasses sensitive or dynamic path %s',
+		async (path) => {
+			const { listeners } = await loadWorker();
+			const event = fetchEvent(request(path));
+
+			listeners.get('fetch')!(event);
+			expect(event.respondWith).not.toHaveBeenCalled();
+		}
+	);
+
+	it('does not cache redirected or no-store navigation responses', async () => {
+		const { listeners, storage } = await loadWorker(
+			vi.fn(async () => ({
+				ok: true,
+				status: 200,
+				type: 'basic',
+				redirected: true,
+				headers: new Headers(),
+				clone() {
+					return this;
+				}
+			}))
+		);
+		const navEvent = fetchEvent(request('/plan', { mode: 'navigate' }));
+		listeners.get('fetch')!(navEvent);
+		await navEvent.response();
+
+		const cache = await currentCache(storage);
+		expect(await cache.match(request('/plan'))).toBeUndefined();
+
+		const noStoreWorker = await loadWorker(
+			vi.fn(async () => ({
+				ok: true,
+				status: 200,
+				type: 'basic',
+				redirected: false,
+				headers: new Headers({ 'cache-control': 'private, no-store' }),
+				clone() {
+					return this;
+				}
+			}))
+		);
+		const noStoreEvent = fetchEvent(request('/settings', { mode: 'navigate' }));
+		noStoreWorker.listeners.get('fetch')!(noStoreEvent);
+		await noStoreEvent.response();
+		expect(await (await currentCache(noStoreWorker.storage)).match(request('/settings'))).toBeUndefined();
+	});
+
+	it('falls back to cached pathname when offline on a query-string route', async () => {
+		const { listeners, storage } = await loadWorker(
+			vi.fn(async () => {
+				throw new Error('offline');
+			})
+		);
+		const cache = await currentCache(storage);
+		await cache.put(absolute('/home'), fakeResponse('home-shell'));
+		const event = fetchEvent(request('/home?drill=1', { mode: 'navigate' }));
+
+		listeners.get('fetch')!(event);
+		const response = await event.response();
+
+		expect(await response.text()).toBe('home-shell');
+	});
+});

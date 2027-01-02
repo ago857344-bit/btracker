@@ -23,7 +23,7 @@
 	import { importLegacyCode } from '$lib/state/legacy-code';
 	import { parseImportedProgress } from '$lib/services/progressImport';
 	import { longDateKey, todayKey } from '$lib/state/dates';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { THEME_PRESETS, presetOf, isDarkTheme, syncThemeWallpaper, isBuiltinWallpaper, resolveLiveWallpaper, resolveEcoMode, resolveCursorHalo, isMobileDevice, wallpaperCss, isVideoWallpaper, getActiveWallpaper } from '$lib/state/themes';
 	import { isBloatedWallpaper } from '$lib/utils/storage';
 	import { startThemePreview } from '$lib/stores/themePreview';
@@ -564,6 +564,9 @@
 
 
 	let analysisTimer: ReturnType<typeof setTimeout>;
+	onDestroy(() => {
+		clearTimeout(analysisTimer);
+	});
 	function analyzeWallpaper(url: string | null) {
 		if (!url || isBuiltinWallpaper(url)) return;
 		clearTimeout(analysisTimer);

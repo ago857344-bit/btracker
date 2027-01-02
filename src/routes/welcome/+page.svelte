@@ -844,7 +844,7 @@
 	/>
 	<meta name="twitter:image" content="{SITE_URL}/landing/og-welcome.jpg" />
 
-	{@html `<script type="application/ld+json">${jsonLd}</script>`}
+	{@html `<script type="application/ld+json">${jsonLd.replace(/</g, '\\u003c')}</script>`}
 </svelte:head>
 
 <svelte:window on:scroll={onScroll} on:resize={onResize} on:keydown={onKeydown} />

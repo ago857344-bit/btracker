@@ -57,6 +57,12 @@ async function syncWakeLock(): Promise<void> {
 	if (!nav.wakeLock || typeof nav.wakeLock.request !== 'function') return;
 	try {
 		const sentinel = await nav.wakeLock.request('screen');
+		if (wakeHolders.size === 0 || document.visibilityState !== 'visible') {
+			try {
+				await sentinel.release();
+			} catch {}
+			return;
+		}
 		activeWakeLock = sentinel;
 		sentinel.addEventListener?.('release', () => {
 			if (activeWakeLock === sentinel) activeWakeLock = null;

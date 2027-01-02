@@ -28,6 +28,8 @@ import type {
 let activeUserId: string | null = null;
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
 let started = false;
+let authEpoch = 0;
+let pushEpoch = 0;
 
 /** Number of mutations waiting in the durable offline outbox. */
 export const pendingSyncCount = writable(0);
@@ -118,25 +120,30 @@ async function pushMerged(userId: string, local: TrackerState): Promise<TrackerS
 function schedulePush(state: TrackerState, alreadyMerged = false) {
 	if (!activeUserId) return;
 	clearTimeout(pushTimer);
+	const myPushEpoch = ++pushEpoch;
+	const myAuthEpoch = authEpoch;
 	pushTimer = setTimeout(async () => {
+		pushTimer = undefined;
 		const userId = activeUserId;
-		if (!userId) return;
+		if (!userId || myAuthEpoch !== authEpoch) return;
 		syncStatus.set('pushing');
 		try {
 			if (alreadyMerged) {
 				await pushState(userId, stripBloatedWallpaper(state));
 			} else {
-				const pushed = await pushMerged(userId, state);
+				await pushMerged(userId, state);
 			}
+			if (myAuthEpoch !== authEpoch) return;
 			clearLeaderboardCache();
-			syncStatus.set('synced');
+			if (myPushEpoch === pushEpoch) syncStatus.set('synced');
 		} catch (e) {
+			if (myAuthEpoch !== authEpoch) return;
 			if (isNetworkFailure(e)) {
 				await queueOfflinePush(userId, state);
 				return;
 			}
 			console.error("Cloud push failed:", e);
-			syncStatus.set('error');
+			if (myPushEpoch === pushEpoch) syncStatus.set('error');
 		}
 	}, 800);
 }
@@ -238,8 +245,9 @@ export function mergeMistakes(
 		if (!existing) {
 			map.set(m.id, { ...m });
 		} else {
-			const prim = localNewer ? m : existing;
-			const sec = localNewer ? existing : m;
+			// newerList is iterated second, so `m` is always the higher-priority item.
+			const prim = m;
+			const sec = existing;
 
 			const primTime = prim.updated || (prim as any).updatedAt || (prim.resolved ? prim.resolvedAt : 0) || prim.date || 0;
 			const secTime = sec.updated || (sec as any).updatedAt || (sec.resolved ? sec.resolvedAt : 0) || sec.date || 0;
@@ -325,7 +333,7 @@ export function mergeLectureNotes(
 					deepMerge(tVal, sVal);
 				}
 			} else if (typeof sVal === 'string' && typeof tVal === 'string') {
-				target[key] = sVal.length >= tVal.length ? sVal : (localNewer ? sVal : tVal);
+				target[key] = sVal.length >= tVal.length ? sVal : tVal;
 			} else {
 				target[key] = sVal !== undefined ? sVal : tVal;
 			}
@@ -367,7 +375,7 @@ export function mergeQuestionStringMaps<T = any>(
 				} else if (!sVal.trim()) {
 					target[key] = tVal;
 				} else {
-					target[key] = localNewer ? sVal : tVal;
+					target[key] = sVal;
 				}
 			} else if (typeof sVal === 'object' && sVal !== null && typeof tVal === 'object' && tVal !== null) {
 				if ('t' in sVal || 't' in tVal) {
@@ -380,7 +388,7 @@ export function mergeQuestionStringMaps<T = any>(
 					mergeDeep(tVal, sVal);
 				}
 			} else {
-				target[key] = localNewer ? sVal : tVal;
+				target[key] = sVal;
 			}
 		}
 	}
@@ -428,7 +436,8 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 	};
 	const ninetyDaysAgo = Date.now() - TOMBSTONE_TTL_MS;
 	for (const id of Object.keys(mergedDeletedIds)) {
-		if (mergedDeletedIds[id] < ninetyDaysAgo) {
+		const ts = mergedDeletedIds[id];
+		if (!Number.isFinite(ts) || ts < ninetyDaysAgo) {
 			delete mergedDeletedIds[id];
 		}
 	}
@@ -507,7 +516,8 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 		...(remote.deletedTodos || {})
 	};
 	for (const id of Object.keys(mergedDeletedTodos)) {
-		if (mergedDeletedTodos[id] < ninetyDaysAgo) {
+		const ts = mergedDeletedTodos[id];
+		if (!Number.isFinite(ts) || ts < ninetyDaysAgo) {
 			delete mergedDeletedTodos[id];
 		}
 	}
@@ -563,16 +573,11 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 		}
 	}
 
-	// For items existing ONLY in secondary state:
+	// For items existing ONLY in secondary state: keep them unless tombstoned in
+	// deletedTodos so offline-created items survive unrelated updates on other devices.
 	for (const [id, sec] of secondaryMap.entries()) {
 		if (seenTodoIds.has(id)) continue;
 		if (isTombstoned(sec)) continue;
-		// If the older state has an item created before the newer state was saved,
-		// the newer state deliberately deleted/cleared it -> do not resurrect!
-		const createdTime = sec.created || 0;
-		if (newerTime > 0 && createdTime < newerTime) {
-			continue;
-		}
 		mergedTodos.push({ ...sec });
 		seenTodoIds.add(id);
 	}
@@ -886,9 +891,11 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 				modalities: mergedModalities,
 				scheduledSlots: mergedSlots,
 				nextRevisionDate: nextRevDate,
-				method: remCh.method || locCh.method || 'steady',
+				method: (remTime > locTime ? (remCh.method || locCh.method) : (locCh.method || remCh.method)) || 'steady',
 				userAdded: Boolean(locCh.userAdded || remCh.userAdded),
-				crashCourseMd: remCh.crashCourseMd || locCh.crashCourseMd
+				crashCourseMd: remTime > locTime
+					? (remCh.crashCourseMd || locCh.crashCourseMd)
+					: (locCh.crashCourseMd || remCh.crashCourseMd)
 			};
 		}
 	}
@@ -1121,7 +1128,7 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 				if (loc && rem) {
 					const locTime = loc.updatedAt || loc.createdAt || 0;
 					const remTime = rem.updatedAt || rem.createdAt || 0;
-					if (remTime > locTime || (rem.messages?.length || 0) > (loc.messages?.length || 0)) {
+					if (remTime > locTime || (remTime === locTime && (rem.messages?.length || 0) > (loc.messages?.length || 0))) {
 						res.push(rem);
 					} else {
 						res.push(loc);
@@ -1187,6 +1194,7 @@ export function mergeTrackerStates(local: TrackerState, cloud: TrackerState): Tr
 }
 
 async function onSignIn(userId: string) {
+	const myAuthEpoch = ++authEpoch;
 	let lastUserId: string | null = null;
 	if (typeof window !== 'undefined') {
 		try {
@@ -1194,23 +1202,30 @@ async function onSignIn(userId: string) {
 		} catch {}
 	}
 	const isSwitchingUser = Boolean(lastUserId && lastUserId !== userId);
-	if (typeof window !== 'undefined') {
-		try {
-			localStorage.setItem('btracker_last_auth_user_id', userId);
-		} catch {}
-	}
 	activeUserId = userId;
 	syncStatus.set('pulling');
 	try {
 		const cloud = await pullState(userId);
+		if (myAuthEpoch !== authEpoch || activeUserId !== userId) return;
 		const local = get(tracker);
-		
+
 		if (isSwitchingUser) {
 			// A different user logged in on this client! DO NOT merge previous user's local state into new user's cloud account.
 			const nextState = cloud ? normalizeState(cloud) : createInitialTrackerState();
 			replaceTracker(nextState, true);
+			if (typeof window !== 'undefined') {
+				try {
+					localStorage.setItem('btracker_last_auth_user_id', userId);
+				} catch {}
+			}
 			syncStatus.set('synced');
 			return;
+		}
+
+		if (typeof window !== 'undefined') {
+			try {
+				localStorage.setItem('btracker_last_auth_user_id', userId);
+			} catch {}
 		}
 
 		if (cloud) {
@@ -1219,14 +1234,20 @@ async function onSignIn(userId: string) {
 			if (!guarded.remote && hasMeaningfulStateDiff(cloud, guarded.merged)) {
 				await pushState(userId, stripBloatedWallpaper(guarded.merged));
 			}
-			syncStatus.set('synced');
+			if (myAuthEpoch === authEpoch) syncStatus.set('synced');
 		} else {
 			if (local.savedAt) await pushState(userId, stripBloatedWallpaper(local));
-			syncStatus.set('synced');
+			if (myAuthEpoch === authEpoch) syncStatus.set('synced');
 		}
 	} catch (e) {
+		if (myAuthEpoch !== authEpoch || activeUserId !== userId) return;
 		if (isNetworkFailure(e)) {
-			await queueOfflinePush(userId, get(tracker));
+			// Never queue the previous user's local state under the new user's account.
+			if (!isSwitchingUser) {
+				await queueOfflinePush(userId, get(tracker));
+			} else {
+				syncStatus.set('offline');
+			}
 			return;
 		}
 		console.error("Cloud pull failed:", e);
@@ -1236,7 +1257,7 @@ async function onSignIn(userId: string) {
 
 	// The `online` event never fires after a reload, so replay any durable queued
 	// writes on startup or they would stay pending forever.
-	if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+	if (myAuthEpoch === authEpoch && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
 		try {
 			await drainOfflineOutbox();
 			await refreshPendingSyncCount();
@@ -1249,14 +1270,16 @@ async function onSignIn(userId: string) {
 let lastPullTime = 0;
 /** Pulls latest cloud state and merges seamlessly without causing echo saves */
 export async function pullAndSync() {
-	if (!activeUserId) return;
+	const userId = activeUserId;
+	if (!userId) return;
+	const myAuthEpoch = authEpoch;
 	const now = Date.now();
 	if (now - lastPullTime < 3500) return;
 	lastPullTime = now;
 
 	try {
-		const cloud = await pullState(activeUserId);
-		if (!cloud) return;
+		const cloud = await pullState(userId);
+		if (!cloud || myAuthEpoch !== authEpoch || activeUserId !== userId) return;
 		const local = get(tracker);
 		const guarded = guardEditingDashboard(local, cloud, mergeTrackerStates(local, cloud));
 		const applied = guarded.merged;
@@ -1306,28 +1329,37 @@ function handleFocus() {
 import { clearLeaderboardCache, resetLeaderboardOnSignOut } from '$lib/services/leaderboard';
 
 function onSignOut() {
+	authEpoch += 1;
+	pushEpoch += 1;
 	activeUserId = null;
 	clearTimeout(pushTimer);
+	pushTimer = undefined;
 	syncStatus.set('idle');
 	resetLeaderboardOnSignOut();
 }
 
 /** Immediately flushes any pending cloud push without waiting for the debounce timer. */
 export async function flushPush(): Promise<void> {
-	if (!activeUserId) return;
+	const userId = activeUserId;
+	if (!userId) return;
 	clearTimeout(pushTimer);
 	pushTimer = undefined;
+	const myPushEpoch = ++pushEpoch;
+	const myAuthEpoch = authEpoch;
 	const state = get(tracker);
 	try {
-		const pushed = await pushMerged(activeUserId, state);
+		await pushMerged(userId, state);
+		if (myAuthEpoch !== authEpoch) return;
 		clearLeaderboardCache();
-		syncStatus.set('synced');
+		if (myPushEpoch === pushEpoch) syncStatus.set('synced');
 	} catch (e) {
+		if (myAuthEpoch !== authEpoch) return;
 		if (isNetworkFailure(e)) {
-			await queueOfflinePush(activeUserId, state);
+			await queueOfflinePush(userId, state);
 			return;
 		}
 		console.error("Flush push to cloud failed:", e);
+		if (myPushEpoch === pushEpoch) syncStatus.set('error');
 	}
 }
 
